@@ -1,0 +1,7 @@
+{
+  "spec": "specs/kv_lease.qnt",
+  "module": "kv_lease",
+  "package": "main",
+  "prefix": "kv_lease",
+  "action": { "var": "last" }
+}

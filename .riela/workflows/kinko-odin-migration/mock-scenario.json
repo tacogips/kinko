@@ -1,0 +1,566 @@
+{
+  "plan": [
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "iteration": 1,
+        "scope": "s",
+        "deliverables": [],
+        "acceptance_checks": [],
+        "deferred": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "iteration": 1,
+        "scope": "s",
+        "deliverables": [],
+        "acceptance_checks": [],
+        "deferred": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "iteration": 1,
+        "scope": "s",
+        "deliverables": [],
+        "acceptance_checks": [],
+        "deferred": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "iteration": 1,
+        "scope": "s",
+        "deliverables": [],
+        "acceptance_checks": [],
+        "deferred": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "iteration": 1,
+        "scope": "s",
+        "deliverables": [],
+        "acceptance_checks": [],
+        "deferred": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "iteration": 1,
+        "scope": "s",
+        "deliverables": [],
+        "acceptance_checks": [],
+        "deferred": []
+      }
+    }
+  ],
+  "design": [
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "design_paths": [],
+        "summary": "s",
+        "decisions": [],
+        "addressed_findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "design_paths": [],
+        "summary": "s",
+        "decisions": [],
+        "addressed_findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "design_paths": [],
+        "summary": "s",
+        "decisions": [],
+        "addressed_findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "design_paths": [],
+        "summary": "s",
+        "decisions": [],
+        "addressed_findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "design_paths": [],
+        "summary": "s",
+        "decisions": [],
+        "addressed_findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "design_paths": [],
+        "summary": "s",
+        "decisions": [],
+        "addressed_findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "design_paths": [],
+        "summary": "s",
+        "decisions": [],
+        "addressed_findings": []
+      }
+    }
+  ],
+  "design-review": [
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": true
+      },
+      "payload": {
+        "needs_revision": true,
+        "summary": "s",
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": []
+      }
+    }
+  ],
+  "implement": [
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "summary": "s",
+        "changed_files": [],
+        "checks": [],
+        "design_deviations": [],
+        "unresolved": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "summary": "s",
+        "changed_files": [],
+        "checks": [],
+        "design_deviations": [],
+        "unresolved": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "summary": "s",
+        "changed_files": [],
+        "checks": [],
+        "design_deviations": [],
+        "unresolved": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "summary": "s",
+        "changed_files": [],
+        "checks": [],
+        "design_deviations": [],
+        "unresolved": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "summary": "s",
+        "changed_files": [],
+        "checks": [],
+        "design_deviations": [],
+        "unresolved": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "summary": "s",
+        "changed_files": [],
+        "checks": [],
+        "design_deviations": [],
+        "unresolved": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true
+      },
+      "payload": {
+        "summary": "s",
+        "changed_files": [],
+        "checks": [],
+        "design_deviations": [],
+        "unresolved": []
+      }
+    }
+  ],
+  "impl-review": [
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": true
+      },
+      "payload": {
+        "needs_revision": true,
+        "summary": "s",
+        "findings": [],
+        "checks_run": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": [],
+        "checks_run": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": [],
+        "checks_run": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": [],
+        "checks_run": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": [],
+        "checks_run": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": [],
+        "checks_run": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_revision": false
+      },
+      "payload": {
+        "needs_revision": false,
+        "summary": "s",
+        "findings": [],
+        "checks_run": []
+      }
+    }
+  ],
+  "audit": [
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_iteration": true
+      },
+      "payload": {
+        "needs_iteration": true,
+        "summary": "s",
+        "commit": "",
+        "checks": [],
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_iteration": true
+      },
+      "payload": {
+        "needs_iteration": true,
+        "summary": "s",
+        "commit": "",
+        "checks": [],
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_iteration": true
+      },
+      "payload": {
+        "needs_iteration": true,
+        "summary": "s",
+        "commit": "",
+        "checks": [],
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_iteration": true
+      },
+      "payload": {
+        "needs_iteration": true,
+        "summary": "s",
+        "commit": "",
+        "checks": [],
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_iteration": true
+      },
+      "payload": {
+        "needs_iteration": true,
+        "summary": "s",
+        "commit": "",
+        "checks": [],
+        "findings": []
+      }
+    },
+    {
+      "provider": "scenario-mock",
+      "model": "mock",
+      "when": {
+        "always": true,
+        "needs_iteration": false
+      },
+      "payload": {
+        "needs_iteration": false,
+        "summary": "s",
+        "commit": "",
+        "checks": [],
+        "findings": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+{
+  "workflowId": "kinko-odin-migration",
+  "description": "Replace the Go implementation of kinko with Odin. One iteration: plan (Astra 6.3), design (Opus 5.6), design review (Neon), implement (Sol 6.2), implementation review (Neon). Astra 6.3 then audits and starts the next iteration until nothing is left.",
+  "defaults": {
+    "nodeTimeoutMs": 21600000,
+    "maxLoopIterations": 60,
+    "maxSteps": 300
+  },
+  "entryStepId": "plan",
+  "nodes": [
+    {
+      "id": "plan",
+      "nodeFile": "nodes/node-plan.json"
+    },
+    {
+      "id": "design",
+      "nodeFile": "nodes/node-design.json"
+    },
+    {
+      "id": "design-review",
+      "nodeFile": "nodes/node-design-review.json"
+    },
+    {
+      "id": "implement",
+      "nodeFile": "nodes/node-implement.json"
+    },
+    {
+      "id": "impl-review",
+      "nodeFile": "nodes/node-impl-review.json"
+    },
+    {
+      "id": "audit",
+      "nodeFile": "nodes/node-audit.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "plan",
+      "nodeId": "plan",
+      "role": "worker",
+      "description": "Astra 6.3 writes or updates the overall plan and picks the iteration scope.",
+      "transitions": [
+        {
+          "toStepId": "design"
+        }
+      ]
+    },
+    {
+      "id": "design",
+      "nodeId": "design",
+      "role": "worker",
+      "description": "Opus 5.6 designs the iteration scope or resolves design findings.",
+      "transitions": [
+        {
+          "toStepId": "design-review"
+        }
+      ]
+    },
+    {
+      "id": "design-review",
+      "nodeId": "design-review",
+      "role": "worker",
+      "description": "Neon reviews the design.",
+      "transitions": [
+        {
+          "toStepId": "design",
+          "label": "needs_revision"
+        },
+        {
+          "toStepId": "implement",
+          "label": "!(needs_revision)"
+        }
+      ]
+    },
+    {
+      "id": "implement",
+      "nodeId": "implement",
+      "role": "worker",
+      "description": "Sol 6.2 implements the scope or fixes review findings.",
+      "transitions": [
+        {
+          "toStepId": "impl-review"
+        }
+      ]
+    },
+    {
+      "id": "impl-review",
+      "nodeId": "impl-review",
+      "role": "worker",
+      "description": "Neon reviews and tests the implementation.",
+      "transitions": [
+        {
+          "toStepId": "implement",
+          "label": "needs_revision"
+        },
+        {
+          "toStepId": "audit",
+          "label": "!(needs_revision)"
+        }
+      ]
+    },
+    {
+      "id": "audit",
+      "nodeId": "audit",
+      "role": "worker",
+      "description": "Astra 6.3 audits missed fixes, gaps, quality and performance, commits, and decides on another iteration.",
+      "transitions": [
+        {
+          "toStepId": "plan",
+          "label": "needs_iteration"
+        }
+      ]
+    }
+  ]
+}

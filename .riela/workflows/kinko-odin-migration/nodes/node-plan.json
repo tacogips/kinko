@@ -1,0 +1,52 @@
+{
+  "id": "plan",
+  "description": "Astra 6.3 writes or updates the overall plan and picks the iteration scope.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.3-astra",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/plan.md",
+  "variables": {},
+  "output": {
+    "description": "Astra 6.3 writes or updates the overall plan and picks the iteration scope.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "iteration": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "deliverables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "acceptance_checks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deferred": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "iteration",
+        "scope",
+        "deliverables",
+        "acceptance_checks",
+        "deferred"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

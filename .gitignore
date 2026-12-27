@@ -1,64 +1,39 @@
-# This .gitignore file is expanded to the directory where `ign checkout` is executed.
-# It is NOT for the ign-template repository itself.
-
-# Go binaries
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-*.test
-/kinko
+.raven
+_apalache-out
+/.mise/
+mise.local.toml
 /bin/
-/dist/
-
-# Go coverage
-*.out
-
-# Dependencies
 /vendor/
+/.claude/settings.local.json
 
-## local environment and git
+# Local build artifacts
+*.o
+*.obj
+*.dSYM/
+*.pdb
+*.exe
+*.olean
+*.ilean
+
+# Local caches
+.DS_Store
+__pycache__/
+*.pyc
+
+# Compatibility paths linked to the Raven submodule by raven:checkout
+/ir
+/quint-odin
+/lean-odin/Audit.lean
+/lean-odin/audit_axioms.py
+/lean-odin/bindings.py
+/lean-odin/runtime.c
+
+# Riela run records
+/.riela/*
+!/.riela/workflows/
+
+# Local secrets and environment
 **/.direnv
 **/.env
 **/.envrc.private*
 **/*.private*
-
-## large files
-**/*.zip
-
-## ide's /meta infos
-**/.vscode
-**/.idea
-**/.~lock*
-**/.DS_Store
-
-## ts/js
-**/node_modules
-
-## zig
-**/zig-out
-**/.zig-cache
-
-## pythons
-**/.venv/
-**/venv/
-**/*.pkl
-**/*.pyc
-**/*.pyo
-**/*.ipynb
-**/__pycache__/
-**/.pytest_cache/
-**/.ipynb_checkpoints/
-**/.python-version
-**/.mypy_cache/
-**/notebook/
-**/.tox/
-**/.pytest_cache/
-
-## tmps
-result
-**/tmp
-.riela/sessions/
-
-## go binaries

@@ -1,0 +1,7 @@
+{
+  "spec": "specs/counter.qnt",
+  "module": "counter",
+  "package": "main",
+  "prefix": "counter",
+  "action": { "vars": ["op", "amount"] }
+}

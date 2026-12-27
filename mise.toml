@@ -1,5 +1,3 @@
-min_version = "2026.8.3"
-
 [[hooks.enter]]
 shell = "bash"
 script = '''
@@ -17,190 +15,155 @@ fi
 '''
 
 [tools]
-go = "1.27.3"
-golangci-lint = "latest"
-ripgrep = "latest"
-shellcheck = "latest"
-"go:golang.org/x/tools/gopls" = "latest"
-"go:golang.org/x/tools/cmd/goimports" = "latest"
 gitleaks = "latest"
 pre-commit = "latest"
+python = "3.13.18"
+odin = "dev-2026-12"
+java = "temurin-21.0.13.1+2.0.LTS"
+
+[tools."github:quint-co/quint"]
+version = "0.35.0"
+format = "raw"
+bin = "quint"
+
+[tools."github:quint-co/quint".platforms]
+macos-x64 = { asset_pattern = "quint-macos-amd64" }
+macos-arm64 = { asset_pattern = "quint-macos-arm64" }
+linux-x64 = { asset_pattern = "quint-linux-amd64" }
+linux-arm64 = { asset_pattern = "quint-linux-arm64" }
+windows-x64 = { asset_pattern = "quint-pc-amd64.exe", bin = "quint.exe" }
+[tools."github:leanprover/lean4"]
+version = "4.36.0"
+strip_components = 1
+bin_path = "bin"
+filter_bins = ["lean", "lake"]
+
+[tools."github:leanprover/lean4".platforms]
+macos-x64 = { asset_pattern = "lean-*-darwin.tar.zst" }
+macos-arm64 = { asset_pattern = "lean-*-darwin_aarch64.tar.zst" }
+linux-x64 = { asset_pattern = "lean-*-linux.tar.zst" }
+linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
+windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
-GOPATH = "{{env.HOME}}/.cache/go/github.com/tacogips/kinko"
-GOMODCACHE = "{{env.HOME}}/.cache/go/mod"
-KINKO_CMD_PATH = "./cmd/kinko"
-KINKO_VERSION_FILE = "internal/build/VERSION"
+_.path = ["./bin"]
+# Select only the Lean executable while Raven is pinned to the initial revision.
+RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% if os() == "windows" %}.exe{% endif %}{% endif %}""", tools = true }
 
-[tasks.default]
-description = "Show available tasks"
-run = "mise tasks ls"
+[tasks.odin]
+description = "Build, run, or test an Odin package with output outside the checkout"
+raw_args = true
+run = "python scripts/odin-build.py"
 
 [tasks.build]
-description = "Build the binary"
-run = '''
-version=$(<"$KINKO_VERSION_FILE")
-go build -ldflags "-s -w -X github.com/tacogips/kinko/internal/build.version=$version" -o kinko "$KINKO_CMD_PATH"
-'''
+depends = ["build:cli"]
+run = "bin/raven-lean build"
 
 [tasks.run]
-description = "Run kinko without arguments"
-run = "go run $KINKO_CMD_PATH"
+depends = ["build:cli"]
+run = "bin/raven-lean run"
 
-[tasks.run-args]
-description = "Run kinko with explicit command arguments"
-run = 'go run "$KINKO_CMD_PATH" "$@"'
-
-[tasks.init]
-description = "Initialize kinko vault/config interactively"
-run = "go run $KINKO_CMD_PATH init"
-
-[tasks.dev-prepare]
-description = "Create isolated development directories"
-run = '''
-dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
-mkdir -p "$dev_root/data" "$dev_root/config"
-'''
-
-[tasks.dev-run-args]
-description = "Run kinko with isolated development paths and explicit arguments"
-depends = ["dev-prepare"]
-run = '''
-dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
-go run "$KINKO_CMD_PATH" --kinko-dir "$dev_root/data" --config "$dev_root/config/bootstrap.toml" "$@"
-'''
-
-[tasks.dev-run]
-description = "Run kinko without arguments using isolated development paths"
-run = "mise run dev-run-args"
-
-[tasks.dev-init]
-description = "Initialize kinko interactively using isolated development paths"
-run = 'mise run dev-run-args -- init "$@"'
-
-[tasks.dev-clean]
-description = "Remove isolated development data/config paths"
-run = '''
-dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
-rm -rf "$dev_root"
-'''
-
-[tasks.dev-info]
-description = "Show isolated development path configuration"
-run = '''
-dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
-echo "DEV_ROOT=$dev_root"
-echo "DEV_KINKO_DIR=$dev_root/data"
-echo "DEV_CONFIG_PATH=$dev_root/config/bootstrap.toml"
-'''
-
-[tasks.dev-version]
-description = "Run kinko version using isolated development paths"
-run = "mise run dev-run-args -- version"
-
-[tasks.dev-status]
-description = "Run kinko status using isolated development paths"
-run = "mise run dev-run-args -- status"
-
-[tasks.dev-unlock]
-description = "Run kinko unlock interactively using isolated development paths"
-run = 'mise run dev-run-args -- unlock "$@"'
-
-[tasks.dev-lock]
-description = "Run kinko lock using isolated development paths"
-run = "mise run dev-run-args -- lock"
-
-[tasks.dev-set]
-description = "Run kinko set using isolated development paths"
-run = 'mise run dev-run-args -- set "$@"'
-
-[tasks.dev-set-key]
-description = "Run kinko set-key using isolated development paths"
-run = 'mise run dev-run-args -- set-key "$@"'
-
-[tasks.dev-get]
-description = "Run kinko get --reveal using isolated development paths"
-run = 'mise run dev-run-args -- --force --confirm=false get --reveal "$@"'
-
-[tasks.dev-show]
-description = "Run kinko show --reveal using isolated development paths"
-run = "mise run dev-run-args -- --force --confirm=false show --reveal"
-
-[tasks.dev-delete]
-description = "Run kinko delete using isolated development paths"
-run = 'mise run dev-run-args -- delete "$@"'
-
-[tasks.dev-delete-all]
-description = "Run kinko delete --all --yes using isolated development paths"
-run = "mise run dev-run-args -- delete --all --yes"
-
-[tasks.dev-explosion]
-description = "Run kinko explosion using isolated development paths"
-run = "mise run dev-run-args -- explosion"
-
-[tasks.dev-export]
-description = "Run kinko export using isolated development paths"
-run = '''
-shell_name="${1:-posix}"
-mise run dev-run-args -- --force --confirm=false export "$shell_name"
-'''
-
-[tasks.dev-exec]
-description = "Run kinko exec using isolated development paths"
-run = 'mise run dev-run-args -- exec "$@"'
-
-[tasks.dev-config-show]
-description = "Run kinko config show using isolated development paths"
-run = "mise run dev-run-args -- config show"
-
-[tasks.dev-config-set]
-description = "Run kinko config set using isolated development paths"
-run = 'mise run dev-run-args -- config set "$@"'
-
-[tasks.dev-e2e]
-description = "Run automated end-to-end checks on isolated development paths"
-run = "./scripts/dev-e2e.sh"
-
-[tasks.smoke]
-description = "Run local smoke checks for kinko behavior"
-depends = ["build"]
-run = '''
-set -euo pipefail
-./kinko version | rg '^[0-9]+\.[0-9]+\.[0-9]+$|^dev$'
-go test ./...
-go build ./...
-'''
+[tasks.verify]
+depends = ["build:cli"]
+run = "bin/raven verify"
 
 [tasks.test]
-description = "Run tests"
-run = "go test -v ./..."
+depends = ["verify:packages", "verify:safety", "build:cli"]
+run = [
+  "bin/raven verify",
+  "python tests/build_paths.py",
+  "python tests/test_harness_timeout.py",
+  "python tests/negative.py",
+  "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
+  "bin/raven-quint check .raven/gate.qnt",
+  "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
+  "bin/raven-lean olean .raven/Gate.lean",
+  "bin/raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt",
+  "bin/raven-quint check .raven/grid.qnt",
+  "bin/raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
+  "bin/raven-lean olean .raven/Grid.lean",
+]
 
-[tasks.test-coverage]
-description = "Run tests with coverage"
+[tasks."test:itf"]
+depends = ["build:cli"]
+description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
+run = "python tests/stage2_itf.py"
+
+[tasks."test:quint"]
+depends = ["build:cli"]
+description = "Stage 3: codegen, typed drivers, mutants and shrinking"
+run = "python tests/stage3_quint_connect.py"
+
+[tasks.prove]
+depends = ["build:cli"]
+run = "bin/raven-lean prove"
+
+[tasks.replay]
+depends = ["build:cli"]
+run = "bin/raven-quint test"
+
+[tasks.model]
+depends = ["build:cli"]
+run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+
+[tasks."verify:lean"]
+depends = ["build:cli"]
+description = "Check the verified core or a standalone Lean proof"
+usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
+run = 'bin/raven-lean prove "$usage_file"'
+
+[tasks."raven:checkout"]
+description = "Initialize the pinned Raven Git submodule"
+run = "python -B scripts/raven-setup.py"
+
+[tasks."builds:prepare"]
+depends = ["raven:checkout"]
+description = "Link Raven and Apalache scratch directories to per-checkout storage"
+run = "python -IB vendor/raven/cli/build_paths.py --project ."
+
+[tasks."builds:migrate"]
+depends = ["raven:checkout"]
+description = "Move existing local scratch directories to per-checkout storage while idle"
+run = "python -IB vendor/raven/cli/build_paths.py --project . --migrate"
+
+[tasks."build:cli"]
+depends = ["builds:prepare"]
+description = "Build Raven from the pinned Git submodule"
+sources = ["vendor/raven/cli/*", "vendor/raven/ir/args/*.odin", "vendor/raven/.git", "scripts/raven-setup.py"]
+outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
+run = [
+  "odin build vendor/raven/cli -o:none -out:.raven/raven-boot",
+  ".raven/raven-boot install bin",
+]
+
+[tasks."build:ir"]
+description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
+depends = ["build:cli"]
+run = "bin/raven ir build-worker"
+
+[tasks."verify:safety"]
+description = "Find unsafe thread, defer and memory patterns and test the safe examples"
+depends = ["builds:prepare"]
 run = '''
-go test -coverprofile=coverage.out ./...
-go tool cover -html=coverage.out -o coverage.html
+set -eu
+safety=.agents/odin-safety
+python -B "$safety/check.py"
+python -B "$safety/test_check.py"
+odin check src -vet-nil-deref -vet-uninitialized -vet-atomic-access
+python -B scripts/odin-build.py test "$safety/examples" -vet -vet-nil-deref -vet-uninitialized -vet-atomic-access -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 '''
 
-[tasks.lint]
-description = "Run golangci-lint"
-run = "golangci-lint run ./..."
-
-[tasks.fmt]
-description = "Format Go code"
-run = "go fmt ./..."
-
-[tasks.vet]
-description = "Run go vet"
-run = "go vet ./..."
-
-[tasks.clean]
-description = "Clean build and coverage artifacts"
-run = "rm -f kinko coverage.out coverage.html"
-
-[tasks.tidy]
-description = "Tidy Go modules"
-run = "go mod tidy"
+[tasks."verify:packages"]
+depends = ["builds:prepare"]
+run = '''
+set -eu
+deps=.agents/skills/odin-package-design/scripts/deps.py
+python -B .agents/skills/odin-package-design/scripts/darwin_imports.py .
+python "$deps" ir/kernel --forbid vendor/raven/cli --forbid quint-odin
+python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
+python "$deps" replay --require counter --require quint-odin --forbid vendor/raven/cli
+python "$deps" quint-odin --forbid ir --forbid vendor/raven/cli
+'''
 
 [tasks.install-git-hooks]
 description = "Install mise tools and the repository pre-commit hook"

@@ -1,0 +1,72 @@
+{
+  "id": "implement",
+  "description": "Sol 6.2 implements the scope or fixes review findings.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.2-sol",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/implement.md",
+  "variables": {},
+  "output": {
+    "description": "Sol 6.2 implements the scope or fixes review findings.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "exit_code": {
+                "type": "integer"
+              },
+              "result": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "exit_code",
+              "result"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "design_deviations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "changed_files",
+        "checks",
+        "design_deviations",
+        "unresolved"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

@@ -1,14 +1,14 @@
 {
   "template": {
-    "url": "https://github.com/tacogips/ign-template/go-v1",
-    "path": "go-v1",
+    "url": "https://github.com/tacogips/ign-template/odin-v1",
+    "path": "odin-v1",
     "ref": "main"
   },
-  "hash": "4b93ab17fe55a2a6cfca76a232fe8f9c50887d254fcc6d6c654501abaf7311d6",
+  "hash": "17823fca0c1199a47224155b020120973b02abaa9b962b8841750b4e0066253c",
   "metadata": {
-    "generated_at": "2026-12-14T18:12:24.936176+09:00",
-    "generated_by": "ign update",
-    "template_name": "go-v1",
+    "generated_at": "2026-12-27T14:11:30.419052+09:00",
+    "generated_by": "ign checkout",
+    "template_name": "odin-v1",
     "template_version": "1.0.0",
     "ign_version": "0.1.26"
   }

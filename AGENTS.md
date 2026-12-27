@@ -129,36 +129,13 @@ feat: implement user authentication system
 
 ## Project Overview
 
-This is kinko, a Go project with a mise-managed development environment.
+This is kinko, a local encrypted environment-variable manager written in Odin.
+The command line uses the vendored slap package. State machines are modelled in
+Quint and pure kernels are proved in Lean.
 
-## Development Environment
-- **Language**: Go
-- **Task Runner**: mise
-- **Environment Manager**: mise
-- **Development Shell**: Enable `mise activate` and run `mise install`
-
-## Project Structure
-```
-.
-├── mise.toml          # Development tools, environment, and tasks
-├── scripts/           # Focused development verification scripts
-└── .gitignore         # Git ignore patterns
-```
-
-## Development Tools Available
-- `go` - Go compiler and toolchain
-- `gopls` - Go language server (LSP)
-- `gotools` - Additional Go development tools
-- `mise` - Tool and task runner
-
-## Go Code Development
-
-**IMPORTANT**: When writing Go code, you (the LLM model) MUST use the specialized agents:
-
-1. **go-coding agent** (`.agents/agents/go-coding.md`): For writing, refactoring, and implementing Go code
-2. **check-and-test-after-modify agent** (`.agents/agents/check-and-test-after-modify.md`): MUST be invoked automatically after ANY Go file modifications
-
-**Coding Standards**: Refer to `.agents/skills/go-coding-standards/` for Go coding conventions, project layout, error handling, concurrency patterns, and interface design.
+Never use the user's own vault (`~/.local/kinko`, `~/.config/kinko`) for
+development or tests. Pass `--kinko-dir` and `--config` inside a temporary
+directory to every kinko process.
 
 ## Design Documentation
 
@@ -170,132 +147,80 @@ This is kinko, a Go project with a mise-managed development environment.
 
 **Design References**: See `design-docs/references/README.md` for all external references and design materials.
 
-## Implementation Planning and Execution
+## Implementation Plans
 
-**IMPORTANT**: Implementation tasks MUST follow implementation plans. Implementation plans translate design documents into actionable specifications without code.
+Keep plans in `impl-plans/active/` and move finished ones to
+`impl-plans/completed/`. See the impl-plan skill.
 
-### Implementation Workflow
+## Odin development
 
-```
-Design Document --> Implementation Plan --> Implementation --> Completion
-     |                    |                      |               |
-design-docs/         impl-plans/            go-coding        Progress
-specs/*.md          active/*.md              agent            Update
-```
+Use the odin-coding skill for package changes, raven-quint for state machines
+and raven-lean for verified algorithms. Work from a reviewed invariant or theorem,
+implement the smallest change that satisfies it, then run `mise run test`.
+Keep generated traces and binaries under .raven. Check in a minimized failing
+trace under tests when it becomes a regression test.
 
-### Creating Implementation Plans
+Threads, `defer` cleanup, allocations and foreign callbacks follow the memory
+safety rules of the odin-coding skill, with details in `.agents/odin-safety/GUIDE.md`.
+Run `mise run verify:safety` after changing Odin code.
 
-Use the `/impl-plan` command or `impl-plan` agent to create implementation plans:
+Compile checks and tests with `-o:none`. Use `-o:speed` only for the release
+check (`ODIN_CHECK_RELEASE=1`), benchmarks and shipped binaries.
 
-```bash
-/impl-plan design-docs/specs/architecture.md#feature-name
-```
+Use the homebrew-release skill for Odin CLI archives, GitHub Releases for
+Homebrew, tap formula updates and installation checks.
 
-**Skill Reference**: Refer to `.agents/skills/impl-plan/SKILL.md` for implementation plan guidelines.
+For Odin package boundaries and dependency checks, use the
+[odin-package-design skill](.agents/skills/odin-package-design/SKILL.md).
+Run `mise run verify:packages` after changing imports. Update its checks
+when replacing the sample packages with your own.
 
-**Output Location**: All implementation plans MUST be saved to `impl-plans/` directory.
+### Temporary files
 
-### Implementation Plan Contents
+Run this sequence before changing HOME or writing output:
 
-Each implementation plan includes:
-
-1. **Design Reference**: Link to specific design document section
-2. **Deliverables**: File paths, function signatures, interface definitions (NO CODE)
-3. **Subtasks**: Parallelizable work units with dependencies
-4. **Completion Criteria**: Definition of done for each task
-5. **Progress Log**: Session-by-session tracking
-
-### Multi-Session Implementation
-
-Implementation spans multiple sessions with these rules:
-
-- Each subtask should be completable in one session
-- Non-interfering subtasks can be executed concurrently
-- Progress log must be updated after each session
-- Completion criteria checkboxes mark progress
-
-### Concurrent Implementation
-
-Subtasks marked as "Parallelizable: Yes" can be implemented concurrently:
-
-```markdown
-### TASK-001: Core Types
-**Parallelizable**: Yes
-
-### TASK-002: Parser (depends on TASK-001)
-**Parallelizable**: No (depends on TASK-001)
-
-### TASK-003: Validator
-**Parallelizable**: Yes
+```sh
+expected=$(python -IB vendor/raven/cli/build_paths.py --project . --print-path) || exit $?
+if [ -L "$expected" ]; then echo "Invalid configured Raven destination" >&2; exit 1; fi
+if [ -e .raven ] || [ -L .raven ]; then
+  active=$(python -IB vendor/raven/cli/build_paths.py --project . --print-home) || exit $?
+  if [ ! -L .raven ] || [ ! -d .raven ] || [ "$active" != "$expected" ]; then
+    echo "Invalid Raven placement" >&2; exit 1
+  fi
+fi
+python -IB vendor/raven/cli/build_paths.py --project . || exit $?
+output=$(python -IB vendor/raven/cli/build_paths.py --project . --print-home) || exit $?
+if [ -L "$expected" ] || [ ! -L .raven ] || [ ! -d .raven ] || [ "$output" != "$expected" ]; then
+  echo "Invalid Raven placement" >&2; exit 1
+fi
+root=$(python3 -B scripts/odin_paths.py) || exit $?
 ```
 
-TASK-001 and TASK-003 can be implemented in parallel via separate subtasks.
+To keep the configured spelling of the Odin output root (symlink aliases and
+spaces, never the physical target), capture it the same way, after the Raven
+checks and before changing HOME. `--logical` accepts no other flag and fails
+instead of printing a physical fallback:
 
-### Executing Implementation
-
-When implementing from a plan:
-
-1. Read the implementation plan from `impl-plans/active/`
-2. Select a subtask (consider parallelization and dependencies)
-3. Use the `go-coding` agent with the deliverable specifications
-4. Update the plan's progress log and completion criteria
-5. When all tasks complete, move plan to `impl-plans/completed/`
-
-## Task Management
-- Use `mise run` for build automation
-- Define tasks in `mise.toml`
-
-## Git Workflow
-- Create meaningful commit messages
-- Keep commits focused and atomic
-- Follow conventional commit format when appropriate
-
-## Implementation Progress Tracking
-
-Implementation progress is tracked within implementation plans in `impl-plans/`:
-
-### Directory Structure
-```
-impl-plans/
-├── README.md                    # Index of all implementation plans
-├── active/                      # Currently active implementation plans
-│   └── <feature>.md             # One file per feature being implemented
-├── completed/                   # Completed implementation plans (archive)
-│   └── <feature>.md             # Completed plans for reference
-└── templates/                   # Plan templates
-    └── plan-template.md         # Standard plan template
+```sh
+logical=$(python3 -B scripts/odin_paths.py --logical) || exit $?
 ```
 
-### Progress Tracking in Plans
+Hand it to the foreground subprocess started by the existing background runner
+as one quoted argument, and propagate its status:
 
-Each implementation plan tracks progress through:
-
-1. **Status**: `Planning` | `Ready` | `In Progress` | `Completed`
-2. **Subtask Status**: Each subtask has its own status
-3. **Completion Criteria**: Checkboxes for each criterion
-4. **Progress Log**: Session-by-session updates
-
-Example subtask format:
-```markdown
-### TASK-001: Core Parser Implementation
-**Status**: In Progress
-**Parallelizable**: Yes
-**Deliverables**: internal/parser/variable.go
-
-**Completion Criteria**:
-- [x] ParseVariables function implemented
-- [x] Variable struct defined
-- [ ] Unit tests written and passing
-- [ ] go build passes
-
-## Progress Log
-
-### Session: 2025-01-04 10:00
-**Tasks Completed**: TASK-001 partially
-**Notes**: Implemented core parsing, tests pending
+```sh
+HOME="$private_home" some-command "$logical" || exit $?
 ```
 
-## Notes
-- This project uses mise for reproducible development environments
-- Use `mise activate` for automatic tool and environment activation
-- All development dependencies and tasks are managed through `mise.toml`
+It names the same directory as the default output, so no separate output tree
+exists. Do not start extra runners, terminals or watchers for it.
+
+After bootstrap, use `raven builds prepare` and `raven home` from the
+checkout root. Check `raven builds path` for the configured destination.
+Apply the same checks before and after preparation with these commands. Stop on placement errors. Never replace an existing directory or link
+during normal setup. Use the captured paths after switching HOME.
+Create Git worktrees outside `.raven`; its contents expire. When a worktree is
+finished, run `builds-gc --checkout <worktree> --apply` if that command is
+installed, then remove the worktree.
+For disposable foreground test binaries use `raven builds run` and the
+child's `RAVEN_RUN_DIR`. Keep durable evidence outside that directory.
