@@ -1,6 +1,6 @@
 # kinko
 
-`kinko` is a local encrypted environment-variable manager written in Odin. The Odin release supports macOS and Linux on amd64 and arm64.
+`kinko` is a local encrypted environment-variable manager written in Odin. The Odin release has been run and tested on macOS arm64. The macOS amd64 and Linux amd64 and arm64 builds have been cross-checked by the compiler and packaged. Native execution on those three targets is pending.
 
 ## Warning: Alpha Version
 
@@ -28,6 +28,10 @@ Secrets Manager project. Every sync command that reads cross-scope data asks
 for the vault password again and holds the vault mutation lock for a consistent
 snapshot. Secret values and access tokens are excluded from plans, progress,
 JSON output, checkpoints, and cleanup manifests.
+
+For online sync, `--provider` takes precedence over the encrypted
+`sync.provider` setting. If both are omitted and exactly one provider is
+configured, kinko names it on stderr and uses it. This release ships `bws`.
 
 The compatibility defaults remain unchanged: an unfiltered `sync push` or
 `sync pull` selects all profiles, local path scopes, and shared entries;
@@ -384,13 +388,23 @@ sequenceDiagram
     end
 ```
 
-## Version and release artifacts
+## Odin release notes
 
 The root `VERSION` file supplies the build version shown by `kinko version`.
 
-The Odin release drops Windows support on amd64 and arm64. macOS and Linux
-releases ship `kinko_<version>_<os>_<arch>.tar.gz` for amd64 and arm64. From
-macOS, stage and verify the four archives with the pinned toolchain.
+The Odin release drops Windows support on amd64 and arm64. Release archives use
+`kinko_<version>_<os>_<arch>.tar.gz`. The macOS arm64 archive has been run and
+tested on macOS arm64. The macOS amd64 and Linux amd64 and arm64 builds have been
+cross-checked by the compiler and packaged. They have yet to run natively.
+
+Before the first push with this release, reset baselines for entries that a
+previous release marked as remote-only during a push or skipped during conflict
+resolution. Old baselines can make an entry look eligible for deletion or
+overwrite. Preview with `kinko sync reset --provider=bws --baseline` and the
+appropriate `--select-key`, `--select-profile`, or `--select-path` selectors.
+Repeat with `--yes` to apply, then review `kinko sync push --provider=bws --dry-run`.
+
+From macOS, stage and verify the four archives with the pinned toolchain.
 
 ```bash
 mise exec -- scripts/build-release.sh
@@ -422,7 +436,11 @@ mise run test
 ```
 
 `mise run build` prints the path to the checkout's executable. The development
-tasks use isolated data and bootstrap paths.
+tasks use isolated data and bootstrap paths. `mise run dev-e2e` exercises the
+checkout CLI with a temporary vault and the host's session keychain.
+`mise run prove`, `mise run model`, and `mise run replay` check the Lean
+proofs, Quint models, and replay adapters. The local full gate uses the Go
+reference executable for cross-version compatibility tests.
 
 ## Basic Usage
 
@@ -819,7 +837,9 @@ Note:
 
 ## BWS transport security
 
-The configured BWS executable handles TLS for Bitwarden API requests.
+kinko opens no network connections. The `bws` program makes all TLS
+connections with its own trust store. Keep `bws` updated. kinko pins the
+endpoints it passes to `bws` and accepts only HTTPS endpoints.
 
 ### Security review follow-up
 

@@ -19,7 +19,7 @@ Apply this skill when:
 ## Purpose
 
 Implementation plans bridge the gap between design documents (what to build) and actual implementation (how to build). They provide:
-- Clear deliverables with Go type definitions
+- Clear deliverables with Odin type definitions
 - Simple status tracking tables
 - Checklist-based completion criteria
 - Progress tracking across sessions
@@ -141,41 +141,34 @@ Each implementation plan file MUST include:
 
 ### 3. Modules and Types
 
-List each module with its Go type definitions. **USE ACTUAL GO CODE** for interfaces, structs, and function signatures - not prose descriptions.
+List each module with its Odin type definitions. **USE ACTUAL ODIN DECLARATIONS** for structs, procedure types, and procedure signatures - not prose descriptions.
 
 ```markdown
 ## Modules
 
 ### 1. Core Interfaces
 
-#### internal/interfaces/filesystem.go
+#### src/storage/system.odin
 
 **Status**: NOT_STARTED
 
-```go
-type FileSystem interface {
-    ReadFile(path string) ([]byte, error)
-    WriteFile(path string, content []byte) error
-    Exists(path string) (bool, error)
-    Watch(path string) (<-chan WatchEvent, error)
+```odin
+File_System :: struct {
+    data: rawptr,
+    read_file: proc(data: rawptr, path: string, allocator: mem.Allocator) -> ([]byte, fault.Error),
+    write_file: proc(data: rawptr, path: string, content: []byte) -> fault.Error,
 }
 
-type WatchEvent struct {
-    Type WatchEventType
-    Path string
+Watch_Event :: struct {
+    kind: Watch_Event_Kind,
+    path: string,
 }
 
-type WatchEventType int
-
-const (
-    WatchCreate WatchEventType = iota
-    WatchModify
-    WatchDelete
-)
+Watch_Event_Kind :: enum u8 { Create, Modify, Delete }
 ```
 
 **Checklist**:
-- [ ] Define FileSystem interface
+- [ ] Define File system operations
 - [ ] Define WatchEvent struct
 - [ ] Export from interfaces package
 - [ ] Unit tests
@@ -190,9 +183,9 @@ Use simple tables for overview tracking:
 
 | Module | File Path | Status | Tests |
 |--------|-----------|--------|-------|
-| FileSystem interface | `internal/interfaces/filesystem.go` | NOT_STARTED | - |
-| ProcessManager interface | `internal/interfaces/process.go` | NOT_STARTED | - |
-| Mock implementations | `internal/test/mocks/*.go` | NOT_STARTED | - |
+| File system operations | `src/storage/system.odin` | NOT_STARTED | - |
+| Process runner | `src/process/os_runner.odin` | NOT_STARTED | - |
+| Mock implementations | `internal/test/mocks/*.odin` | NOT_STARTED | - |
 ```
 
 ### 5. Dependencies
@@ -217,8 +210,8 @@ Simple checklist:
 
 - [ ] All modules implemented
 - [ ] All tests passing
-- [ ] go build passes
-- [ ] go vet passes
+- [ ] mise run build passes
+- [ ] mise run vet passes
 - [ ] Integration verified
 ```
 
@@ -238,35 +231,26 @@ Track session-by-session progress:
 
 ## Content Guidelines
 
-### INCLUDE Go Code
+### Include Odin declarations
 
-**ALWAYS** include actual Go code for:
-- Interface definitions
+**ALWAYS** include Odin declarations for:
+- Procedure types for injected dependencies
 - Struct definitions
 - Type aliases and constants
-- Function signatures (name, parameters, return types)
+- Procedure signatures (name, parameters, return types)
 
 Example:
 ```markdown
-```go
-type SessionGroup struct {
-    ID        string       // Format: YYYYMMDD-HHMMSS-{slug}
-    Name      string
-    Status    GroupStatus
-    Sessions  []GroupSession
-    Config    GroupConfig
-    CreatedAt time.Time
+```odin
+Session_Group :: struct {
+    id: string,
+    name: string,
+    status: Group_Status,
+    sessions: []Group_Session,
+    created_at: time.Time,
 }
 
-type GroupStatus string
-
-const (
-    GroupStatusCreated   GroupStatus = "created"
-    GroupStatusRunning   GroupStatus = "running"
-    GroupStatusPaused    GroupStatus = "paused"
-    GroupStatusCompleted GroupStatus = "completed"
-    GroupStatusFailed    GroupStatus = "failed"
-)
+Group_Status :: enum u8 { Created, Running, Completed, Failed }
 ```
 ```
 
@@ -279,20 +263,20 @@ const (
 
 ### Format Comparison
 
-**GOOD** (Go-first):
+**GOOD** (Odin):
 ```markdown
-#### internal/interfaces/clock.go
+#### src/session/env.odin
 
-```go
-type Clock interface {
-    Now() time.Time
-    Timestamp() string
-    Sleep(d time.Duration)
+```odin
+Clock :: struct {
+    data: rawptr,
+    now: proc(data: rawptr) -> time.Time,
+    sleep: proc(data: rawptr, delay: time.Duration),
 }
 ```
 
 **Checklist**:
-- [ ] Define Clock interface
+- [ ] Define Clock procedure types
 - [ ] Export from interfaces package
 ```
 
@@ -323,7 +307,7 @@ Mark dependencies explicitly in the status table.
 ### Creating a Plan
 1. Read the design document
 2. Identify feature boundaries
-3. Define Go interfaces, structs, and types
+3. Define Odin procedures, structs, and types
 4. List modules with status tracking
 5. Set completion criteria
 6. Create plan file in `impl-plans/active/`
@@ -346,7 +330,7 @@ Mark dependencies explicitly in the status table.
 |---------|----------|--------|
 | Header | Yes | Markdown metadata |
 | Design Reference | Yes | Link + summary |
-| Modules | Yes | Go code blocks + checklist |
+| Modules | Yes | Odin declarations + checklist |
 | Status Table | Yes | Simple table |
 | Dependencies | Yes | Simple table |
 | Completion Criteria | Yes | Checklist |

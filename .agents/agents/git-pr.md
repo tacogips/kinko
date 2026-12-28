@@ -130,8 +130,8 @@ A  <file3>
      - Display summary of fixes made:
        ```
        Fixed typos:
-       - path/to/file1.go: "recieve" -> "receive" (line 42)
-       - path/to/file2.go: "occured" -> "occurred" (line 15)
+       - path/to/file1.odin: "recieve" -> "receive" (line 42)
+       - path/to/file2.odin: "occured" -> "occurred" (line 15)
        ```
    - If no typos found: Continue silently to Step 3
 
@@ -241,33 +241,17 @@ Check if diff is manageable (<10,000 lines, <50 files).
 For all modified/new usecase functions, verify:
 
 1. **Authorization field**: Struct includes `auth Authorizer` field
-2. **Get auth context**: Function calls `auth.By*()` methods
+2. **Resolve the request's authorization context**: Function calls `auth.By*()` methods
 3. **Check permissions**: Calls `Can*()` on authorization context
 4. **Handle failure**: Returns `ErrForbidden` if unauthorized
 
 **Reference pattern**:
-```go
-type DeleteDocumentUsecase struct {
-    auth Authorizer
-    repo DocumentRepository
-    // ...
-}
-
-func (u *DeleteDocumentUsecase) Delete(ctx context.Context, event DeleteDocumentEvent) (*Output, error) {
-    // Get auth context
-    authCtx, err := u.auth.ByDocumentID(ctx, event.Input.ID)
-    if err != nil {
-        return nil, err
-    }
-
-    // Check permission
-    if !authCtx.CanDeleteDocument(event.UserID) {
-        log.Error("Authorization failed on delete_document", "user_id", event.UserID)
-        return nil, ErrForbidden
-    }
-
-    // Perform operation
-    return u.repo.Delete(ctx, event.Input)
+```odin
+delete_document :: proc(service: ^Service, request: Request) -> fault.Error {
+    decision, err := authorize_document(service.auth, request.document_id)
+    if err.kind != .None do return err
+    if !decision.can_delete do return fault.fixed(11, "permission denied")
+    return service.repo.delete(service.repo.data, request.document_id)
 }
 ```
 

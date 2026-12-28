@@ -49,8 +49,11 @@ print_status :: proc(h: ^Host, r: ^Record, a: mem.Allocator) -> fault.Error {
 	mount, err := mount_state(h, r, a)
 	if err.kind != .None do return err
 	state := "mounted" if mount.mounted else "locked"
-	separator := "\t" if mount.detail != "" else ""
-	write_line(&h.rt.stdout, a, r.name, "\t", state, separator, mount.detail, "\n")
+	if gostd.trim_space(mount.detail) != "" {
+		write_line(&h.rt.stdout, a, r.name, "\t", state, "\t", mount.detail, "\n")
+	} else {
+		write_line(&h.rt.stdout, a, r.name, "\t", state, "\n")
+	}
 	return {}
 }
 

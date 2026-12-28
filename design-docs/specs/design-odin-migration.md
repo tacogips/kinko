@@ -662,7 +662,7 @@ fake_store :: proc(f: ^Fake_Store) -> session.Store
 - **No kinko binary exists before `cli`.** Until then an area writes its scenario files and checks them with Go in both roles (`tests/differential.py --reference-only`). `cli` runs them in all four role combinations, `acceptance` repeats this on the final tree.
 - **The scenario format is complete.** `harness` implements every field of the [format](design-odin-cli-delivery.md#scenario-format), so no later package edits the runner. That includes encrypted backup archives, names that contain a time, a fixed machine ID, and expected differences between Odin and Go. A documented deviation is written into the scenario with its number. It is never hidden by a mask.
 - **A test belongs to the package that has the code it calls.** T28:201, T28:558, T28:575 and T28:590 call only `src/input` and are written by `input`. T32:59 and T32:136 open the restored vault with `vault.unwrap_dek`, because `archive` does not depend on `session`.
-- Parallel `quint verify` runs need different ports. `raven-quint verify` picks a free one for each run, so nobody calls `quint verify` directly.
+- Model checks use the package runner so they share the pinned verifier environment, definedness reviews and checker cache.
 
 ### Checks
 
@@ -702,12 +702,12 @@ The runner reads `tests/checks/<id>.json` and runs in the foreground. `KINKO_CHE
 
 | Field | Runs |
 |---|---|
-| `check` | `odin check` with the `vet` flags of the CLI design and `-no-entry-point` except for a program. Runs for the native target, Linux amd64 and Linux arm64. |
+| `check` | `odin check` with the `vet` flags of the CLI design and `-no-entry-point` except for a program. Runs for the native target, Linux amd64 and Linux arm64. The vault replay checks normalize the generator's space indents in a private copy and scope style vet to the adapter package. |
 | `programs` | Build through `scripts/odin-build.py` with `-define:KINKO_VERSION` from `VERSION`; `tests` get the same define |
 | `uses` | Build programs that other check files declare, see [Programs](#programs-of-other-work-packages) |
 | `tests` | `odin test -vet -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`, then again for each sanitizer |
 | `lean` | `raven-ir check-lean`, `raven-lean prove`, then each mutant of the kernel, which must fail in the named theorem |
-| `quint` | `raven-ir check-quint` for each file in `extracted`, `quint test --main M` for each module in `tests`, `raven-quint verify --backend tlc --main MAIN --step STEP --invariant INVARIANT`, then witnesses and mutants |
+| `quint` | `raven-ir check-quint` for each file in `extracted`, `quint test --backend rust --main M` for each test module, exhaustive verification of each holding invariant, then witnesses and mutants |
 | `replay` | See [Replay](#replay-entries) |
 | `scripts` | The command as given |
 
@@ -717,7 +717,7 @@ The runner reads `tests/checks/<id>.json` and runs in the foreground. `KINKO_CHE
 
 Optional are all top-level fields except `id`, and `sanitize`, `threads`, `mutants`, `extracted`, `tests`, `witnesses`, `main`, `step`, `samples`, `seed`, `fixed` and `coverage` inside them. The defaults are the spec file stem for `main`, `step` for `step`, the trace count for `samples` and 42 for `seed`.
 
-**Witnesses and mutants of a model.** Each witness is an invariant that must be violated. Each mutant must violate the invariant that `breaks` names. The run counts only if the output has a line that starts with `[violation]` and the exit status is not 0. Any other failure, such as a port in use, a type error or a time limit, is an error of the check and not a success. A mutant has one of three forms:
+**Witnesses and mutants of a model.** Each witness is an invariant that must be violated. Each mutant must violate the invariant that `breaks` names. The runner first uses the Rust simulator with seed 42 and printed limits. A clean search without a counterexample proceeds to exhaustive verification. Parse, type, execution and infrastructure errors fail the check. A mutant has one of three forms:
 
 | Fields | Changes |
 |---|---|
@@ -727,10 +727,16 @@ Optional are all top-level fields except `id`, and `sanitize`, `threads`, `mutan
 
 **Private tree.** A mutant never changes the checkout. The runner makes a directory below `.raven` with copies of `src`, `replay`, `specs`, `proofs` and `tests/fixture` and links to everything else that a build needs, changes the copy and runs there. A `find` text that does not occur exactly once in the file, or in all files of the kernel together, is an error. So is a mutant that no longer compiles or that cannot be extracted.
 
-Each model verification invokes Raven with a freshly chosen checker port. If
-Apalache reports a bind collision before producing a verification result, the
-runner logs the exit status and retries the same verification up to twice.
-The expected success or violation still has to occur.
+The exhaustive engine defaults to Veil. A check file may declare `backend: tlc`
+with a model-specific `reason`. All current models use Veil. The runner checks
+that a holding verdict explored at least one state and verifies a named
+counterexample for each expected violation. It checks partial operators
+against definedness reviews bound to the compiled syntax and property. Reviews
+come from the model entry's optional `definedness` field or
+`tests/vectors/foundation/quint-definedness.json`. The
+installation task prepares Quint's pinned Rust evaluator and Veil's isolated
+Lean 4.35.0 workspace on the Raven build volume. Kinko proofs still use Lean
+4.36.0. The checker cache persists and is locked during verification.
 
 #### Import check
 

@@ -1,0 +1,2 @@
+.codex/skills/example/SKILL.md
+Build the cmd/kinko entry point.

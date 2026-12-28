@@ -2,15 +2,32 @@
 package parity_folder
 
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
 
+import "../../../src/fault"
 import "../../../src/folder"
 import "../../../src/session"
 import "../../../src/storage"
 import "../../fixture/folders"
+
+@(test)
+folder_status_omits_blank_backend_detail :: proc(t: ^testing.T) {
+	w: folders.Workspace
+	defer folders.teardown(&w)
+	if !setup(t, &w) || !ok(t, folder.add(&w.host, NAME)) do return
+	out := strings.builder_make(A())
+	defer strings.builder_destroy(&out)
+	w.rt.stdout.stream = strings.to_stream(&out)
+	w.host.deps.backend.status = proc(_: rawptr, _: ^folder.Target, _: mem.Allocator) -> (folder.Mount_Status, fault.Error) {
+		return {detail = " \t "}, {}
+	}
+	if !ok(t, folder.status(&w.host, NAME)) do return
+	testing.expect_value(t, strings.to_string(out), "private\tlocked\n")
+}
 
 @(test)
 TestFolderAddRegistersEncryptedConfigAndGitignore :: proc(t: ^testing.T) {

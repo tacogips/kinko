@@ -233,7 +233,7 @@ This agent should return a JSON structure that the PR generation agent can use:
   "pr_url": "https://github.com/owner/repo/pull/123",
   "review_comments": [
     {
-      "file_path": "internal/usecase/user_service.go",
+      "file_path": "internal/usecase/user_service.odin",
       "line_number": 45,
       "comment_url": "https://github.com/owner/repo/pull/123#discussion_r456789",
       "summary": "Fixed missing error handling"

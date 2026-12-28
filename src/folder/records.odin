@@ -134,17 +134,18 @@ decode_record :: proc(node: gostd.Json_Value, dst: ^Record, index: int, a: mem.A
 		for tag, i in FIELD_NAMES {
 			if !field_equal(member.name, tag) do continue
 			if member.value.kind == .Null do break
+			if member.value.kind != .String {
+				field_buf: [64]byte
+				field := fmt.bprintf(field_buf[:], "%s.%s", prefix, member.name)
+				target := "time.Time" if i >= 5 else "string"
+				return type_error(member.value, "folderConfigPayload", field, target, a)
+			}
 			value := member.value.text
 			time_buf: [35]byte
 			if i >= 5 {
-				if member.value.kind != .String do return fault.fixed(1, "Time.UnmarshalJSON: input is not a JSON string")
 				normalized, ok := gostd.normalize_rfc3339(value, time_buf[:])
 				if !ok do return quoted_error(a, "parsing time ", value, ": invalid RFC 3339 time")
 				value = normalized
-			} else if member.value.kind != .String {
-				field_buf: [64]byte
-				field := fmt.bprintf(field_buf[:], "%s.%s", prefix, tag)
-				return type_error(member.value, "folderConfigPayload", field, "string", a)
 			}
 			owned, ae := strings.clone(value, a)
 			if ae != nil do return fault.out_of_memory()
@@ -165,7 +166,7 @@ decode_records :: proc(root: gostd.Json_Value, r: ^Records, a: mem.Allocator) ->
 		if !field_equal(member.name, "folders") do continue
 		nodes := member.value.items
 		if member.value.kind != .Null && member.value.kind != .Array {
-			return type_error(member.value, "folderConfigPayload", "folders", "[]kinko.FolderRecord", a)
+			return type_error(member.value, "folderConfigPayload", member.name, "[]kinko.FolderRecord", a)
 		}
 		for &item in r.items[min(len(r.items), len(nodes)):] do destroy_record(&item, a)
 		if member.value.kind == .Null || len(nodes) == 0 {

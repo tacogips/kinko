@@ -7,6 +7,12 @@ This document describes system architecture and design decisions for `kinko`.
 `kinko` is a local encrypted secret store for environment variables.
 The architecture prioritizes accidental leakage prevention (git/log/history/agent output) while acknowledging that full OS-compromise defense is out of scope for MVP.
 
+The Odin entry point in `src/main.odin` assembles the slap-based CLI
+in `src/cli`. Packages under `src/vault`, `src/storage` and `src/session`
+handle encrypted persistence, file replacement and session state. The sync
+planner and executor use the provider interfaces in `src/provider`. The
+Bitwarden adapter in `src/bws` owns endpoint validation and the child process.
+
 ---
 
 ## Goals
@@ -121,9 +127,8 @@ Implication:
 2. Argon2id derives the corresponding KEK from stored salt + KDF parameters.
 3. KEK unwraps `DEK`.
 4. `DEK` decrypts vault payload in memory.
-5. Decrypted key material is not persisted in plaintext. In-process cleanup is
-   best-effort memory hygiene within Go runtime limits and must not be
-   documented as guaranteed erasure.
+5. Decrypted key material stays in memory. Packages wipe the key and password
+   buffers they own before release. In-process wiping is best effort.
 
 ### Integrity
 
@@ -253,17 +258,14 @@ than transparent reuse of the old registration.
 
 Encrypted config shape:
 
-```go
-type FolderRecord struct {
-    Name       string
-    Profile    string
-    Path       string
-    Backend    string
-    FolderID   string
-    CreatedAt  time.Time
-    UpdatedAt  time.Time
+```odin
+Record :: struct {
+    name, profile, path, backend, folder_id: string,
+    created_at, updated_at: string,
 }
 ```
+
+The timestamps use the stored RFC 3339 strings.
 
 The mountpoint is intentionally not stored as trusted state; it is derived from
 the current registered path and name. This avoids stale absolute path metadata
@@ -287,16 +289,9 @@ The current macOS sparsebundle capacity is fixed at `1g`. User-selectable
 folder capacity, validation, and resize behavior are future folder-backend
 work.
 
-The backend interface isolates platform-specific command execution:
-
-```go
-type FolderBackend interface {
-    Ensure(ctx context.Context, record FolderRecord, secret string) error
-    Mount(ctx context.Context, record FolderRecord, secret string, mountpoint string) error
-    Unmount(ctx context.Context, record FolderRecord, mountpoint string) error
-    Status(ctx context.Context, record FolderRecord, mountpoint string) (FolderMountStatus, error)
-}
-```
+The `Backend` procedure table in `src/folder/backend.odin` isolates platform
+commands. Each operation gets a `Target` with the data directory, registration
+and mountpoint. Ensure and mount also receive the folder secret.
 
 All subprocess calls must use argument arrays, never shell interpolation. The
 environment passed to backend commands is minimal and must not inherit arbitrary

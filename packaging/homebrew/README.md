@@ -17,9 +17,11 @@ the repository root. Copy the staged files before Raven cleans up its output.
 Use `RELEASE_VERSION` on the builder and pass that same version to the renderer
 when preparing a version other than the one in `VERSION`.
 
-Check the candidate formula locally.
+Check the staged archive members, binary architectures, checksum sidecars,
+and candidate formula locally.
 
 ```bash
+mise exec -- python -B tests/release_scripts.py --check-homebrew .raven/homebrew
 ruby -c .raven/homebrew/Formula/kinko.rb
 ```
 

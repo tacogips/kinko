@@ -485,7 +485,7 @@ git fetch origin {commit_sha}
 ```
 PR: #123 ({owner}/{repo})
 Thread ID: PRRT_abc123
-File: src/parser/parser.go:42
+File: src/parser/parser.odin:42
 Original Commit: def456
 Comment: "Add validation for empty input"
 ```
@@ -493,13 +493,13 @@ Comment: "Add validation for empty input"
 **Process:**
 1. Fetch original source:
    ```bash
-   git show def456:src/parser/parser.go | sed -n '37,47p'
+   git show def456:src/parser/parser.odin | sed -n '37,47p'
    ```
    Result: Shows function without input validation
 
 2. Fetch current source:
    ```bash
-   git show HEAD:src/parser/parser.go | sed -n '37,50p'
+   git show HEAD:src/parser/parser.odin | sed -n '37,50p'
    ```
    Result: Shows function with `if input == "" { return error }` added
 
@@ -521,7 +521,7 @@ Comment: "Add validation for empty input"
 
 6. Output:
    ```
-   [RESOLVED] src/parser/parser.go:42
+   [RESOLVED] src/parser/parser.odin:42
      Comment: "Add validation for empty input"
      Fixed in: commit def456 (PR #123)
      Resolution Reason: Input validation added at line 38-40 with empty string check
@@ -535,7 +535,7 @@ Comment: "Add validation for empty input"
 ```
 PR: #456 ({owner}/{repo})
 Thread ID: PRRT_xyz789
-File: src/config/loader.go:55
+File: src/config/loader.odin:55
 Original Commit: abc123
 Comments in thread:
   1. @reviewer: "Consider adding nil check here"
@@ -565,7 +565,7 @@ Comments in thread:
 
 5. Output:
    ```
-   [RESOLVED] src/config/loader.go:55
+   [RESOLVED] src/config/loader.odin:55
      Comment: "Consider adding nil check here"
      Fixed in: PR #456 (no code change needed)
      Resolution Reason: Acknowledged as no action needed: "This is intentional - the caller guarantees non-nil value per the interface contract"

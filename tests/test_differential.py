@@ -44,7 +44,10 @@ assert str(config) == os.environ["KINKO_CONFIG"]
 root = base.parent.parent.parent if base.parent.parent.name == "at" else base.parent
 assert Path.cwd() == root / "work"
 assert Path(os.environ["TMPDIR"]) == root / "tmp"
-action, *args = sys.argv[5:] or ["internal"]
+args = sys.argv[5:]
+if args[:3] == ["--profile", "folder", "--path=."]:
+    args = args[3:]
+action, *args = args or ["internal"]
 mutation = os.environ.get("MUTATION", "") if odin else ""
 
 def write(path, contents):
@@ -281,6 +284,15 @@ class FakeTests(unittest.TestCase):
             case["env"] = {"MUTATION": mutation}
             with self.subTest(mutation=mutation), self.assertRaisesRegex(runner.Invalid, diagnostic):
                 self.run_case(case)
+
+    def test_folder_add_recognizes_global_flags_before_command(self):
+        case = {"name": "sparse-bundle-global-options", "steps": [
+            {"by": "a", "args": ["--profile", "folder", "--path=.", "folder", "add", "image"], "exit": 0},
+            {"by": "b", "args": ["folder", "status", "image"], "exit": 0},
+        ]}
+        snapshots, _ = self.run_case(case)
+        band = "data/folders/fixture-folder/macos.sparsebundle/bands/0"
+        self.assertEqual(snapshots[-1].tree[band].content, b"<sparse-bundle:3>")
 
     def archive_case(self, mutation=""):
         return {"name": "fake-archive", "env": {"MUTATION": mutation},

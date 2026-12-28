@@ -5,7 +5,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
-from package_checks import change, private_tree, require, run
+from package_checks import change, check_model_property, private_tree
 
 
 SPEC = "specs/sync_run.qnt"
@@ -19,16 +19,12 @@ DISABLED_TRANSITIONS = (
 
 def main():
     for witness, guard in DISABLED_TRANSITIONS:
-        with private_tree(ROOT) as private:
+        with private_tree(ROOT, writable=False) as private:
             change(private, [private / SPEC], {
                 "find": SEND_GUARD,
                 "replace": f"{SEND_GUARD}\n      {guard},",
             })
-            output = run([ROOT / "bin/raven-quint", "verify", SPEC, "--backend", "tlc",
-                          "--main", "sync_run", "--step", "step", "--invariant", witness],
-                         cwd=private, capture=True, retry_apalache_bind=True)
-            require(any(line.startswith("[ok]") for line in output.splitlines()),
-                    f"TLC did not establish {witness} with the transition disabled")
+            check_model_property({"spec": SPEC}, "sync_run", witness, private, ROOT)
 
 
 if __name__ == "__main__":

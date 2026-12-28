@@ -6,7 +6,9 @@
     "src/vault",
     "tests/fixture/vaults",
     "tests/parity/vault/peer",
-    "tests/bench/vault"
+    "tests/bench/vault",
+    "replay/vault_lock",
+    "replay/vault_replace"
   ],
   "tests": [
     {

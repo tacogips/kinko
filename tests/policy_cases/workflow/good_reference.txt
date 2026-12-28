@@ -1,0 +1,2 @@
+design-docs/specs/architecture.md
+The Go reference binary is used for parity tests. Run mise run test.

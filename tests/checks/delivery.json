@@ -4,6 +4,7 @@
   "programs": [{"package": "tests/errno_vectors", "name": "errno_vectors"}],
   "scripts": [
     ["python", "-B", "tests/release_scripts.py"],
+    ["gitleaks", "dir", "--redact", "."],
     ["shellcheck", "scripts/build-target.sh", "scripts/build-release.sh", "scripts/build-homebrew-release.sh", "scripts/render-homebrew-formula.sh"]
   ]
 }

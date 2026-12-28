@@ -133,13 +133,14 @@ build_target() (
   binary="$work/kinko"
   case "$platform" in
     darwin)
-      odin build "$package" "${flags[@]}" -minimum-os-version:13.0 "-out:$binary"
+      odin build "$package" "${flags[@]}" -minimum-os-version:13.0 \
+        '-extra-linker-flags:-Wl,-dead_strip_dylibs' "-out:$binary"
       ;;
     linux)
       zig_arch=x86_64
       if [[ "$arch" == arm64 ]]; then zig_arch=aarch64; fi
       odin build "$package" "${flags[@]}" -build-mode:obj -use-single-module "-out:$work/kinko.o"
-      zig build-exe "$work/kinko.o" -target "$zig_arch-linux-musl" -static -lc -lm "-femit-bin=$binary"
+      zig build-exe "$work/kinko.o" -target "$zig_arch-linux-musl" -static -fstrip -lc -lm "-femit-bin=$binary"
       ;;
   esac
   chmod 0755 "$binary"

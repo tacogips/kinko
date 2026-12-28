@@ -1,4 +1,4 @@
-"""Check Odin source, the vendor copy, provider neutrality, and machine-specific data."""
+"""Check Odin source, active workflows, provider neutrality, and machine-specific data."""
 
 import hashlib
 import os
@@ -27,6 +27,14 @@ TEMP_PATH = re.compile(
     rb"(?<![\w/])/(?:private/|var/)?tmp/[\w.-]+\.[A-Za-z0-9]{6,}(?=[/\s'\"`]|$)"
 )
 PLACEHOLDER_USERS = {b"user", b"username", b"example", b"me", b"shared", b"public"}
+ACTIVE_WORKFLOWS = {
+    "README.md", "AGENTS.md", "CLAUDE.md", "mise.toml", "scripts/dev-e2e.sh",
+    "design-docs/specs/command.md", "design-docs/specs/architecture.md",
+    "design-docs/specs/notes.md", "design-docs/specs/design-bws-sync.md",
+    "impl-plans/README.md", "packaging/homebrew/README.md",
+}
+ACTIVE_GUIDES = (".agents/skills/", ".agents/agents/", ".codex/skills/")
+GO_WORKFLOW = re.compile(r"\bgo[ \t]+(?:build|test|run|install|vet)\b|\bcmd/kinko\b|^\s*```go\s*$", re.I)
 
 
 def odin_files(root):
@@ -56,6 +64,28 @@ def sync_findings(path, source):
         source = re.sub(r"\bKINKO_BWS_ACCESS_TOKEN\b", "", source)
     for match in VENDOR_WORDS.finditer(source):
         yield f"provider-specific text {match[0]}"
+
+
+def workflow_findings(path, source):
+    if path not in ACTIVE_WORKFLOWS and not (
+        path.startswith(ACTIVE_GUIDES) and Path(path).suffix in {".md", ".yaml", ".yml"}
+    ):
+        return
+    for number, line in enumerate(source.splitlines(), 1):
+        if match := GO_WORKFLOW.search(line):
+            yield f"line {number}: obsolete Go workflow reference {match[0]!r}"
+
+
+def active_workflow_findings(root):
+    paths = {root / name for name in ACTIVE_WORKFLOWS}
+    for directory in ACTIVE_GUIDES:
+        paths.update(path for path in (root / directory).rglob("*")
+                     if path.suffix in {".md", ".yaml", ".yml"})
+    for path in sorted(paths):
+        if path.is_file():
+            name = path.relative_to(root).as_posix()
+            for problem in workflow_findings(name, path.read_text(encoding="utf-8")):
+                yield f"{name}: {problem}"
 
 
 def slap_findings(directory):
@@ -170,12 +200,14 @@ def findings(root):
             for problem in sync_findings(name, source):
                 yield f"{name}: {problem}"
     yield from slap_findings(root / "slap")
+    yield from active_workflow_findings(root)
     yield from machine_data_findings(root)
 
 
 def self_test():
     cases = ROOT / "tests/policy_cases"
-    for group, function in (("stream", lambda n, s: stream_findings(s)), ("sync", sync_findings)):
+    for group, function in (("stream", lambda n, s: stream_findings(s)), ("sync", sync_findings),
+                            ("workflow", workflow_findings)):
         for path in sorted((cases / group).glob("*.txt")):
             lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
             expected = path.name.startswith("bad_")

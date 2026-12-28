@@ -1,0 +1,262 @@
+# Preserve the default detectors. Each exception requires both a path and an exact match.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Odin Ed25519 type annotation in the listed declarations"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^src/session/token\.odin$',
+  '^src/vault/crypto\.odin$',
+  '^tests/parity/session/allocation_test\.odin$',
+  '^tests/parity/session/session_test\.odin$',
+  '^tests/parity/session/token_test\.odin$',
+  '^tests/parity/vault/data_test\.odin$',
+  '^tests/parity/vault/deviations_test\.odin$',
+  '^tests/parity/vault/vault_test\.odin$',
+  '^tests/parity/vault/vectors_test\.odin$',
+]
+regexes = [
+  '^ed25519\.Private_Key$',
+]
+
+[[rules.allowlists]]
+description = "Raven-generated source checksum for the EnvKey extraction"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^proofs/extracted/EnvKey\.lean$',
+]
+regexes = [
+  '^a98ed0d51a00acdae866ca1dc8fb79463506e28b9dbd6bee6b0c85fb0b60d9b0$',
+]
+
+[[rules.allowlists]]
+description = "Public known-answer fixture in the vault design"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^design\-docs/specs/design\-odin\-vault\.md$',
+]
+regexes = [
+  '^ed25519\.Private_Key$',
+]
+
+[[rules.allowlists]]
+description = "Public byte-sequence seed in the session design"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^design\-docs/specs/design\-odin\-session\-admin\.md$',
+]
+regexes = [
+  '^A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg\x3d$',
+]
+
+[[rules.allowlists]]
+description = "Synthetic operands for the parser allocation test"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^tests/parity/cli\-parser/secret_arguments_test\.odin$',
+]
+regexes = [
+  '^cr13\-argv\-probe\-set$',
+]
+
+[[rules.allowlists]]
+description = "Synthetic key and value in the scope normalization test"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^tests/parity/sync\-plan/sync_scope_test\.odin$',
+]
+regexes = [
+  '^0123456789abcdef_402883a7_2KEY$',
+]
+
+[[rules.allowlists]]
+description = "Synthetic provider record in the sync fixture"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^tests/parity/sync\-run/test_support\.odin$',
+]
+regexes = [
+  '^0123456789abcdef_402883a7_SEVEN$',
+]
+
+[[rules.allowlists]]
+description = "Exact synthetic tokens in the Go shell parser corpus"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^tests/vectors/shell\-codec/go_import\.tsv$',
+]
+regexes = [
+  '^AApcO1xy/1wnPVwn/wANIA0K$',
+  '^ACInIm4iXCcgICIKCg07CcKgXMKgXCf/$',
+  '^ACcKAAlcJwoKClwnXCdcYSciJyInYSInImA9IFwncv9hIici$',
+  '^AFwiXGBhXCJgJyInIidcIm5cIlwnJ2EiIA\x3d\x3d$',
+  '^AHI7ClwnPf9uIj1h$',
+  '^AHINJ8OpCgo\x3d$',
+  '^AHJ0DQk7dDsnIiciJ/9cInRhwqAAcmF0DQ\x3d\x3d$',
+  '^AMKgDSciJyInICciJyInPT1g$',
+  '^CWEgXD0JYFwncv/CoMKgIgBhcg3CoCA7$',
+  '^CXJcJzs7w6k7JyInIidhJyInIidg$',
+  '^CcKgPSciJyIndHQiJyJcJ1wKJwpcIj0kYf9uACfCoFwn$',
+  '^Cgo7JP//ADsidG7CoHJcJ1wiIAAiJyInIiciJ1wnXCIiwqA\x3d$',
+  '^CgoKCnQA/yciJyInbiQiJyInIidgYWEKCiciJyInJyInIick$',
+  '^CgoKciIKCsOp/1wiDQkAdCduPXIA$',
+  '^CgoiXCciJyInJyInIicKO2BcJ1xgAMKgDSAiJyIiPWEK$',
+  '^CgokIiciOz0NXMOp$',
+  '^CgonJyIgJP8KOzs\x3d$',
+  '^Cgp0O1w7CgoJCgoKCgoKJP8Kw6kNCsOpXCJh/1wi$',
+  '^CgpcDSQnIiciJycJXD0\x3d$',
+  '^CgpgXCIJdGEAXCIgw6lcJ1xcJyRcIg\x3d\x3d$',
+  '^CgpyO8OpPVwnXCIAwqBcJwoKDVwnYcOpJCInIg0JYQ\x3d\x3d$',
+  '^CiciJyIn/ycJClwKAFwi/1w\x3d$',
+  '^Cif/DSInIiRuPXJcIg0nIiciJwBgCQ3/CgpuXCI\x3d$',
+  '^Cj0JYGFyPQoNXCdcJwBc$',
+  '^CjsnXCdhCgonIiciJ2EKwqAAXFxcCScnIiciJw\x3d\x3d$',
+  '^CmANIicicmFuDW4iJyL/XCBcIsKgIici$',
+  '^DSQNJG5hw6lcIlwicg0nIiciJwr/IA\x3d\x3d$',
+  '^DTsgXCcNYSInCgoKDcKgPTsKCgBcIg\x3d\x3d$',
+  '^DW4nIiciJw1cCTsAO3QNCgo9CgoiJw\x3d\x3d$',
+  '^DcOpPVwnw6nCoGE\x3d$',
+  '^Df/DqSciJyInJyInIicAXDsJICciJyInYD3CoGEndAkkCgpcAD0\x3d$',
+  '^ICInIsKgAD09DVwnDWBgOyInIj3/JyInIic9$',
+  '^IFwkYQoK/yInIgpcJyciJyInXCcNXCdcXCIKYP90cmAk$',
+  '^IHJcJ1wnJyInIiciJyInIicNYMOp$',
+  '^IHJhICciJyInXCcnAHTDqf/CoAnDqSAAYA\x3d\x3d$',
+  '^IMKgYQ1cIiQJdA\x3d\x3d$',
+  '^IgkKCm5y/3TCoCAiJyJgXCL/CXJgIg\x3d\x3d$',
+  '^IiAidDsKJyInIif/bgknYQAnIiciJyc\x3d$',
+  '^IiBy/3InIiciJ8OpXCdcJyInIicn$',
+  '^IiJcJ25cJ3TCoCInIgBhXCfCoHI\x3d$',
+  '^Iici/wpcJyBcJ8KgClwnYcKgYCcnIiciJ8KgJ24NwqB0bg\x3d\x3d$',
+  '^IiciDVwiO1wnYSQ9XCcnIiciJwokXHIJXCQnXHI\x3d$',
+  '^IiciIiciDVwnXCcKIiciPXTDqVwn/2DCoMOpCgo9w6nCoCciJyInIHIA$',
+  '^IiciJyInCVwiXCdyIicidCIkYGHDqQoKIiINIAkgCg\x3d\x3d$',
+  '^IiciXCfDqQo7/yciJyInJyInIiciXCfDqWAAImA\x3d$',
+  '^IiciXMOpwqAiw6kiJyJudGA\x3d$',
+  '^IiciYSduJ8OpIiciAGFcJw\x3d\x3d$',
+  '^IicicsOpdCBcXCc7IGAnYTsnXCIgdAAiIiI\x3d$',
+  '^IicidCQNCWA7IiciXCcgJAoKbid0O3IKClwiIiciIA\x3d\x3d$',
+  '^IicidDsKYT0AXCA9JAr/$',
+  '^IiciwqAnIiciJwoKcjtcJyciJyInXA\x3d\x3d$',
+  '^IiciwqBuXG5cJyciJyInXCIkwqBcIgBhIg\x3d\x3d$',
+  '^Ij1cInL/YVwAdAo\x3d$',
+  '^InRybiciJyIncgoKJyInIif/XCInInQnIiciJzs\x3d$',
+  '^IsOpAGAkPXRcIlxyYCciJyInbg\x3d\x3d$',
+  '^Iv//AD1cIsOpXMKgXCciICInInJ0dG5h$',
+  '^J3LDqWBhXCRyJyInIiciJyJuPcKg/yBu/8OpcsKg$',
+  '^J8OpJyInIidyJ/9cXCJcIidyIiciJMKgw6k9Cgo7dGEiJyInIiciJw\x3d\x3d$',
+  '^JAoidDtcCTsKPXTDqSI\x3d$',
+  '^JCAAbjv//24iYSInIjsAIlwnCgoKCg\x3d\x3d$',
+  '^JCQiwqBcIlwiIiciCgo\x3d$',
+  '^JCciJyInXCfCoCR0DVwnDSciJyIn/2AnYT10Ow\x3d\x3d$',
+  '^JCf/O1wnCj0nJyInIidyciciJyIndCInIj1hbg\x3d\x3d$',
+  '^JwoAIiciCiRcIsKgbg\x3d\x3d$',
+  '^JyBgCgoKAFwnJzs9CgpcJw\x3d\x3d$',
+  '^JyBuJCJhPQpcJ8OpXCIiXCI\x3d$',
+  '^JyInIid0YQoiwqA\x3d$',
+  '^JyInIidgCgoiJyL/wqAJbiRhAG5hCgpcJwn/w6k\x3d$',
+  '^JyInIifDqcOpIiciO1wnIicibicAIicibiA\x3d$',
+  '^JyciJyInIHRuXG5ucsOpw6kgbm5h$',
+  '^Jz1hCQAiJyIiXCJcCgrCoA\x3d\x3d$',
+  '^JztcIlwnYQn/YCciJyIndG4nAP8KClw7CQk\x3d$',
+  '^JzvDqSInIgoKw6kKCmENICfDqcKgCQ\x3d\x3d$',
+  '^O3QnIiciJ3QJ/yciJyInwqBgDcOpAD09OwoKCg\x3d\x3d$',
+  '^O3Rg/ztgXCQKCnJcAFwiInQnJA\x3d\x3d$',
+  '^O8OpIlwiXMOpIiciJyInIidu$',
+  '^Ow0nIiciClz/CgoJJw\x3d\x3d$',
+  '^OyInIiA9CW5udAo\x3d$',
+  '^Oyc7PT0KCmEk/3Q7IP8iJyJuciLDqQ\x3d\x3d$',
+  '^OyfDqSJgPf89JyInIidhO1wiXCLCoP8\x3d$',
+  '^PQoKAA0gJ1wiJztudGFcJw\x3d\x3d$',
+  '^PQoKXCLCoCINYW5hCgpc/1wkIAkkXMKg$',
+  '^PSRudFwiPSJgCSQnJyInIidcbm4nIsKgXCLDqXI\x3d$',
+  '^PVwiw6knXCcNOwByJwA\x3d$',
+  '^Pf9uInLCoDsiJyInIicKCVwnwqA\x3d$',
+  '^XAlcbgo9YQkAJyInIidcwqAiJyIiJHQiJyJcJG4\x3d$',
+  '^XAoKIFxyO24KO3LCoG4KCQpyO3JcIg\x3d\x3d$',
+  '^XCIgIlwkYMOpIHRuIgoNJyInIid0$',
+  '^XCInIiciJCIiJyIgPSInIm4nIiciJ8OpYSfCoHRuXCcnPT1yYQ\x3d\x3d$',
+  '^XCJcJHQnwqBuCj0KIici$',
+  '^XCJcJwoKCgrCoFwnIiciJ250wqA\x3d$',
+  '^XCJgbgBcXCdgbmFcIiciJyInCQ\x3d\x3d$',
+  '^XCL/ADskIAlcJ/9gAFwn/ztcJyDDqQ\x3d\x3d$',
+  '^XCQi//87YSd0wqDDqcOpClwiXCIAYA\x3d\x3d$',
+  '^XCcgXCAnCgrCoAoKIicibgoKXHLDqQoA/8Op$',
+  '^XCciIv87wqAkw6luYQ\x3d\x3d$',
+  '^XCckciInIjsiJyLDqVwnO1wnbg0nCmAKCg\x3d\x3d$',
+  '^XCdcInRcInLDqVwnPQ\x3d\x3d$',
+  '^XCdcJzv/CVzDqf8n/yInIiInIiciJyInwqA9CnQ\x3d$',
+  '^XCf/O24iJyJ0/8Kg/3QiIGBcXCI9bj0\x3d$',
+  '^XCfCoA3/XABuYXLCoFwiJyInIicKCg\x3d\x3d$',
+  '^XCfDqQ1gOyciJyInICInIlwidFwnXCdyw6lyXCIibgn/$',
+  '^XGByYFw9bnJcIgBgYCQnAP8iJyJcXFwnXCInIiciJw\x3d\x3d$',
+  '^XMKgXCInbmFcAMOpXCJcJyckIiciAD0iJyI\x3d$',
+  '^YFwndGEAYcKgw6kkcjsN$',
+  '^YHIiJFwiYFwnJyInIidcIj0KYCInIv89CglcdCInIiInIg\x3d\x3d$',
+  '^YP9cInTCoD1u$',
+  '^YQ1cACInIiRhIHJuPVw7XGFgYA\x3d\x3d$',
+  '^YSANwqA7PcKgCgoAXCciJyJgbsOpJyInIifDqXIJYHJy$',
+  '^YSQkXCIiJyJuCmAkbg\x3d\x3d$',
+  '^YScNYT1g/1wiClwkwqBcJw\x3d\x3d$',
+  '^YWB0O3QnIiciJw\x3d\x3d$',
+  '^YXJhCQ3CoAoiCgpcDSA7JAoK$',
+  '^aW1wb3J0IHBhcnNlIGVycm9yIChzaGVsbD1maXNoLCBsaW5lPTEpOiB1bnN1cHBvcnRlZCBlc2NhcGUgc2VxdWVuY2U\x3d$',
+  '^bgkiInIiIG5cJyQiCgrDqQ0\x3d$',
+  '^bgnDqSIiJyL/JwoKYVwiICAgOwoKXCInIiciJ2EJPSBh$',
+  '^bgoKwqAnIiciJyciJyInIiciPQA\x3d$',
+  '^biQ7ICciJyInDW4JJFwiCT0Ncg\x3d\x3d$',
+  '^bidcIiciJyInCnRgCVwkInJ0O250YSfDqQnCoCc\x3d$',
+  '^bif/XG50XG4nIiciJ24\x3d$',
+  '^bj07YP8gYCQgDWEkCSciJyInCgo9wqA\x3d$',
+  '^bsKgXP8KCgluIm4\x3d$',
+  '^bsOpJyInIicKCgA\x3d$',
+  '^cg0iXP8NXCINdCQ\x3d$',
+  '^cgBhJD1cJ8OpJyInIic\x3d$',
+  '^ciJg/1wJIiciw6lhXCdhJA\x3d\x3d$',
+  '^ciciJyInAAAKICAnIiciJ2AKClwiw6kKAAk7Jw\x3d\x3d$',
+  '^cmFgCgpcJ8Kg/z0NbiRuXAl0O1wi/yQnOwAg$',
+  '^cnIkPSAnXCIN//8nIiciJwoKPcOpIg0\x3d$',
+  '^cv90CWEAcgoKw6kKCmFcJ25yPVxgJyInIid0AA\x3d\x3d$',
+  '^dAo7w6kkwqBcJwkiJyInIiciJ8OpdAAiJyIiJyInIicJO8Kgw6nDqW5y$',
+  '^dAoKPQ0iJyIkXCcKbgo9CgpuJyInIicN/w\x3d\x3d$',
+  '^dD0iJyJcImAgCgoNCglyOw3CoGBcJ24gdCciJyIn/yInIj0\x3d$',
+  '^dHQKCiANYA1cImFcJ1w\x3d$',
+  '^w6kJCSJ0CWDCoMKgXCcnXCI\x3d$',
+  '^w6kJIP90Iv8KwqBuwqAJJA\x3d\x3d$',
+  '^w6kKXCdcwqBcJ2AgdAoJYQ\x3d\x3d$',
+  '^w6kNwqA7JyInIicNbsKg$',
+  '^w6kiCWAnJwkAICBcJw\x3d\x3d$',
+  '^w6knIiciJwkncm47wqBcImFcImFcO2BcIlwicg\x3d\x3d$',
+  '^w6l0Ij07CSJcCm5cIlwiYFwnPQ\x3d\x3d$',
+  '^w6lgXCciJyJgYT1cJ8KgJyciJyInXCcKCnQgIg\x3d\x3d$',
+  '^w6luPQoKJHINbiciJyInJAANXCI\x3d$',
+  '^wqA7JyInIidyIgoKw6knIiciJw\x3d\x3d$',
+  '^wqAAJ2EKCiAgJAkiJyJhJzsiYHIiJyL/PQ\x3d\x3d$',
+  '^wqAJXCd0dCQnCScJXA\x3d\x3d$',
+  '^wqANJyInIidcJwonDSIJYGHDqQoKYQ\x3d\x3d$',
+  '^wqAkwqAJYG7DqSInIicKCjtyPWDCoCInIsKgDQ\x3d\x3d$',
+]
+
+[[rules.allowlists]]
+description = "Exact public identifiers in the Go vault vectors"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '^tests/vectors/vault/go\.tsv$',
+]
+regexes = [
+  '^AAECAwQFBgcICQoLDA0ODw\x3d\x3d$',
+  '^AAECAwQFBgcICQoLDA0ODxAREhMUFRYX$',
+  '^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\x3d$',
+]

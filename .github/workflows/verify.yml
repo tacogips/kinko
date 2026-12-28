@@ -18,7 +18,7 @@ jobs:
   macos:
     name: macOS arm64
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -27,6 +27,20 @@ jobs:
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
         with:
           cache: false
+      - name: Resolve the Veil cache on the Raven build volume
+        id: veil
+        shell: bash
+        run: |
+          mise run builds:prepare
+          mkdir -p .raven/tmp
+          build_tmp="$(cd .raven/tmp && pwd -P)"
+          veil_path="$(mise exec -- python -B scripts/package_checks.py veil-path)"
+          printf 'TMPDIR=%s\n' "$build_tmp" >> "$GITHUB_ENV"
+          printf 'path=%s\n' "$veil_path" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.veil.outputs.path }}
+          key: veil-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'scripts/package_checks.py', 'specs/**/*.qnt', 'tests/checks/*.json', 'tests/vectors/foundation/quint-definedness.json') }}
       - run: mise run test
         env:
           # Hosted runners use the checked-in oracle vectors.

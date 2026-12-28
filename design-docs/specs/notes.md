@@ -6,6 +6,39 @@ This document contains research findings, investigations, and miscellaneous desi
 
 Notable items that do not fit into architecture or command specs.
 
+## Odin scaffold replacement
+
+The production checks live in `tests/checks`. The local integration run
+recorded as I105 in the parity matrix passed the kinko proofs, models, replays,
+and their negative cases before these samples were retired.
+
+| Retired scaffold | kinko check |
+| --- | --- |
+| Counter, declarative counter, and the sample replay entry point | `tests/checks/cli-parser.json` checks `specs/cli_dispatch.qnt` and runs `replay/cli_dispatch` with negative cases. |
+| KV lease example and model | `tests/checks/vault.json` verifies the lock and replacement models and replays traces and mutants through typed adapters against storage. |
+| Fixed-array extraction example | `tests/checks/cli-parser.json` checks extraction freshness and verifies `proofs/CliProofs.lean` and its mutants. |
+| Lean export example, sample bindings, and sample proof | `tests/checks/foundation.json` verifies the extracted environment-key kernel and `proofs/EnvKeyProofs.lean`. Domain checks verify the other extracted kernels. |
+| ITF showcase, Stage 2 and 3 tests, KV tamper test, code-generation negative cases, and sample native parity | The typed vault replay drivers consume real ITF data. The vault and CLI checks run native replay and model mutants to verify that divergences fail the gate. |
+| Scaffold regression traces | The check files run the package-owned regression traces under `tests/regression`, including session, vault, folder, CLI, and sync traces. |
+
+`examples/gate_controller` remains a Raven IR build dependency. The harness
+timeout test still uses `tests/_port_base_common.py`.
+
+## Odin platform verification
+
+| Matrix row | Verification | Result |
+| --- | --- | --- |
+| D02 | macOS arm64 native execution | Both packaged executables reported `0.1.11`. The live compatibility scenarios, private terminal and descriptor checks, and archive filesystem tests passed. |
+| D02 | macOS amd64 execution | The build host has no amd64 execution support. |
+| D02 | macOS arm64 and amd64 type checking | The CLI and the foundation, input, subprocess, vault, session, archive, and folder parity packages passed compiler vet for both targets. |
+| D03 | Linux amd64 and arm64 native execution | No Linux runtime was available on the build host. Secret Service, password and descriptor behavior, locking and replacement, and archive filesystem checks still need native verification. |
+| D03 | Linux amd64 and arm64 type checking | The same packages passed compiler vet for both targets. The packaged CLI binaries also cross-linked as static musl executables. |
+
+The packer reproduced both archive formats byte for byte using the same
+inputs. The two independent macOS builds produced identical executable bytes.
+The independent Linux builds differed in `.debug_line` and `.strtab`, which
+include staging paths and generated local symbols.
+
 ---
 
 ## Threat Model Notes (MVP)
@@ -96,7 +129,7 @@ Guardrails:
 
 Archived summary:
 - Runtime files should be split along cohesive package-internal command/runtime
-  boundaries before any Go source file reaches the project size limit.
+  boundaries before any Odin source file reaches the project size limit.
 - Release archives and `dist/release/SHA256SUMS` must use one consistent
   tracked-artifact policy per commit and be verified together.
 - Preserve CLI behavior, public package surface, prompt order, and error
@@ -121,7 +154,7 @@ Comparable tools:
 
 Design implication:
 - kinko should not implement a custom encrypted filesystem.
-- The initial feature should wrap stable OS/tool backends behind a small Go
+- The initial feature should wrap stable OS/tool backends behind a small Odin
   interface and keep lifecycle behavior conservative.
 - Automatic unmount is feasible without a daemon when `kinko folder unlock`
   owns a foreground mount process, but TTL, crash cleanup, sleep/wake handling,

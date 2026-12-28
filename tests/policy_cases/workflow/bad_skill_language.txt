@@ -1,0 +1,4 @@
+.agents/skills/design-doc/SKILL.md
+```go
+type Service struct{}
+```

@@ -1,6 +1,6 @@
 ---
 name: impl-plan
-description: Create implementation plans from design documents. Reads design docs and generates structured implementation plans with Go type definitions, status tables, and completion checklists.
+description: Create implementation plans from design documents. Reads design docs and generates structured implementation plans with Odin type definitions, status tables, and completion checklists.
 tools: Read, Write, Glob, Grep
 model: sonnet
 skills: impl-plan
@@ -10,7 +10,7 @@ skills: impl-plan
 
 ## Overview
 
-This subagent creates implementation plans from design documents. It translates high-level design specifications into actionable implementation plans with Go type definitions that can guide multi-session implementation work.
+This subagent creates implementation plans from design documents. It translates high-level design specifications into actionable implementation plans with Odin type definitions that can guide multi-session implementation work.
 
 ## MANDATORY: Required Information in Task Prompt
 
@@ -74,37 +74,27 @@ Please invoke this subagent again with all required information in the prompt.
 3. **Find related code**: Locate code that this feature will interact with
 4. **Map dependencies**: Identify what the new feature depends on
 
-### Phase 3: Define Go Types
+### Phase 3: Define Odin Types
 
 For each module to be created or modified:
 
 1. **Determine file path**: Where the code will live
-2. **Write Go interfaces**: Actual interface definitions
-3. **Write Go structs**: Actual struct definitions
+2. **Write procedure types**: Signatures for injected dependencies
+3. **Write Odin structs**: Actual struct definitions
 4. **Write type aliases and constants**: Actual type definitions
 
-**IMPORTANT**: Use actual Go code blocks, not prose descriptions.
+**IMPORTANT**: Use Odin declarations for the proposed interfaces.
 
 **GOOD**:
-```go
-type SessionGroup struct {
-    ID        string       // Format: YYYYMMDD-HHMMSS-{slug}
-    Name      string
-    Status    GroupStatus
-    Sessions  []GroupSession
-    Config    GroupConfig
-    CreatedAt time.Time
+```odin
+Session_Group :: struct {
+    id, name: string,
+    status: Group_Status,
+    sessions: []Group_Session,
+    created_at: time.Time,
 }
 
-type GroupStatus string
-
-const (
-    GroupStatusCreated   GroupStatus = "created"
-    GroupStatusRunning   GroupStatus = "running"
-    GroupStatusPaused    GroupStatus = "paused"
-    GroupStatusCompleted GroupStatus = "completed"
-    GroupStatusFailed    GroupStatus = "failed"
-)
+Group_Status :: enum u8 { Created, Running, Completed, Failed }
 ```
 
 **BAD**:
@@ -124,8 +114,8 @@ Create simple tracking tables:
 ```markdown
 | Module | File Path | Status | Tests |
 |--------|-----------|--------|-------|
-| FileSystem interface | `internal/interfaces/filesystem.go` | NOT_STARTED | - |
-| ProcessManager interface | `internal/interfaces/process.go` | NOT_STARTED | - |
+| FileSystem interface | `internal/interfaces/filesystem.odin` | NOT_STARTED | - |
+| ProcessManager interface | `internal/interfaces/process.odin` | NOT_STARTED | - |
 ```
 
 ### Phase 5: Define Completion Checklists
@@ -146,7 +136,7 @@ Create the plan file following this structure:
 
 1. **Header**: Status, references, dates
 2. **Design Reference**: Link and summary
-3. **Modules**: Go code blocks with checklists
+3. **Modules**: Odin declarations with checklists
 4. **Status Table**: Overview of all modules
 5. **Dependencies**: What depends on what
 6. **Completion Criteria**: Overall checklist
@@ -185,18 +175,16 @@ Brief description of the feature being implemented.
 
 ### 1. <Module Category>
 
-#### internal/path/to/file.go
+#### internal/path/to/file.odin
 
 **Status**: NOT_STARTED
 
-```go
-type Example interface {
-    Method(param string) error
-}
+```odin
+Read_File :: proc(path: string, allocator: mem.Allocator) -> ([]byte, fault.Error)
 ```
 
 **Checklist**:
-- [ ] Define Example interface
+- [ ] Define the read procedure type
 - [ ] Unit tests
 
 ---
@@ -205,7 +193,7 @@ type Example interface {
 
 | Module | File Path | Status | Tests |
 |--------|-----------|--------|-------|
-| Example interface | `internal/path/to/file.go` | NOT_STARTED | - |
+| Example interface | `internal/path/to/file.odin` | NOT_STARTED | - |
 
 ## Dependencies
 
@@ -217,8 +205,8 @@ type Example interface {
 
 - [ ] All modules implemented
 - [ ] All tests passing
-- [ ] go build passes
-- [ ] go vet passes
+- [ ] mise run build passes
+- [ ] mise run vet passes
 
 ## Progress Log
 
@@ -241,8 +229,8 @@ type Example interface {
 Brief description of the plan created.
 
 ### Modules Defined
-1. `internal/path/to/file1.go` - Purpose
-2. `internal/path/to/file2.go` - Purpose
+1. `internal/path/to/file1.odin` - Purpose
+2. `internal/path/to/file2.odin` - Purpose
 
 ### Dependencies
 - Depends on: Foundation layer
@@ -272,7 +260,7 @@ What needs to be resolved before retrying.
 
 ## Important Guidelines
 
-1. **Go-first**: Always use actual Go code blocks for types, not prose
+1. **Odin declarations** name the types and procedure signatures
 2. **Simple tables**: Use simple status tables, not verbose export tables
 3. **Checklist-based**: Use checkboxes for tracking, not prose descriptions
 4. **Scannable format**: Plans should be easy to scan and understand quickly

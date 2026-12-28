@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
 from glob import translate
 import hashlib
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -773,7 +774,7 @@ class Trial:
         sparse_members = {}
         args = step.get("args", [])
         added_folder = ("steps" in self.case and result is not None and result.code == 0
-                        and args[:2] == ["folder", "add"])
+                        and command_name(args, depth=2) == "folder add")
         for path in paths_in(self.path):
             name = path.relative_to(self.path).as_posix()
             canonical = self.canonical(name)
@@ -856,15 +857,18 @@ class ScenarioRoot(oracle.Root):
         super().close(self.destination if self.completed else keep)
 
 
-def command_name(args):
+def command_words(args):
     takes_value = {"--profile", "--path", "--keychain-preflight", "--config", "--kinko-dir"}
     words = iter(args)
     for word in words:
         if word in takes_value:
             next(words, None)
         elif not word.startswith("-"):
-            return word
-    return ""
+            yield word
+
+
+def command_name(args, *, depth=1):
+    return " ".join(islice(command_words(args), depth))
 
 
 def response_matches(key, want, got, redact):

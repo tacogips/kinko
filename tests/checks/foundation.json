@@ -8,6 +8,7 @@
     "src/secret",
     "src/secrets/envkey",
     "src/secrets/keys",
+    "replay/coverage",
     "tests/fixture",
     "tests/parity/foundation/streams"
   ],

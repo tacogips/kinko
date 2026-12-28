@@ -2,6 +2,7 @@
 package parity_folder
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -163,4 +164,12 @@ TestCanonicalizeMountpointForComparisonResolvesSymlinks :: proc(t: ^testing.T) {
 TestCanonicalizeMountpointForComparisonFallsBackWhenMissing :: proc(t: ^testing.T) {
 	testing.expect(t, folder.same_mount(nil, "/missing/../other", "/other", A()))
 	testing.expect(t, !folder.same_mount(nil, "/missing", "/other", A()))
+}
+
+@(test)
+blank_plist_mountpoint_does_not_match_working_directory :: proc(t: ^testing.T) {
+	cwd, err := os.get_working_directory(A())
+	if !testing.expect(t, err == nil) do return
+	defer delete(cwd, A())
+	expect_mount(t, cwd, "<key>mount-point</key><string> \t </string>", false)
 }

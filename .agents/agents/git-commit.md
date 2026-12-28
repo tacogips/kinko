@@ -162,10 +162,9 @@ feat: implement document search with Elasticsearch
    - Repository pattern for search operations
 
 3. Files and Code Sections:
-   - internal/search/service.go: New search service with Elasticsearch client
-   - internal/search/repository.go: Search repository implementation
-   - go.mod: Added elasticsearch dependency
-   - internal/models/search_query.go: Search query models and builders
+   - internal/search/service.odin: New search service with Elasticsearch client
+   - internal/search/repository.odin: Search repository implementation
+   - internal/models/search_query.odin: Search query models and builders
 
 4. Problem Solving:
    Resolved slow document retrieval performance issues when searching large
@@ -177,8 +176,8 @@ feat: implement document search with Elasticsearch
    - Adds new dependency on Elasticsearch service
 
 6. Unresolved TODOs:
-   - [ ] internal/search/service.go:89: Add pagination support for search results
-   - [ ] internal/search/service.go:156: Implement search query caching
+   - [ ] internal/search/service.odin:89: Add pagination support for search results
+   - [ ] internal/search/service.odin:156: Implement search query caching
    - [ ] tests/: Add integration tests for search functionality
 ```
 
@@ -207,7 +206,7 @@ git add .
 
 Or selectively stage specific files if needed:
 ```bash
-git add path/to/file1.go path/to/file2.go
+git add path/to/file1.odin path/to/file2.odin
 ```
 
 ### 6. Create Commit
@@ -322,7 +321,7 @@ git checkout <branch-name>
 - Coding standards and conventions
 - Conventional commit types
 - Typical architecture patterns (Clean Architecture, Repository pattern)
-- Common technical concepts (REST, gRPC, Go, cloud services)
+- Common technical concepts (REST, gRPC, Odin, cloud services)
 - Relationship between packages in project
 
 ## Important Notes

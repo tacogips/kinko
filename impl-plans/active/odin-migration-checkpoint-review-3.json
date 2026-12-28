@@ -1,0 +1,30 @@
+{
+  "applied": true,
+  "summary": "The user asked why the full suite takes an hour. Measurement shows serial execution and waiting for durable writes, not compute time. Both changes are limited to the check runner.",
+  "findings": [
+    {
+      "id": "TS-01",
+      "severity": "mid",
+      "category": "performance",
+      "package": "foundation",
+      "location": "scripts/package_checks.py: verify_replay",
+      "problem": "All recorded traces of a replay entry run one after another in one process, and again for each mutant. Each trace works on real files, and every durable write forces a full hardware flush (F_FULLFSYNC in src/storage/sys_posix.odin), so the process mostly waits. This is the largest share of the time of `mise run test`.",
+      "evidence": "Darwin arm64, 12 cores, load average about 30, temporary files on the build volume. `package_checks.py run folder`: 265 s, of which 174 s (66 percent) replay: 97 s for 1,001 traces and 65 s for one mutant. The same 360 folder traces took 34.4 s in six serial processes and 5.7 s in six parallel ones. The full suite took 3,510 s in the last integration.",
+      "fix": "Split the traces of one entry over several processes and run them at the same time. Every trace still runs, in normal and mutant runs. The coverage requirement (KINKO_REPLAY_COVERAGE) must hold for the union of all shards of the normal run, exactly as strict as now: let the adapters report what they covered in a form the runner can join, without a change to another package if possible, else give one process all traces for the coverage check until the owner can follow. A mutant counts as rejected only by a genuine divergence, never by a setup or decoding error, and the other shards may stop once one shard has rejected it. Do not weaken or skip the flush in production code. Print each shard's command, exit status and output as one block, in a stable order. Self-tests: a failing trace in any shard fails the run; missing coverage fails; a setup error does not reject a mutant."
+    },
+    {
+      "id": "TS-02",
+      "severity": "mid",
+      "category": "performance",
+      "package": "foundation",
+      "location": "scripts/package_checks.py: run_checks, check_odin and main",
+      "problem": "The runner has no parallelism: 16 check files with about 1,100 commands run one after another on 12 cores. About half of the commands are exact repeats within one run, for example the same `odin check` of src/shell six times per target.",
+      "evidence": "Darwin arm64, 12 cores, load average about 30, temporary files on the build volume. Log of the last full gate: 1,113 commands, 554 of them exact repeats; 621 `odin check` calls, 204 distinct. The runner contains no thread or process pool.",
+      "fix": "Run independent checks at the same time with a bounded pool: default about half of the cores, one setting to change it, and 1 gives today's order. Weigh heavy commands (TLC, Lean, sanitizer tests, release builds) so that memory stays bounded, and run alone what measures time or uses a shared resource: benchmarks, timeout tests, disk image tests and tests of the real keychain. Within one run, execute an identical deterministic compile check once and report the reuse. Every distinct check still runs; a failure anywhere fails the run and is printed again at the end with its command; output is not mixed; an interrupt ends all children. Check that build outputs, private trees and temporary directories of parallel checks cannot collide. Print the elapsed time per package and per kind of command at the end. Target: the full suite in at most a third of the serial time on the same machine and load, measured with both settings, with the same set of executed checks. Self-tests for failure, interrupt, reuse and the setting."
+    }
+  ],
+  "rejected": [
+    "Skipping full hardware flushes in tests: the sync and vault replays use the production storage system on purpose.",
+    "Testing only the changed packages: cross-package problems would be found later."
+  ]
+}

@@ -1,0 +1,2 @@
+scripts/dev-e2e.sh
+go	run ./src

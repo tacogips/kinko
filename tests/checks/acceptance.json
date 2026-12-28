@@ -1,0 +1,31 @@
+{
+  "id": "acceptance",
+  "uses": [
+    "kinko",
+    "fake_bws"
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/repository_policy.py"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/policy_cases/dev_tasks.py"
+    ],
+    [
+      "odin",
+      "check",
+      "src",
+      "-vet",
+      "-ignore-unknown-attributes",
+      "-target:darwin_amd64"
+    ],
+    [
+      "bash",
+      "scripts/dev-e2e.sh"
+    ]
+  ]
+}

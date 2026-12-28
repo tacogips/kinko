@@ -7,13 +7,13 @@ import json
 import os
 from pathlib import Path
 from queue import Queue
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 from threading import Barrier, Event
 import time
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -54,6 +54,11 @@ class CheckFiles(PrivateTree):
             dict(lean=[dict(lean, proof="missing")]), dict(lean=[dict(lean, mutants=[{"find":"x","replace":"x","theorem":"t"}])]),
             dict(quint=[dict(spec, spec="missing")]), dict(quint=[dict(spec, invariant="bad name")]),
             dict(quint=[dict(spec, main="bad name")]), dict(quint=[dict(spec, step="bad name")]),
+            dict(quint=[dict(spec, backend="apalache")]), dict(quint=[dict(spec, backend="tlc")]),
+            dict(quint=[dict(spec, backend="tlc", reason=" ")]), dict(quint=[dict(spec, reason="bad")]),
+            dict(quint=[dict(spec, definedness={})]),
+            dict(quint=[dict(spec, definedness={"bad": {"operators": ["get"], "argument": "audit"}})]),
+            dict(quint=[dict(spec, definedness={"a" * 64: {"operators": ["typo"], "argument": "audit"}})]),
             dict(quint=[dict(spec, tests=["bad name"])]), dict(quint=[dict(spec, witnesses=["bad name"])]),
             dict(quint=[dict(spec, extracted=[{"kernel":"src/kernel","file":"missing"}])]),
             dict(quint=[dict(spec, mutants=[{"main":"m","find":"x","replace":"y","breaks":"safe"}])]),
@@ -103,20 +108,35 @@ class CheckFiles(PrivateTree):
         commands = []
         root = self.root
 
-        def fake_run(argv, cwd, **kwargs):
-            observed = (cwd / entry["spec"]).read_text()
+        def fake_run(argv, cwd, env=None, **kwargs):
             if cwd != root and "extract-quint" in argv:
                 self.assertEqual((cwd / "src/kernel/main.odin").read_text(), "y")
-            if kwargs.get("expect") == "violation":
-                if argv[argv.index("--invariant") + 1] != "never" and cwd != root and observed == "":
-                    self.assertEqual((cwd / "src/kernel/main.odin").read_text(), "x")
             commands.append((list(map(str, argv)), kwargs))
 
-        with patch.object(checks, "run", side_effect=fake_run):
+        properties = []
+
+        def property_check(model, module, invariant, cwd, actual_root, *, witness=False):
+            self.assertEqual((model["step"], actual_root), ("move", root))
+            properties.append((module, invariant, witness, (cwd / entry["spec"]).read_text(),
+                               (cwd / "src/kernel/main.odin").read_text()))
+
+        @contextmanager
+        def workspace(*args, **kwargs):
+            yield "quint", root, {}, root
+
+        with (patch.object(checks, "run", side_effect=fake_run),
+              patch.object(checks, "quint_workspace", side_effect=workspace),
+              patch.object(checks, "check_model_property", side_effect=property_check)):
             checks.verify_model(entry, root)
-        self.assertEqual(sum(options.get("expect") == "violation" for _, options in commands), 4)
+        self.assertEqual(properties, [
+            ("instance", "safe", False, "x", "x"),
+            ("instance", "never", True, "x", "x"),
+            ("instance", "safe", True, "", "x"),
+            ("instance", "safe", True, "x", "y"),
+            ("negative", "safe", True, "x", "x"),
+        ])
         self.assertTrue(any("extract-quint" in args for args, _ in commands))
-        self.assertTrue(any("--step" in args and "move" in args for args, _ in commands))
+        self.assertTrue(any(args[:2] == ["quint", "test"] for args, _ in commands))
         self.assertEqual((root / "src/kernel/main.odin").read_text(), "x")
         self.assertEqual((root / entry["spec"]).read_text(), "x")
 
@@ -144,27 +164,314 @@ class CheckFiles(PrivateTree):
             checks.run([sys.executable, "-c", "pass"], expect="typo")
         launch.assert_not_called()
 
-    def test_model_port_retry_requires_a_verification_result(self):
-        collision = SimpleNamespace(returncode=1, stdout=(
-            b"Error while starting Apalache server: Failed to bind to address "
-            b"0.0.0.0/0.0.0.0:12345: Address already in use\n"))
-        unrelated = SimpleNamespace(returncode=1, stdout=b"failed to load model\n")
-        violation = SimpleNamespace(returncode=1, stdout=b"[violation] found a counterexample\n")
-        for outcomes, passed in (
-            ([collision, violation], True),
-            ([collision, unrelated], False),
-            ([collision, collision, collision], False),
-            ([unrelated], False),
-        ):
-            with (self.subTest(outcomes=outcomes), redirect_stdout(io.StringIO()) as log,
-                  patch.object(checks.subprocess, "run", side_effect=outcomes) as launch):
-                if passed:
-                    checks.run(["quint"], expect="violation", retry_apalache_bind=True)
+    def test_command_timeout_cannot_be_a_model_verdict(self):
+        with redirect_stdout(io.StringIO()):
+            status, output = checks.run([sys.executable, "-c", "import time; time.sleep(60)"],
+                                        expect="result", timeout=0.05)
+        self.assertEqual(status, 124)
+        self.assertIn("timed out", output)
+
+    def test_model_verdict_requires_the_named_counterexample(self):
+        passing = dict(stage="verifying", status="violation", errors=[], trace=[{"n": 1}],
+                       violated=["safe"])
+        for code, verdict in ((1, passing), (1, dict(passing, violated=["other"])),
+                              (1, dict(passing, errors=["runtime error"])),
+                              (1, dict(passing, status="failure")), (1, dict(passing, trace=[])),
+                              (1, None), (1, "{"), (124, passing), (0, passing)):
+            with self.subTest(code=code, verdict=verdict), redirect_stdout(io.StringIO()) as log:
+                def result(command, *args, **kwargs):
+                    if verdict is not None:
+                        command[-1].write_text(verdict if isinstance(verdict, str) else json.dumps(verdict))
+                    return code, "[violation] untrusted console output"
+
+                with patch.object(checks, "run", side_effect=result):
+                    args = ("quint", ["verify"], "veil", "safe", self.root, {}, self.root)
+                    if code == 1 and verdict is passing:
+                        self.assertEqual(checks.model_verdict(*args), "violation")
+                        self.assertIn("[violation] veil: safe", log.getvalue())
+                    else:
+                        with self.assertRaises((checks.CheckError, ValueError)):
+                            checks.model_verdict(*args)
+                        self.assertNotIn("[violation] veil: safe", log.getvalue())
+
+    def test_veil_ok_requires_a_positive_explored_state_count(self):
+        for counts, accepted in (({}, False), ({"exploredStates": 0}, False),
+                                 ({"exploredStates": -1}, False), ({"exploredStates": True}, False),
+                                 ({"exploredStates": "1"}, False), ({"exploredStates": 1.0}, False),
+                                 ({"exploredStates": 1}, True)):
+            def result(command, *args, **kwargs):
+                command[-1].write_text(json.dumps(dict(stage="verifying", status="ok", errors=[], **counts)))
+                return 0, ""
+
+            with (self.subTest(counts=counts), patch.object(checks, "run", side_effect=result),
+                  redirect_stdout(io.StringIO()) as log):
+                args = ("quint", ["verify"], "veil", "safe", self.root, {}, self.root)
+                if accepted:
+                    self.assertEqual(checks.model_verdict(*args), "ok")
+                    self.assertIn("[ok] veil: safe", log.getvalue())
+                else:
+                    with self.assertRaisesRegex(checks.CheckError, "at least one explored state"):
+                        checks.model_verdict(*args)
+                    self.assertNotIn("[ok] veil: safe", log.getvalue())
+
+    def test_live_veil_rejects_an_init_with_no_states(self):
+        spec = "specs/model.qnt"
+        model = """module model {
+  var n: int
+  action init = INIT
+  action step = n' = n
+  val safe = n == 0
+}
+"""
+        self.write(spec, model.replace("INIT", "n' = 0"))
+        entry = {"spec": spec, "invariant": "safe"}
+        checks.check_model_property(entry, "model", "safe", self.root, ROOT)
+        self.write(spec, model.replace("INIT", "all { false, n' = 1 }"))
+        with self.assertRaisesRegex(checks.CheckError, r"exploredStates=0"):
+            checks.check_model_property(entry, "model", "safe", self.root, ROOT)
+
+    def test_tlc_violation_verdict_can_omit_the_trace(self):
+        report = dict(stage="verifying", status="violation", errors=[])
+        cases = [("tlc", 1, report, True), ("tlc", 0, report, False),
+                 ("tlc", 1, dict(report, trace=[]), False),
+                 ("tlc", 1, dict(report, violated=["other"]), False),
+                 ("tlc", 1, dict(report, errors=["runtime error"]), False),
+                 ("rust", 1, dict(report, stage="running"), False),
+                 ("veil", 1, dict(report, violated=["safe"]), False)]
+        for engine, code, verdict, accepted in cases:
+            def result(command, *args, **kwargs):
+                command[-1].write_text(json.dumps(verdict))
+                return code, ""
+
+            with (self.subTest(engine=engine, code=code, verdict=verdict),
+                  patch.object(checks, "run", side_effect=result), redirect_stdout(io.StringIO()) as log):
+                args = ("quint", ["verify"], engine, "safe", self.root, {}, self.root)
+                if accepted:
+                    self.assertEqual(checks.model_verdict(*args), "violation")
+                    self.assertIn("[violation] tlc: safe", log.getvalue())
+                    self.assertNotIn("states", log.getvalue())
                 else:
                     with self.assertRaises(checks.CheckError):
-                        checks.run(["quint"], expect="violation", retry_apalache_bind=True)
-                self.assertEqual(launch.call_count, len(outcomes))
-                self.assertEqual(log.getvalue().count("Retrying Quint"), len(outcomes) - 1)
+                        checks.model_verdict(*args)
+                    self.assertNotIn("[violation]", log.getvalue())
+
+    def test_simulation_fallback_and_exhaustive_holding_check(self):
+        entry = {"spec": "specs/model.qnt", "invariant": "safe"}
+
+        @contextmanager
+        def workspace(*args, **kwargs):
+            yield "quint", self.root, {}, self.root
+
+        with (patch.object(checks, "quint_workspace", side_effect=workspace),
+              patch.object(checks, "model_verdict", return_value="ok") as simulate,
+              patch.object(checks, "exhaustive_model", return_value="violation") as exhaust,
+              redirect_stdout(io.StringIO()) as log):
+            checks.check_model_property(entry, "model", "never", self.root, self.root, witness=True)
+            exhaust.assert_called_once_with(entry, "never", "model", self.root, self.root)
+            self.assertIn("Running the declared exhaustive backend", log.getvalue())
+            self.assertTrue(all(option in simulate.call_args.args[1] for option in checks.SIMULATION))
+            exhaust.reset_mock()
+            simulate.reset_mock()
+            simulate.side_effect = checks.CheckError("runtime error")
+            with self.assertRaisesRegex(checks.CheckError, "runtime error"):
+                checks.check_model_property(entry, "model", "never", self.root, self.root, witness=True)
+            exhaust.assert_not_called()
+            simulate.reset_mock()
+            exhaust.return_value = "ok"
+            checks.check_model_property(entry, "model", "safe", self.root, self.root)
+            simulate.assert_not_called()
+            exhaust.assert_called_once_with(entry, "safe", "model", self.root, self.root)
+
+    def test_definedness_rejects_compiled_partial_mutants(self):
+        spec = "specs/model.qnt"
+        args = [spec, "--main", "model", "--step", "step", "--invariant", "safe"]
+        quint = checks.tool_path("quint")
+        source = """
+module model {
+  var n: int
+  action init = n' = 0
+  action step = n' = n
+  val safe = EXPR == 0
+}
+"""
+        self.write("tests/vectors/foundation/quint-definedness.json", "{}")
+        cases = [("n", None), ("Map(0 -> n).get(1)", "get"), ("n", "init get"),
+                 ("List(n)[1]", "nth"), ("n / 0", "idiv"),
+                 ("Map(0 -> n).set(1, 0).keys().size()", "set"),
+                 ("Map(0 -> n).setBy(1, v => v).keys().size()", "setBy"),
+                 ("List(n).replaceAt(1, n).length()", "replaceAt"),
+                 ("List(n).slice(1, 0).length()", "slice"), ("n", "assert")]
+        for expression, operator in cases:
+            with self.subTest(expression=expression, operator=operator), redirect_stdout(io.StringIO()):
+                model = source.replace("EXPR", expression)
+                if operator == "assert":
+                    model = model.replace("step = n' = n", "step = all { assert(false), n' = n }")
+                if operator == "init get":
+                    model = model.replace("init = n' = 0", "init = all { Map(0 -> 1).get(1) == 0, n' = 0 }")
+                self.write(spec, model)
+                command = (quint, self.root, self.root, checks.quint_environment(self.root, self.root),
+                           self.root, args)
+                if operator:
+                    expected = operator.removeprefix("init ")
+                    with self.assertRaisesRegex(checks.CheckError, f"unreviewed partial Quint operators {expected}"):
+                        checks.check_model_definedness(*command)
+                else:
+                    checks.check_model_definedness(*command)
+
+    def test_veil_environment_ignores_foreign_toolchain_and_missing_readiness_fails(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        system = self.root / "system"
+        for name in ("elan", "lake", "lean", "java", "git"):
+            self.write(f"system/{name}", "#!/bin/sh\nexit 0\n").chmod(0o700)
+        with patch.dict(os.environ, {"PATH": "/foreign", "LAKE": "/foreign/lake", "LEAN_PATH": "/foreign",
+                                     "ELAN_HOME": "/foreign", "QUINT_HOME": "/foreign",
+                                     "JAVA_HOME": "/foreign", "QUINT_VEIL": "/foreign"}):
+            env = checks.quint_environment(cache, self.root, system_dirs=(system,))
+        self.assertNotIn("/foreign", json.dumps(env))
+        self.assertEqual(env["QUINT_HOME"], str(cache))
+        self.assertEqual(Path(env["PATH"].split(os.pathsep, 1)[0]), cache / "veil/elan/bin")
+        self.assertNotIn(str(system), env["PATH"].split(os.pathsep))
+        for name in ("elan", "lake", "lean", "java"):
+            self.assertIsNone(shutil.which(name, path=env["PATH"]))
+        self.assertEqual(Path(shutil.which("git", path=env["PATH"])).resolve(), (system / "git").resolve())
+        with (patch.object(checks, "quint_cache", return_value=cache),
+              patch.object(checks, "tool_path", return_value=Path("quint")),
+              patch.object(checks, "run", return_value=checks.QUINT_VERSION) as run):
+            with self.assertRaisesRegex(checks.CheckError, "missing or incomplete"):
+                with checks.quint_workspace(self.root):
+                    self.fail("missing readiness admitted a verification")
+            self.assertEqual(run.call_count, 1)
+            (cache / ".kinko-ready").write_text(f"{checks.QUINT_VERSION}\n{checks.VEIL_LEAN}\n")
+            with self.assertRaisesRegex(checks.CheckError, "pinned Quint Rust evaluator is missing"):
+                with checks.quint_workspace(self.root):
+                    self.fail("broken installation admitted a verification")
+            self.write(f"cache/{checks.RUST_EVALUATOR}", "").chmod(0o700)
+            self.write("cache/veil/workspace-test/.lake/build/lib/lean/Quint.olean", "")
+            for name in ("lake", "lean"):
+                self.write(f"cache/veil/elan/toolchains/leanprover--lean4---v4.35.0/bin/{name}", "").chmod(0o700)
+            launchers = [self.write(f"cache/veil/elan/bin/{name}", "") for name in ("elan", "lake", "lean")]
+            for launcher in launchers:
+                launcher.chmod(0o700)
+            for launcher in launchers:
+                launcher.chmod(0o600)
+                with self.subTest(launcher=launcher.name), self.assertRaisesRegex(checks.CheckError, "launchers are missing"):
+                    with checks.quint_workspace(self.root):
+                        self.fail("broken launchers admitted a verification")
+                launcher.chmod(0o700)
+            with checks.quint_workspace(self.root) as (_, _, ready_env, _):
+                for launcher in launchers:
+                    self.assertEqual(shutil.which(launcher.name, path=ready_env["PATH"]), str(launcher))
+
+    def test_quint_home_aliases_shell_and_path_metacharacters(self):
+        safe = Path("/quint/cache+@,-")
+        self.assertEqual(checks.quint_home(safe), safe)
+        for name in ("has space", "has:colon", "has;semicolon", "a$(b)", "a'quote"):
+            with self.subTest(name=name):
+                self.assertIsNone(checks.QUINT_SHELL_PATH.fullmatch(f"/quint/{name}"))
+                cache = self.root.resolve() / name
+                cache.mkdir()
+                home = checks.quint_home(cache)
+                if home.is_symlink():
+                    self.addCleanup(home.unlink)
+                self.assertNotEqual(home, cache)
+                self.assertEqual(home.resolve(), cache)
+                self.assertIsNotNone(checks.QUINT_SHELL_PATH.fullmatch(str(home)))
+
+    def test_parallel_veil_runs_protect_active_and_cached_checkers(self):
+        home = self.root / "quint"
+        checkers = home / "veil/workspace-test/.lake/quint_checkers"
+        checkers.mkdir(parents=True)
+        now = 1_800_000_000
+        cached = {checkers / f"cached-{index}" for index in range(6)}
+        for checker in cached:
+            checker.mkdir()
+            os.utime(checker, (now - 120, now - 120))
+        active = checkers / "slow"
+        started, waiting = Event(), Event()
+        workspace = Barrier(2)
+
+        @contextmanager
+        def open_workspace(*args, **kwargs):
+            workspace.wait(timeout=5)
+            yield "fake-quint", home, {}, self.root
+
+        def definedness(_quint, _root, _cwd, _env, _temporary, arguments, _reviews):
+            if "next" in arguments:
+                self.assertTrue(started.wait(5))
+
+        lock_quint = checks.lock_quint
+
+        def observe_lock(lock, mode):
+            if started.is_set():
+                with self.assertRaises(BlockingIOError):
+                    checks.fcntl.flock(lock, mode | checks.fcntl.LOCK_NB)
+                waiting.set()
+            lock_quint(lock, mode)
+
+        def fake_quint(argv, *args, **kwargs):
+            self.assertEqual(argv[:2], ["fake-quint", "verify"])
+            with (home / ".checkers.lock").open("a") as lock:
+                with self.assertRaises(BlockingIOError):
+                    checks.fcntl.flock(lock, checks.fcntl.LOCK_EX | checks.fcntl.LOCK_NB)
+            if "slow" in argv:
+                eviction_time = now
+            else:
+                # Quint checks age before evicting directories outside the four
+                # newest. Advance its clock past a minute without a real delay.
+                eviction_time = now + 61
+            by_age = sorted(checkers.iterdir(), key=lambda path: path.stat().st_mtime, reverse=True)
+            for checker in by_age[4:]:
+                if eviction_time - checker.stat().st_mtime > 60:
+                    checker.rmdir()
+            if "slow" in argv:
+                active.mkdir()
+                os.utime(active, (now, now))
+                started.set()
+                self.assertTrue(waiting.wait(5))
+            else:
+                self.assertTrue(active.is_dir())
+                os.utime(active, (eviction_time, eviction_time))
+            argv[-1].write_text(json.dumps(dict(stage="verifying", status="ok", errors=[], exploredStates=2)))
+            return 0, ""
+
+        entry = {"spec": "specs/model.qnt"}
+        with (patch.object(checks, "quint_workspace", side_effect=open_workspace),
+              patch.object(checks, "check_model_definedness", side_effect=definedness),
+              patch.object(checks, "lock_quint", side_effect=observe_lock),
+              patch.object(checks, "run", side_effect=fake_quint),
+              patch.object(checks, "time", return_value=now), redirect_stdout(io.StringIO()),
+              ThreadPoolExecutor(max_workers=2) as pool):
+            results = [pool.submit(checks.exhaustive_model, entry, "safe", module, self.root, self.root)
+                       for module in ("slow", "next")]
+            self.assertEqual([result.result(timeout=10) for result in results], ["ok", "ok"])
+        self.assertEqual(set(checkers.iterdir()), cached | {active})
+        for checker in checkers.iterdir():
+            self.assertGreater(checker.stat().st_mtime, now + 61)
+
+    def test_exhaustive_engine_uses_tlc_only_if_explicit(self):
+        @contextmanager
+        def workspace(*args, **kwargs):
+            yield "quint", self.root, {}, self.root
+
+        entry = {"spec": "specs/model.qnt", "invariant": "safe"}
+        with (patch.object(checks, "quint_workspace", side_effect=workspace) as toolchain,
+              patch.object(checks, "check_model_definedness") as definedness,
+              patch.object(checks, "model_verdict", return_value="ok") as verdict,
+              redirect_stdout(io.StringIO())):
+            checks.exhaustive_model(entry, "safe", "model", self.root, self.root)
+            self.assertIn("veil", verdict.call_args.args[1])
+            toolchain.assert_called_once_with(self.root)
+            toolchain.reset_mock()
+            with self.assertRaises(checks.CheckError):
+                checks.exhaustive_model(dict(entry, backend="tlc"), "safe", "model", self.root, self.root)
+            toolchain.assert_not_called()
+            checks.exhaustive_model(dict(entry, backend="tlc", reason="Test the explicit engine"),
+                                    "safe", "model", self.root, self.root)
+            toolchain.assert_called_once_with(self.root, need_veil=False)
+            self.assertIn("tlc", verdict.call_args.args[1])
+            self.assertIn("--server-endpoint", verdict.call_args.args[1])
+            self.assertEqual(definedness.call_count, 2)
 
     def test_replay_trace_names_and_collision(self):
         trace = self.write("trace.json", '{"vars":["outer::inner::x"],"states":[{"#meta":{},"outer::inner::x":1}]}')
@@ -197,15 +504,26 @@ raise SystemExit(status)
             "traces": 1, "steps": 2,
         }
         run = checks.run
+        quint = self.root / "pinned-quint"
+        quint_home = self.root / "cache"
+
+        @contextmanager
+        def workspace(root, *, need_veil):
+            self.assertEqual(root, self.root)
+            self.assertFalse(need_veil)
+            yield quint, quint_home, {"QUINT_HOME": str(quint_home)}, self.root
 
         def dispatch(argv, cwd, **kwargs):
-            if argv[0] == "quint":
+            if argv[0] == quint:
+                self.assertEqual(kwargs["env"], {"QUINT_HOME": str(quint_home)})
+                self.assertIn("rust", argv)
                 trace = Path(str(argv[argv.index("--out-itf") + 1]).replace("{seq}", "0"))
                 trace.write_text('{"vars":["model::x"],"states":[{"model::x":1}]}')
             else:
                 return run([sys.executable, *argv], cwd=cwd, **kwargs)
 
         with (patch.object(checks, "run", side_effect=dispatch),
+              patch.object(checks, "quint_workspace", side_effect=workspace) as open_workspace,
               patch.object(checks, "build_program", return_value=script),
               redirect_stdout(io.StringIO())):
             env = dict(checks.os.environ, KINKO_REPLAY_COVERAGE="1")
@@ -216,6 +534,7 @@ raise SystemExit(status)
                         checks.CheckError, f"expected replay divergence, got exit {status}"):
                     entry["mutants"][0]["replace"] = f"status = {status}"
                     checks.verify_replay(entry, env, self.root, binary=script)
+            self.assertEqual(open_workspace.call_count, 4)
         self.assertIn("status = 0", original.read_text())
 
     def test_replay_only_builds_each_adapter_once_and_keeps_explicit_helpers(self):
@@ -474,6 +793,7 @@ class Scheduler(PrivateTree):
                 second_done.result(timeout=5)
 
     def test_exclusive_check_waits_for_others_and_blocks_new_commands(self):
+        self.assertTrue(checks.exclusive_check("scripts", ["bash", "scripts/dev-e2e.sh"]))
         session = checks.CheckRun(6)
         benchmark = ["python", "-B", "scripts/bench.py"]
         with self.controlled_commands(session) as start:

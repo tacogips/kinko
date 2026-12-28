@@ -112,8 +112,8 @@ feat: implement user authentication system
 
 3. Files and Code Sections:
    - src/auth/: New authentication module with token utilities
-   - src/models/user.go: User model with password hashing
-   - src/routes/auth.go: Login and registration endpoints
+   - src/models/user.odin: User model with password hashing
+   - src/routes/auth.odin: Login and registration endpoints
 
 4. Problem Solving:
    Addressed security vulnerability by implementing proper authentication
@@ -122,8 +122,8 @@ feat: implement user authentication system
    Enables secure user access control across the application
 
 6. Unresolved TODOs:
-   - [ ] src/auth/auth.go:45: Add rate limiting for login attempts
-   - [ ] src/routes/auth.go:78: Implement password reset functionality
+   - [ ] src/auth/auth.odin:45: Add rate limiting for login attempts
+   - [ ] src/routes/auth.odin:78: Implement password reset functionality
    - [ ] tests/: Add integration tests for authentication flow
 ```
 
@@ -133,9 +133,10 @@ This is kinko, a local encrypted environment-variable manager written in Odin.
 The command line uses the vendored slap package. State machines are modelled in
 Quint and pure kernels are proved in Lean.
 
-Never use the user's own vault (`~/.local/kinko`, `~/.config/kinko`) for
-development or tests. Pass `--kinko-dir` and `--config` inside a temporary
-directory to every kinko process.
+Give every development and test invocation explicit `--kinko-dir` and
+`--config` paths inside a temporary directory. Set `KINKO_DATA_DIR` and
+`KINKO_CONFIG` to those same paths. Keep the real `HOME` on macOS for
+keychain operations.
 
 ## Design Documentation
 
@@ -172,8 +173,7 @@ Homebrew, tap formula updates and installation checks.
 
 For Odin package boundaries and dependency checks, use the
 [odin-package-design skill](.agents/skills/odin-package-design/SKILL.md).
-Run `mise run verify:packages` after changing imports. Update its checks
-when replacing the sample packages with your own.
+Run `mise run verify:packages` after changing imports. Update `tests/import_rules.json` when package boundaries change.
 
 ### Temporary files
 

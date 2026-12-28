@@ -20,12 +20,11 @@ It stores secrets in encrypted local storage and injects values into child proce
 
 ## CLI Metadata Source of Truth
 
-- The Cobra runtime command tree is the canonical definition of subcommands, flags, help text, and examples.
+- The slap command tree in `src/cli/commands.odin` and its command definitions supply subcommands, flags, help text, and examples.
 - Help output must be generated from that same command tree rather than maintained in a second manual structure.
 - New commands or flags are incomplete until both execution and `--help` output are covered by runtime-level regression tests.
 - Duplicate command metadata layers are intentionally avoided because they drift independently and silently hide missing commands.
-- The public command surface must remain explicit. Framework-provided utility commands such as Cobra's default `completion` command are disabled unless they are intentionally designed, documented, and tested as part of kinko itself.
-- Standard help behavior may remain provided by Cobra, but it must not be used to smuggle undocumented product commands into the CLI surface.
+- The public command surface includes the documented kinko commands and standard help.
 - Help-only parent commands accept zero positional arguments. Unsupported subcommands or stray positional arguments must fail with a non-zero result rather than silently falling back to help output.
 
 ## Subcommands
@@ -176,7 +175,10 @@ kinko sync prune --provider=bws [--machine-id <id> --ack-retired-machine <id>] [
 Behavior:
 - Both directions require vault password re-entry before scope enumeration or
   provider access and acquire the vault mutation lock.
-- `--provider` is required; `bws` is the first provider. The provider/payload
+- For online sync, select the provider with `--provider`, then the encrypted
+  `sync.provider` setting. If both are omitted and exactly one provider is
+  configured, kinko names it on stderr and uses it. `bws` is the shipped provider.
+  Offline `status` and `reset` can read state without opening the provider. The provider/payload
   contract is extensible, but only `secret-entry/v1` is enabled.
 - `--dry-run` prints the complete value-free action plan without changing the
   vault, encrypted sync state, or BWS.
@@ -897,7 +899,7 @@ values, and shared values provide fallback.
 Examples:
 
 ```bash
-kinko --profile dev --path . exec --all -- go test ./...
+kinko --profile dev --path . exec --all -- ./run-tests.sh
 kinko exec --env API_KEY -- ./run-some.sh
 ```
 
@@ -1067,21 +1069,17 @@ Operational notes:
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | Command failure (includes usage/argument errors unless mapped as `cliError`) |
-| 10 | Authentication failed (command-specific `cliError`) |
-| 11 | Policy validation failed (command-specific `cliError`) |
-| 12 | Lock conflict / concurrent mutation (command-specific `cliError`) |
-| 13 | Persistence / I/O failure (command-specific `cliError`) |
-| 14 | Metadata/KDF validation failure (command-specific `cliError`) |
+| 1 | Command failure, including usage errors without a specific status |
+| 10 | Authentication failed |
+| 11 | Policy validation failed |
+| 12 | Lock conflict or concurrent mutation |
+| 13 | Persistence or I/O failure |
+| 14 | Metadata or KDF validation failure |
 | 15 | Synchronization conflict |
 | 16 | Remote provider failure |
 
-Implementation note:
-- `ExitCode(err)` returns child process exit status for `kinko exec` when the
-  child command exits non-zero.
-- Non-`cliError` command failures otherwise map to `1`.
-- Commands that require specialized exit semantics must wrap errors with
-  `cliError`.
+Command handlers return a status through `src/fault`. Unclassified failures
+return `1`. `kinko exec` propagates a non-zero child exit status.
 
 Current command-specific structured mappings:
 

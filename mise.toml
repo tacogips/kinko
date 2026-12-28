@@ -19,7 +19,6 @@ gitleaks = "latest"
 pre-commit = "latest"
 python = "3.13.18"
 odin = "dev-2026-12"
-java = "temurin-21.0.13.1+2.0.LTS"
 zig = "0.17.0"
 shellcheck = "0.12.0"
 
@@ -76,13 +75,9 @@ description = "Initialize the isolated development vault"
 run = 'mise run dev-run-args -- init "$@"'
 
 [tasks.verify]
-depends = ["verify:safety", "verify:packages", "build:cli"]
+depends = ["verify:safety", "verify:packages", "build:cli", "veil:prepare"]
 run = [
   "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
-  "bin/raven-quint check",
-  "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe",
-  "bin/raven-quint test",
-  "bin/raven-lean run proofs/Verified.lean examples/lean_exports",
 ]
 
 [tasks.lint]
@@ -93,24 +88,15 @@ run = [
 ]
 
 [tasks.test]
-depends = ["lint", "test:slap", "build:cli"]
+depends = ["lint", "test:slap", "build:cli", "veil:prepare"]
 run = [
   "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
   "python -B tests/build_paths.py",
   "python -B tests/test_harness_timeout.py",
-  "python -B tests/negative.py",
-  "bin/raven-quint check",
-  "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe",
-  "bin/raven-quint test",
-  "bin/raven-lean run proofs/Verified.lean examples/lean_exports",
   "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
   "bin/raven-quint check .raven/gate.qnt",
   "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
   "bin/raven-lean olean .raven/Gate.lean",
-  "bin/raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt",
-  "bin/raven-quint check .raven/grid.qnt",
-  "bin/raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
-  "bin/raven-lean olean .raven/Grid.lean",
 ]
 
 [tasks."test:slap"]
@@ -136,32 +122,43 @@ depends = ["builds:prepare"]
 run = "python -B scripts/package_checks.py run --all --only check"
 
 [tasks."test:itf"]
-depends = ["build:cli"]
-description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
-run = "python tests/stage2_itf.py"
+depends = ["build:cli", "veil:prepare"]
+description = "Replay generated and regression ITF traces against kinko"
+run = "python -B scripts/package_checks.py run --all --only replay"
 
 [tasks."test:quint"]
-depends = ["build:cli"]
-description = "Stage 3: codegen, typed drivers, mutants and shrinking"
-run = "python tests/stage3_quint_connect.py"
+depends = ["build:cli", "veil:prepare"]
+description = "Verify the kinko models, typed replay drivers and mutants"
+run = "python -B scripts/package_checks.py run --all --only quint --only replay"
 
 [tasks.prove]
 depends = ["build:cli"]
 run = "python -B scripts/package_checks.py run --all --only lean"
 
 [tasks.replay]
-depends = ["build:cli"]
+depends = ["build:cli", "veil:prepare"]
 run = "python -B scripts/package_checks.py run --all --only replay"
 
 [tasks.model]
-depends = ["build:cli"]
+depends = ["build:cli", "veil:prepare"]
 run = "python -B scripts/package_checks.py run --all --only quint"
+
+[tasks."veil:prepare"]
+description = "Prepare pinned elan, Lean 4.35.0, Veil 2.0 and the Quint Rust evaluator on the Raven build volume"
+depends = ["builds:prepare"]
+run = "python -B scripts/package_checks.py prepare-veil"
 
 [tasks."verify:lean"]
 depends = ["build:cli"]
-description = "Check the verified core or a standalone Lean proof"
-usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
-run = 'bin/raven-lean prove "$usage_file"'
+description = "Verify the kinko kernels or a standalone Lean proof"
+usage = 'arg "[file]" help="Lean proof file"'
+run = '''
+if [ -n "${usage_file:-}" ]; then
+  bin/raven-lean prove "$usage_file"
+else
+  python -B scripts/package_checks.py run --all --only lean
+fi
+'''
 
 [tasks."raven:checkout"]
 description = "Initialize the pinned Raven Git submodule"
@@ -169,7 +166,7 @@ run = "python -B scripts/raven-setup.py"
 
 [tasks."builds:prepare"]
 depends = ["raven:checkout"]
-description = "Link Raven and Apalache scratch directories to per-checkout storage"
+description = "Link Raven build outputs to per-checkout storage"
 run = "python -IB vendor/raven/cli/build_paths.py --project ."
 
 [tasks."builds:migrate"]
@@ -225,7 +222,7 @@ deps=.agents/skills/odin-package-design/scripts/deps.py
 python -B .agents/skills/odin-package-design/scripts/darwin_imports.py .
 python "$deps" ir/kernel --forbid vendor/raven/cli --forbid quint-odin
 python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
-python "$deps" replay --require counter --require quint-odin --forbid vendor/raven/cli
+python "$deps" replay/vault_lock --attribute raven_checked --attribute raven_wrap --require src/storage --require quint-odin --forbid vendor/raven/cli
 python "$deps" quint-odin --forbid ir --forbid vendor/raven/cli
 '''
 
@@ -274,19 +271,28 @@ PYDEV
 description = "Run kinko with isolated development paths and explicit arguments"
 depends = ["dev-prepare"]
 run = '''
+sh -eu -c '
 dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
-set -eu
+previous=""
 for argument in "$@"; do
   case "$argument" in
-    --) break ;;
+    --)
+      # A bare long option can take -- as its value. Keep checking in that case.
+      case "$previous" in
+        --*=*|--all|--confirm|--force) break ;;
+        --*) ;;
+        *) break ;;
+      esac ;;
     --kinko-dir|--kinko-dir=*|--config|--config=*)
       echo "Development tasks manage the data and config paths" >&2
       exit 1 ;;
   esac
+  previous="$argument"
 done
 binary=$(python -B scripts/package_checks.py program kinko)
 export KINKO_DATA_DIR="$dev_root/data" KINKO_CONFIG="$dev_root/config/bootstrap.toml"
 exec "$binary" --kinko-dir "$KINKO_DATA_DIR" --config "$KINKO_CONFIG" "$@"
+' sh
 '''
 
 [tasks.dev-run]
@@ -372,10 +378,8 @@ run = "mise run dev-run-args -- explosion"
 
 [tasks.dev-export]
 description = "Run kinko export using isolated development paths"
-run = '''
-shell_name="${1:-posix}"
-mise run dev-run-args -- --force --confirm=false export "$shell_name"
-'''
+usage = 'arg "[shell]" default="posix" help="Shell format"'
+run = 'mise run dev-run-args -- --force --confirm=false export "$usage_shell"'
 
 [tasks.dev-exec]
 description = "Run kinko exec using isolated development paths"
@@ -410,4 +414,8 @@ run = './scripts/build-homebrew-release.sh "$@"'
 run = './scripts/render-homebrew-formula.sh "$@"'
 
 [tasks."homebrew:tap-formula"]
-run = './scripts/render-homebrew-formula.sh "${1:?version is required}" "${2:-../homebrew-tap/Formula/kinko.rb}"'
+usage = '''
+arg "<version>" help="Release version"
+arg "[output]" default="../homebrew-tap/Formula/kinko.rb" help="Formula output path"
+'''
+run = './scripts/render-homebrew-formula.sh "$usage_version" "$usage_output"'

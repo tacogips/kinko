@@ -61,7 +61,7 @@ hidden directories. Use the compiler closure check below for indirect imports.
    directories for optional required or forbidden subtrees.
 
    ```sh
-   mise exec -- python .agents/skills/odin-package-design/scripts/deps.py counter
+   mise exec -- python .agents/skills/odin-package-design/scripts/deps.py src/cli/kernel
    ```
 
    The helper validates configured placement and runs paired preparation on every
@@ -70,12 +70,12 @@ hidden directories. Use the compiler closure check below for indirect imports.
    the pre-HOME preparation sequence in AGENTS.md for isolated runs. Run
    `mise run verify:packages` to check the full package graph.
 
-   Replace `counter` with the actual entry directory. Reproduce local
+   Replace `src/cli/kernel` with the package you are checking. Reproduce local
    collection flags with `--collection name=path` for each collection.
    Pass each project-defined compiler attribute as `--attribute NAME`.
    The helper builds an object under .raven and reports the repository
    directories in the compiler's source list. For example, add
-   `--forbid vendor/gui` to check a headless library or `--require counter`
+   `--forbid src/bws` to check a provider-neutral package or `--require src/storage`
    for its consumer. This is a transitive source list for one build.
    Inspect direct imports to explain a path and check the final linked
    binary separately for native dependencies.
@@ -83,8 +83,8 @@ hidden directories. Use the compiler closure check below for indirect imports.
    With Odin dev-2026-12 the compiler can read files named `*_test.odin`
    during a production build. Put `#+test` before the package declaration
    in test-only files, preserving platform conditions such as `#+build darwin`.
-   Use `--forbid-tests-under odin` for a production entry with local sources
-   under `odin/`. Supply this flag once per source tree. Use `--forbid` for
+   Use `--forbid-tests-under src` for a production entry with local sources
+   under `src/`. Supply this flag once per source tree. Use `--forbid` for
    fixture packages whose filenames do not follow the test convention.
    Confirm that `odin test` still runs the expected cases.
 2. Exercise the API from an external consumer and run the affected package

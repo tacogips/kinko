@@ -354,18 +354,15 @@ redaction. Secure-mode tests use canary values and inspect argv, added child
 environment, stdout/stderr, structured output, errors, progress, and decrypted
 checkpoint fixtures for any occurrence.
 
-Real BWS tests require all of `KINKO_TEST_REAL_BWS=1`,
-`KINKO_TEST_BWS_ACCESS_TOKEN`, and `KINKO_TEST_BWS_PROJECT_ID`. Each run uses a
-cryptographically unique machine/name prefix, snapshots all pre-existing ids,
-records each confirmed or discovered created id immediately, and deletes only
-ids both absent from the snapshot and still matching the run's project/prefix.
-The suite never bulk-deletes and is excluded from default tests, CI, and race
-runs. Failure leaves a 0600, value-free allowlist manifest.
+The Odin BWS suite uses the fake executable in `tests/fake_bws`. It covers
+the mutation allowlist and transport safety without access to a real project.
+For an explicitly authorized live compatibility run, use an isolated test
+project and record created IDs as they are discovered. Limit cleanup to IDs
+created by that run that still match the test project and prefix.
 
-No Go source or test file may exceed 1000 lines; new files target 700. The
-currently oversized `cobra_runtime.go` (1002 lines) and `sync_e2e_test.go`
-(1010 lines) must be split mechanically before feature work, with tests and
-package-private behavior unchanged.
+Odin source and test files have a 1000-line limit. The CLI tree lives in
+`src/cli`, sync planning and execution in `src/sync`, and BWS-specific
+configuration, response handling and wire formats in `src/bws`.
 
 ## Terminology
 
@@ -379,10 +376,10 @@ package-private behavior unchanged.
 
 ## Machine ID
 
-- Format: 16 lowercase hex characters (8 bytes from `crypto/rand`).
+- Format: 16 lowercase hex characters (8 bytes from the system random source).
   Example: `a1b2c3d4e5f60718`.
 - Storage: new optional field `machine_id` in `vault/meta.v1.json`
-  (`vaultMeta`, `internal/kinko/vault.go`). It is non-secret metadata (it
+  (`Meta` in `src/vault/meta.odin`). It is non-secret metadata (it
   appears in BWS secret names) and lives beside the existing KDF/session
   metadata. Older kinko binaries that parse `meta.v1.json` ignore unknown
   JSON fields, so this is a backward-compatible addition; the meta format
@@ -390,7 +387,7 @@ package-private behavior unchanged.
   is chosen deliberately: `kinko doctor` must be able to report a missing
   machine id without unlocking, and meta already has the atomic
   staged-rewrite path used by the session-key migration
-  (`saveMetaAtomically`, `internal/kinko/password_change.go`).
+  (`save_meta` in `src/vault/meta.odin`).
 - Creation: `kinko init` generates it for every new vault.
 - Backfill: `kinko migration` assigns one to vaults that predate this
   feature (see below). `kinko doctor` warns when it is missing and points at
@@ -411,16 +408,9 @@ Every sync entry's remote name needs a short, stable identifier for its
   path))[:4])` producing 8 lowercase hex chars, where `kind` is `path` or
   `shared`, `path` is the normalized absolute path (empty for shared
   scope), and `profile` is the profile name for path scopes and empty for
-  shared scope (the vault's shared map is vault-wide, not per-profile:
-  `vaultData.Shared` is a single map). This mirrors the existing `deriveFolderID` construction
-  (`internal/kinko/folder_model.go`: version-prefixed, NUL-joined SHA-256),
-  truncated for the fixed-width name grammar. Normalization is the
-  stored-path normalization existing commands compose: `normalizePathInput`
-  (`internal/kinko/app.go`) followed by `filepath.Abs` + `filepath.Clean`,
-  as in `normalizeStoredScopePathForPrune`
-  (`internal/kinko/path_prune_missing.go`). `normalizePathInput` alone is
-  not trailing-slash-insensitive; the full composition is required or
-  hashes become slash-sensitive.
+  shared scope. `src/bws/format/name.odin` computes the remote name. The folder
+  ID in `src/folder/records.odin` uses a related versioned, NUL-joined hash.
+  Normalize local paths to absolute, clean paths before hashing them.
 - The profile is part of the hash input for path scopes because the BWS
   name format has only one slot between machine id and key name; two
   profiles containing the same directory must not collide remotely.
@@ -780,7 +770,7 @@ scope in the vault (the directory itself is not required to exist on disk;
 
 ## Exit Codes
 
-Consistent with the existing `cliError` mapping; two new codes:
+The sync command handlers use the status codes in `src/fault`:
 
 | Condition | Exit code |
 |-----------|-----------|
@@ -791,12 +781,10 @@ Consistent with the existing `cliError` mapping; two new codes:
 | Sync conflict detected without `--force` | sync conflict (15) |
 | bws binary missing, bws non-zero exit, bad JSON, timeout, rate limit | provider failure (16) |
 
-`internal/kinko/cli_error.go` currently defines 0 and 10-14
-(`exitCodeMetadataInvalid` is the highest), so 15 (`exitCodeSyncConflict`)
-and 16 (`exitCodeProviderFailed`) are free.
-
 ## Security Considerations
 
+- kinko pins the HTTPS endpoints passed to `bws`. The `bws` executable handles
+  TLS using its own trust store.
 - Pushing to BWS intentionally places plaintext values (from kinko's
   perspective) in Bitwarden's custody; Bitwarden's server-side encryption
   and the access token become part of the trust boundary. This is the
@@ -828,7 +816,7 @@ and 16 (`exitCodeProviderFailed`) are free.
   table tests covering every row above; state encrypt/decrypt round-trip;
   child environment construction (parent `BWS_ACCESS_TOKEN` never present;
   token injected; redaction).
-- bws integration is tested against a stub `bws` executable (a small Go
+- bws integration is tested against a stub `bws` executable (an Odin
   test binary installed into a temp `PATH` via `KINKO_BWS_BIN`) that speaks
   the JSON protocol and simulates: success, missing binary, non-zero exit,
   garbage JSON, slow response (timeout), duplicate names, malformed notes,
@@ -855,5 +843,4 @@ self-exclusion, and `--force` on pull.
 - `design-docs/references/README.md` — bws CLI documentation links
 - `design-docs/specs/design-restore.md` — staged-write and password-input
   patterns this design reuses
-- `internal/kinko/vault.go` — `loadConfig`/`saveConfig`, the encrypted
-  config path the sync state rides (no new file or AAD context)
+- `src/vault/data.odin` provides `load_config` and `save_config` for encrypted sync state.

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -217,6 +218,36 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
         output = command("bash", "-ec", scan["run"], cwd=workspace, env=environment)
         self.assertIn("gitleaks fixture ran\n", output)
         self.assertEqual(sorted(path.name for path in (mise_data / "installs").iterdir()), ["gitleaks"])
+
+    def test_secret_scan_keeps_detecting_secrets_in_allowed_files(self):
+        config = ROOT / ".gitleaks.toml"
+        rules = tomllib.loads(config.read_text())["rules"]
+        workspace = self.root / "scan-fixtures"
+        workspace.mkdir()
+        shutil.copyfile(config, workspace / config.name)
+        fixture_paths = set()
+        for allowlist in rules[0]["allowlists"]:
+            for pattern in allowlist["paths"]:
+                self.assertRegex(pattern, r"^\^.+\$$")
+                relative = pattern[1:-1].replace(r"\.", ".").replace(r"\-", "-")
+                self.assertEqual(pattern, f"^{re.escape(relative)}$")
+                target = workspace / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / relative, target)
+                fixture_paths.add(relative)
+        self.assertTrue(fixture_paths)
+        command("gitleaks", "dir", "--redact", ".", cwd=workspace)
+
+        for relative in fixture_paths:
+            dummy = hashlib.sha256(relative.encode()).hexdigest()
+            with (workspace / relative).open("a", encoding="utf-8") as fixture:
+                fixture.write('\napi_key = "' + dummy + '"\n')
+        report = self.root / "planted-findings.json"
+        command("gitleaks", "dir", "--redact", "--report-format", "json", "--report-path", report, ".",
+                cwd=workspace, expect_success=False)
+        findings = json.loads(report.read_text())
+        self.assertEqual({(finding["File"], finding["RuleID"]) for finding in findings},
+                         {(path, "generic-api-key") for path in fixture_paths})
 
     @unittest.skipUnless(shutil.which("ruby"), "The workflow test needs Ruby")
     def test_only_hosted_macos_test_selects_oracle_vectors(self):

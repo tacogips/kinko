@@ -28,10 +28,9 @@ write `specs/NAME_spec.qnt` by hand: it imports the extraction, chooses the inpu
 states the invariants from the intended behaviour, never by reading the code.
 Include `no_overflow`, an independent statement of each transition's effect, and
 reachability witnesses (deliberately violated invariants that `quint run` must
-violate). Run `quint verify SPEC --main MODULE --invariant safe --max-steps N`
-(Apalache; TLC cannot handle u32 or larger). Bound the depth with a `MAX_STEPS`
-guard in the actions and report it. Then add `examples/NAME/replay` with a
-`raven.model.json`, run `raven-quint codegen`, write the driver (apply the
+violate). Register the model and the invariant in the package check file and run
+`mise run model` with the declared verification backend. Bound the depth with a `MAX_STEPS`
+guard in the actions and report it. Then add a `raven.model.json` under `replay/NAME`, run `raven-quint codegen`, write the driver (apply the
 decoded action to the compiled package, compare every field) and replay real
 `quint run --out-itf` traces. Keep minimized failing traces in tests/regression.
 
@@ -49,13 +48,13 @@ Freshness. After every Odin change re-extract and run
 edit or a stale file fails. Never edit a generated file or a `.gen.odin` adapter.
 
 Mutants. For each new package re-extract a mutated copy of the Odin source and
-confirm that Apalache names a violated invariant, that the native replay of the
+confirm that the verifier names a violated invariant, that the native replay of the
 clean traces diverges (shrink with `raven-quint shrink TRACE NEW --runner BIN`),
 and that the unchanged proof file fails on a named theorem. When a mutant survives, inspect its reachability and strengthen the
-property or inputs if necessary. Run `mise run test` for the starter and use `examples/gate_controller`
-and `examples/fixed_arrays` as core and advanced extraction examples.
+property or inputs if necessary. Run `mise run test`. See `src/cli/kernel` and `src/sync/run/durable`
+for kinko kernels and their verification in `tests/checks`.
 For additional case studies, see tab_focus and bounded_layout in Raven.
 
 State the trust boundary with the result: translators, compiler, Lean, Quint,
-Apalache and the C boundary are trusted; model checking covers the harness bounds;
+its verification backend, and the C boundary are trusted; model checking covers the harness bounds;
 theorems cover the extracted Lean text.

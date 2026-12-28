@@ -1,10 +1,10 @@
 # Go to Odin migration implementation plan
 
-**Status** In progress, iteration 1. Seventeen packages accepted, one pending
+**Status** Iteration 1 audited. All 18 packages accepted. Another iteration is required.
 
 **Created** 2026-12-27
 
-**Last updated** 2026-12-28
+**Last updated** 2026-12-29
 
 **Design reference** [Storage layout](../../design-docs/specs/architecture.md#storage-layout), [session model](../../design-docs/specs/architecture.md#lockunlock-session-model), [CLI metadata](../../design-docs/specs/command.md#cli-metadata-source-of-truth) and [security regressions](../../design-docs/specs/design-security-review-2026-11.md#verified-findings). Contract between all areas: [migration contract](../../design-docs/specs/design-odin-migration.md).
 
@@ -18,7 +18,7 @@ The inventory covers 70 production files, 75 test files, 608 tests, one TestMain
 
 ## Iteration 1 scope
 
-Deliver the entire remaining migration in this iteration. The eight area designs are written, reviewed and reconciled by the contract. The foundation and domain packages passed their dedicated reviews and combined verification. CLI composition and final acceptance remain pending.
+All packages passed dedicated review and the combined iteration 1 verification. Audit follow-up and the provider iteration remain open.
 
 ### Deliverables and module status
 
@@ -130,7 +130,7 @@ Iteration 1 covers the full command, format, suite, proof and delivery scope for
 | 4 | `secrets-shell` | session, input, process, shell-codec, harness | Secret commands, export, import, direnv, hook and exec | C20–C43 E05 E06 X04 G17 G18 G28 G31 G35 G40–G42 T13 T14 T22 T26 T29 T37 T38 T41 T42 T44 and cases T39:215,233 | accepted |
 | 4 | `sync-run` | session, input, bws, sync-plan, harness | Sync execution and maintenance | C58–C64 F29–F31 F34 X08 X12 G44–G46 G49–G53 G55 G57 G59–G63 T45–T47 T50 T51 T53 T55–T59 T65–T68 and cases T61:286 T62:72,98,111 T63:78 T72:29,91 | accepted |
 | 5 | `cli` | cli-parser, admin, folder, archive, secrets-shell, sync-run, bws, harness | Dispatcher, services and main program | C01 C06 C53–C57 E01 X01 X11 G01 G13–G15 T01 T10–T12 T40 T48 and cases T02:22,40,58,76,94,111,125,553 T03:353 T13:195 T14:114 T15:266 T21:772,942 T22:178,224,256 T25:70,97,110 T26:274 T30:157,195 T35:12 T37:39,55,230,242 T42:502,519 T44:121,183,211 T55:157 | accepted |
-| 6 | `acceptance` | cli, delivery | End-to-end checks, documents and removal of samples | D02–D04 D07 D10 X19 | pending |
+| 6 | `acceptance` | cli, delivery | End-to-end checks, documents and removal of samples | D02–D04 D07 D10 X19 | accepted |
 
 - A wave starts when all packages it depends on are accepted. Four packages run at once, and serial integration follows each wave.
 - A package writes only its `write_paths`. Packages that can run at the same time have disjoint paths; the latest validation is P9 in the [evidence register](odin-migration-parity.md#evidence-register).
@@ -164,7 +164,7 @@ Review invariants before coding. In Quint, `session-admin` models authorization,
 
 - [ ] **Execution and recovery.** Use V2 for every public push/pull, including defaults. Verify read retries, budgets, progress, preview and confirmation, preflight drift, ambiguity reconciliation, applied prefixes and atomic local pull. In `sync-run`, model plan pinning, persist-before-mutate, confirmed progress, crash and resume in Quint. Replay failure traces against Odin, including stale plans and a duplicate-apply mutant. Exchange interrupted checkpoints in both directions with the oracle on a fake provider, checking confirmed prefixes and no duplicate remote effects. Exercise read-only source bootstrap, target drift, merge and provenance, selected reset, exact adoption, durable metadata upgrade phases, orphan proofs and explicit prune acknowledgements.
 
-- [ ] **Delivery.** Preserve version injection and dev fallback, CI triggers, timeouts, pinned actions, secret scanning and check strength. Port `scripts/dev-e2e.sh`, both Homebrew scripts, packaging, release workflow, task shortcuts, README, current specs and agent instructions/skills. Verify offline archive contents, version, checksums, formula rendering and isolated smoke checks for six release targets and four Homebrew outputs. Leave `dist/` untouched. No release, installation, push, tag or git configuration changes.
+- [ ] **Delivery.** Preserve version injection and dev fallback, CI triggers, timeouts, pinned actions, secret scanning and check strength. Port `scripts/dev-e2e.sh`, both Homebrew scripts, packaging, release workflow, task shortcuts, README, current specs and agent instructions/skills. Verify offline archive contents, version, checksums, formula rendering and isolated smoke checks for the four supported release and Homebrew targets. Leave `dist/` untouched. No release, installation, push, tag or git configuration changes.
 
 ## Common gates and evidence
 
@@ -334,3 +334,85 @@ The first full run exercised all registered packages and found one admin coverag
 The corrected live `mise run -j 1 test` passed on Darwin arm64 in 2036.30 seconds. It covered 17 check files, nine Lean kernels and 43 proof mutants, eight Quint models, eight production replays and 41 replay mutants, normal and sanitizer tests, live oracle checks and the scaffold. Accepted the reviewed foundation and CLI packages. The status records agree on 17 accepted packages and one pending (I105, I109).
 
 Acceptance still owns native Darwin amd64 and Linux runtime checks, production archive and Homebrew verification, comparative command benchmarks, the dev end-to-end port, current user documents and scaffold cleanup. The 2026-12-28 decision closes both Windows targets. All replay coverage and mutant checks also passed with one worker (I110). The first hosted CI run and a matched full-suite serial-versus-parallel timing comparison remain open.
+
+### 2026-12-28 — integration review revision
+
+The CI Gitleaks command reproduced 173 false positives. The new configuration retains default detection and exempts exact public fixture values only at the affected paths. The directory scan, Git scan of the migration commit and delivery gate passed. The delivery regression also detected a planted value in each of the 17 allowlisted files (I111).
+
+The differential runner now shares its command scan when identifying successful folder creation. The regression exercises global flags before the subcommand and reproduces a sparse-bundle band mismatch with the original check. The build, package and safety gates passed. BWS replay and the coverage reporter now participate in cross-target vet automatically (I112, I113).
+
+The full live test gate passed in 2,105.98 seconds on Darwin arm64. It covered normal and sanitizer tests, Lean proofs, Quint models, replays and mutants, the 24 live four-role scenarios, and 2,888 live parser comparisons. The targeted oracle-denied gate also passed in vector mode and failed as expected in default mode (I114, I115).
+
+The optimized safety gate passed in 948.55 seconds, building all 22 programs and running 15 optimized parity suites. Standalone ITF, Quint and Lean checks passed, and isolated production smoke reported version 0.1.11 (I116).
+
+The matrix records the completed CLI and domain coverage. F30 stays partial until a production CLI metadata upgrade scenario is added. The manifest retains 17 accepted packages with final acceptance pending. The closing audit checked program and replay registration, file ownership, repository policy, Gitleaks, and the uncommitted tree (I117).
+
+### 2026-12-29 — Foundation and acceptance integration
+
+The reviewed acceptance work ports the 15 development scenarios, adds the F30 metadata-upgrade scenario through the production CLI, updates the active docs and skills, and removes the replaced scaffold. The candidate preview leaves the vault and provider files unchanged. Apply verifies the replacement, removes the superseded remote record and persists the upgraded baseline. The retained gate-controller extraction and harness checks preserve their scaffold dependencies (I118).
+
+The sync witness controls now use the shared Veil runner. The previous TLC log agrees with the new runner on eight holding properties, 69 violations and three transition-disabled controls. The old log records 336.65 s of aggregate TLC checker time, including 53.99 s for source mutants. The reviewed warm Rust/Veil gate took 115.50 s with two workers, with 83.15 s of aggregate runner time for source mutants. The measures use different timing boundaries. The macOS workflow caches the pinned Veil workspace. Strict vault replay vet runs on private copies with generated indentation normalized, and Raven codegen freshness checks the original files (I119, I120).
+
+The acceptance benchmark runs covered all 50 registered cases. The matched 10,000-entry unchanged push and pull medians were 0.513 s and 0.701 s for Odin versus 73.43 s and 98.98 s for Go. Instrumented runs measured one encrypted configuration replacement on either implementation and two fake-provider calls in Odin versus 10,002 in Go. Online status used two calls and made no configuration replacement on either side. Darwin release links now omit the unused Foundation dependency. The matched startup probe measured 2.79 ms with dead stripping, 4.06 ms with the original Odin link and 3.68 ms for Go (I121).
+
+The combined live gate passed in 2,106.52 s across 18 check files. It exercised all eight model and replay suites, 41 replay mutants, nine Lean kernels and 43 proof mutants, normal and sanitizer builds, 24 four-role scenarios and both live parser comparisons. The production build, package and safety checks, lint, CI secret scan and isolated smoke passed. With access to both oracle files denied, the hosted vector path passed and the default local path reported its expected failure (I122, I123).
+
+The stored path-map probe passed in both directions through the Go and Odin CLIs. All four production release and all four Homebrew archives passed staging and byte-for-byte repacking. Independent release and Homebrew builds produced the same executable for each target. Both Darwin arm64 binaries ran locally and reported 0.1.11. The other three targets have compiler and artifact evidence under the 2026-12-28 platform decision. Optimized safety verification built 22 programs and ran 15 parity suites, seven safety examples and 77 slap tests in 609.29 s (I124–I126).
+
+The unpacked candidate passed the packaged development gate. All 50 benchmarks passed a fresh single-sample sweep, including the 10,000-entry sync cases. The prior repeated benchmark measurements are recorded separately. Foundation and acceptance are accepted, bringing the manifest total to 18 (I121, I126–I128).
+
+In the fresh alternating BWS comparison, decoding 20,000 records took 8.80 ms in Odin and 33.14 ms in Go. The ASCII endpoint path avoids allocating a lowercase copy when it can borrow the input. Endpoint identity for 10,000 inputs took 13.01 ms in Odin and 11.24 ms in Go. The 60-sample CLI measurements recorded version and help at 0.815 and 0.649 times Go's median (I129).
+
+The closing integration audit reconciled all package and parity records, verified program and replay registration, and passed the repository policy and secret scan. The Git index and historical archives matched the input state (I130).
+
+Native Darwin amd64 and Linux amd64/arm64 runtime verification remains deferred. The first hosted run will establish CI and cold Veil cache behavior. The full suite still needs a matched one-worker and six-worker timing comparison before assigning a parallel speedup to the runner.
+
+### 2026-12-29 — Iteration 1 audit
+
+The combined Darwin arm64 checkout at `d474250` plus the integration changes passed the full live test task. The [matrix](odin-migration-parity.md#evidence-register) records the commands and logs in I131–I138. The optimized release gate also passed. The source inventory covers all 145 Go files at `main@0e4fdef`. No Go source or module files remain. The 18 package reviews stand. The matrix keeps the audit findings open separately from package acceptance.
+
+The audit checked 56 help paths, including the help command, all reflected flags and 336 production completion comparisons. The two parser seeds gave 5,785 matching pre-handler comparisons. The parser harness sent 439 cases to the handler boundary and excluded them from the comparison count. All 24 four-role scenarios ran, with 17 documented deviations and no skips.
+
+Private regressions rejected reversions of the initialization and purge checks, folder attachment lock, residual session and size checks, mountpoint and directory guards, conservative gitignore cleanup, mapped destinations, prune eligibility, checkpoint scratch allocation and expiry revalidation (CR-01 through CR-12). The formal gate checked all eight model invariants exhaustively with Veil. The Rust simulator found 31 witnesses and rejected 38 model mutants. The eight adapters used production code and rejected 41 replay mutants. Nine extracted Lean kernels have direct production callers and 43 proof mutants failed. The proofs cover the extracted functions. Model replay tests the surrounding operations on sampled and fixed traces.
+
+#### Release measurements
+
+The audit alternated the unpacked release binary and the pinned Go binary on the same machine using isolated synthetic data. The Odin executable was 4,785,784 bytes and Go was 6,376,562 bytes. Each case had one warmup per implementation. The table reports medians in milliseconds and peak resident memory in MiB. For repeated cases it uses the longer measurement. The host was shared. The benchmarks ran separately from the test suite. Each log records the load before each case.
+
+| Case | Samples each | Go ms | Odin ms | Go MiB | Odin MiB |
+|---|---:|---:|---:|---:|---:|
+| `cli-version` | 40 | 4.16 | 4.14 | 7.1 | 2.7 |
+| `cli-get-help` | 40 | 4.36 | 4.04 | 7.9 | 2.6 |
+| `get-10-keys` | 51 | 24.41 | 24.78 | 8.3 | 3.3 |
+| `show-10-keys` | 7 | 22.23 | 21.62 | 8.2 | 3.3 |
+| `export-10-keys` | 7 | 23.02 | 21.71 | 8.2 | 3.3 |
+| `set-10-keys` | 7 | 33.06 | 27.88 | 8.3 | 3.4 |
+| `get-10000-keys` | 51 | 25.45 | 23.75 | 12.9 | 8.4 |
+| `show-10000-keys` | 51 | 26.38 | 25.60 | 13.0 | 8.5 |
+| `export-10000-keys` | 51 | 25.94 | 24.20 | 13.0 | 8.0 |
+| `set-10000-keys` | 7 | 33.47 | 28.86 | 15.1 | 8.0 |
+| `import-10000-lines` | 7 | 36.05 | 32.74 | 15.3 | 12.2 |
+| `archive-backup-small` | 7 | 166.89 | 108.74 | 73.0 | 67.5 |
+| `archive-restore-small` | 7 | 128.39 | 85.51 | 73.1 | 67.5 |
+| `archive-backup-large` | 11 | 216.07 | 139.79 | 136.2 | 173.2 |
+| `archive-restore-large` | 7 | 392.47 | 258.14 | 189.0 | 153.9 |
+| `vault-one-kdf` | 7 | 138.49 | 88.66 | 73.0 | 67.5 |
+| `import-10-lines` | 51 | 25.66 | 23.27 | 8.5 | 3.6 |
+| `unlock-10` | 7 | 152.40 | 109.42 | 73.3 | 67.7 |
+| `sync-preview-10` | 7 | 130.46 | 81.53 | 74.0 | 67.8 |
+| `unlock-10000` | 7 | 152.58 | 113.54 | 73.3 | 67.7 |
+| `sync-preview-10000` | 7 | 345.53 | 195.30 | 156.4 | 141.4 |
+
+The small get median was 0.37 ms higher across 51 samples, below the harness polling interval of 2 ms. Initial differences on show, export and small import reversed in the longer run. The sync previews used the fake provider and dry-run with 10 or 10,000 records. The archive cases used the standard small fixture and 2,000 values of 8 KiB each. The earlier endpoint comparison (I129) costs about 0.18 microseconds extra per identity after the ASCII optimization. Configuration establishes the endpoint once per provider setup, outside the record loop. Keep the URL validation and track the command timings.
+
+#### Next iteration
+
+| Priority | Location | Required work and evidence |
+|---|---|---|
+| Required feature | `src/cli/providers.odin`, `src/provider`, new sync-iroh area | Implement the encrypted peer identity and allow list, explicit one-shot sender and receiver, pinned iroh 1.x pipe helper, selection, preview and additions or updates only. Follow the [provider decision](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md#user-decision-2026-12-27-selectable-sync-providers). Verify authorization, disconnect and timeout behavior with Quint, replay and two isolated loopback vaults without public discovery or relays. |
+| Required cleanup | D04, application code, tests, proofs, models and designs | After the iteration commit, remove retained Windows-only implementation and dependencies. Keep vendored slap unchanged. Verify the four remaining target builds. |
+| Mid performance | `scripts/package_checks.py`, X16 | Six workers took 2,107.15 s. Commands accounted for 1,067.93 s of replay, 1,064.98 s of scripts, 692.52 s of Lean and 519.19 s of tests. The runner reserves all slots for 20 of 42 scripts and 15 of 44 test variants. Record queue time separately from execution time, isolate only resource-sensitive phases, reuse builds and schedule independent work without weakening checks or durability. Compare one and six workers with the same checks and load. Target at most 900 s for six. |
+| Mid performance | `src/archive/backup.odin` read_source, `src/storage/tree.odin` read_contents, X19 | Large backup used 37 MiB more than Go twice, exceeding the [archive budget](../../design-docs/specs/design-odin-folder-archive.md#benchmarks). The secret arena retains each growth buffer and the reader and caller both clone the bytes. Use one bounded owned read with explicit wiping and growth detection. Retest faults, exact limit, limit plus one, interoperation and matched peak RSS. |
+| Low parity | `src/folder/records.odin`, C49, F15, G27 | Keep the original JSON array key spelling throughout the path and omit the struct-field prefix for a non-object element. Compare complete diagnostics for both cases through the CLI and in `records_test.odin`. |
+| Low documentation | D10 | Update `notes.md` for identical release and Homebrew executable bytes. Align the detailed folder cleanup steps with V12 and V19. Replace current BWS, sync-plan, sync-run and session-admin TLC instructions with the Rust and Veil package tasks, keeping historical comparisons labeled. |
+| External checks | D02, D03, D06 | When hardware is available, run the native checks on macOS amd64 and Linux amd64 and arm64, including Linux Secret Service. After publication verify hosted vector mode and cold and restored Veil caches. Neither depends on local code changes. |

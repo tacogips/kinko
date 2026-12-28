@@ -17,13 +17,17 @@ same_mount :: proc(sys: ^storage.System, a, b: string, allocator: mem.Allocator)
 
 @(private)
 compare_mount :: proc(sys: ^storage.System, a, b: string, allocator: mem.Allocator) -> (bool, fault.Error) {
-	left, le := gostd.clean_path(gostd.trim_space(a), allocator)
+	a_path, b_path := gostd.trim_space(a), gostd.trim_space(b)
+	left, le := gostd.clean_path(a_path, allocator)
 	if le != nil do return false, fault.out_of_memory()
 	defer delete(left, allocator)
-	right, re := gostd.clean_path(gostd.trim_space(b), allocator)
+	right, re := gostd.clean_path(b_path, allocator)
 	if re != nil do return false, fault.out_of_memory()
 	defer delete(right, allocator)
 	if left == right do return true, {}
+	// A blank mount listing cleans to ".". Do not equate it with an
+	// absolute mountpoint just because that happens to be the working directory.
+	if a_path == "" || b_path == "" do return false, {}
 	x, xe := storage.stat(sys, left, allocator)
 	if xe.kind == .Out_Of_Memory do return false, xe
 	defer fault.destroy(&xe)

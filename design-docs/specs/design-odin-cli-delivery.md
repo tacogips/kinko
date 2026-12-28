@@ -599,8 +599,8 @@ A relative `RELEASE_DIR` is below the repository root in all three; Go's render 
 
 | Target | Method |
 |---|---|
-| darwin arm64, amd64 | `odin build -target:darwin_*`, on macOS |
-| linux amd64, arm64 | `odin build -build-mode:obj -use-single-module`, then `zig build-exe *.o -target <arch>-linux-musl -lc -lm`. Static, like Go's `CGO_ENABLED=0` binaries. libc is then musl, see [error texts](#error-texts-on-linux) |
+| darwin arm64, amd64 | `odin build -target:darwin_*` on macOS, with a 13.0 minimum and `-Wl,-dead_strip_dylibs` to omit unused framework loads |
+| linux amd64, arm64 | `odin build -build-mode:obj -use-single-module`, then `zig build-exe *.o -target <arch>-linux-musl -static -fstrip -lc -lm`. Stripping removes path-bearing link metadata from the static musl binary. See [error texts](#error-texts-on-linux) |
 
 #### Error texts on Linux
 
@@ -638,14 +638,14 @@ The hosted macOS `mise run test` step alone sets `KINKO_CI_ORACLE_MODE=vectors`.
 
 Each area adds its checks in `tests/checks/<package>.json`, see the [contract](design-odin-migration.md#checks); no area edits `mise.toml`. `mise run test` runs `lint`, `test:slap` and the checks of all work packages through `scripts/package_checks.py`, so T31's `repository_policy.py` runs in every full test. It then runs `tests/build_paths.py` and `tests/test_harness_timeout.py`. Test packages get `-vet` from `odin test`. `shellcheck` is pinned to 0.12.0 in `mise.toml`. Odin tests use `-vet -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 
-`raven verify` hard-codes `specs/counter.qnt`. When the counter sample goes, the tasks `verify`, `test`, `model` and `verify:lean` must call `raven-quint` and `raven-lean` with kinko's files instead.
+The tasks `verify`, `test`, `model` and `verify:lean` use kinko's registered checks. `veil:prepare` prepares the pinned model-verification workspace before the exhaustive model gate. The retained gate-controller example checks extraction to Quint and Lean.
 
 `scripts/dev-e2e.sh` keeps its 15 scenarios, builds once and runs that binary by path. It passes `--kinko-dir` and `--config` to every call and also exports `KINKO_DATA_DIR` and `KINKO_CONFIG` with the same values. The `dev-*` tasks do the same. The script does not change `HOME`, because the macOS keychain would then show a dialog. Its exit trap runs `lock` before it deletes the directory, so a failed scenario leaves no keychain item. `grep -E` replaces `rg`, which `mise.toml` no longer pins.
 
 `verify.yml`:
 
 - Triggers, concurrency and `contents: read` from Go's `ci.yml`; `persist-credentials: false`; a timeout per job.
-- Actions pinned by commit: checkout `08c6903cd8c0fde910a37f88322edcfb5dd907a8` (v5.0.0), mise-action `5228313ee0372e111a38da051671ca30fc5a96db` (v3), upload-artifact `ea165f8d65b6e75b540449e92b4886f43607fa02` (v4). The implementer verifies that the last two are commits and not tag objects.
+- Actions pinned by commit include checkout, mise-action, cache and upload-artifact. The macOS job keys the Veil cache by runner OS and architecture, the pinned tools, the models, the check definitions and the definedness reviews.
 - Jobs:
 
 | Job | Steps |

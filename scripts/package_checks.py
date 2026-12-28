@@ -5,18 +5,23 @@ import ast
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
 from contextvars import ContextVar, copy_context
+import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
 from threading import Condition, Event, Lock
-from time import monotonic
+from time import monotonic, time
 from typing import NamedTuple
 
 from odin_paths import _root
@@ -26,8 +31,10 @@ KINDS = ("check", "imports", "programs", "tests", "lean", "quint", "replay", "sc
 VET = ["-vet", "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access",
        "-vet-style", "-vet-semicolon", "-vet-tabs", "-ignore-unknown-attributes"]
 TEST_FLAGS = ["-vet", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-ignore-unknown-attributes"]
-# These scripts launch TLC or optimized builds without exposing their flags here.
-HEAVY_SCRIPTS = {"tests/parity/sync-run/check_witnesses.py", "tests/release_scripts.py"}
+# These scripts launch exhaustive verification or optimized builds without exposing their flags here.
+HEAVY_SCRIPTS = {"tests/parity/sync-run/check_witnesses.py", "tests/release_scripts.py",
+                 "tests/test_package_checks.py"}
+SPACE_INDENTED_REPLAYS = {"replay/vault_lock", "replay/vault_replace"}
 NAME = re.compile(r"[a-z][a-z0-9_-]*\Z")
 SYMBOL = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\Z")
 ACTIVE_RUN = ContextVar("active_run", default=None)
@@ -35,6 +42,17 @@ COMMAND_KIND = ContextVar("command_kind", default="")
 EXCLUSIVE = ContextVar("exclusive", default=False)
 REPLAY_STOP = ContextVar("replay_stop", default=None)
 OUTPUT_LOCK = Lock()
+QUINT_VERSION = "0.35.0"
+QUINT_SHELL_PATH = re.compile(r"[A-Za-z0-9/._+@,-]+")
+VEIL_LEAN = "leanprover/lean4:v4.35.0"
+RUST_EVALUATOR = "rust-evaluator-v0.8.0/quint_evaluator"
+MODEL_TIMEOUT = 900
+SIMULATION = ["--max-samples", "200000", "--max-steps", "60", "--seed", "42", "--n-threads", "2"]
+CHECKER_HOLD = 10 * 365 * 24 * 60 * 60
+PARTIAL_OPERATORS = frozenset({
+    "get", "set", "setBy", "nth", "head", "tail", "slice", "replaceAt",
+    "idiv", "imod", "ipow", "getOnlyElement", "chooseSome", "unwrap", "assert",
+})
 
 
 class CheckError(Exception):
@@ -166,7 +184,16 @@ def validate_program(item, root):
 
 def validate_model(key, item, root):
     if key == "quint":
-        fields(item, "spec invariant", "main step extracted tests witnesses mutants")
+        fields(item, "spec invariant", "main step extracted tests witnesses mutants backend reason definedness")
+        backend = item.get("backend", "veil")
+        require(backend in ("veil", "tlc"), f"unknown exhaustive backend {backend!r}")
+        if backend == "tlc":
+            require("reason" in item and nonempty(item["reason"]).strip(),
+                    "TLC requires a model-specific reason")
+        else:
+            require("reason" not in item, "reason is only used with an explicit TLC backend")
+        if "definedness" in item:
+            validate_definedness(item["definedness"])
     else:
         fields(item, "spec invariant adapter traces steps", "main step samples seed fixed mutants coverage")
     pathname(item["spec"], root)
@@ -298,7 +325,7 @@ class CheckRun:
         self.compiles = {}
         self.timings = {}
 
-    def execute(self, argv, cwd, env, log):
+    def execute(self, argv, cwd, env, log, timeout=None):
         kind = COMMAND_KIND.get()
         exclusive = EXCLUSIVE.get()
         replay_stop = REPLAY_STOP.get()
@@ -327,7 +354,23 @@ class CheckRun:
         try:
             if self.jobs == 1:
                 log(f"$ {shlex.join(argv)}\n")
-            output, _ = child.communicate()
+            try:
+                output, _ = child.communicate(timeout=timeout) if timeout else child.communicate()
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    child.kill()
+                output, _ = child.communicate()
+                suffix = f"\ncheck timed out after {timeout} seconds\n".encode()
+                return subprocess.CompletedProcess(argv, 124, output + suffix)
+            except KeyboardInterrupt:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    child.kill()
+                child.communicate()
+                raise
             return subprocess.CompletedProcess(argv, child.returncode, output)
         finally:
             with self.condition:
@@ -424,16 +467,16 @@ def check_workers(session):
 
 
 def run(argv, cwd=ROOT, env=None, *, expect="ok", capture=False, theorem_location=None,
-        retry_apalache_bind=False, log=write_block):
+        timeout=None, log=write_block):
     session = ACTIVE_RUN.get()
     argv = [os.fspath(arg) for arg in argv]
-    if session is not None and argv[:2] == ["odin", "check"] and expect == "ok" and not capture:
+    if session is not None and argv[:2] == ["odin", "check"] and expect == "ok" and not capture and timeout is None:
         return session.compile(argv, cwd, env, lambda: run_command(
-            argv, cwd, env, expect, capture, theorem_location, retry_apalache_bind, log), log)
-    return run_command(argv, cwd, env, expect, capture, theorem_location, retry_apalache_bind, log)
+            argv, cwd, env, expect, capture, theorem_location, timeout, log), log)
+    return run_command(argv, cwd, env, expect, capture, theorem_location, timeout, log)
 
 
-def run_command(argv, cwd, env, expect, capture, theorem_location, retry_apalache_bind, log):
+def run_command(argv, cwd, env, expect, capture, theorem_location, timeout, log):
     require(expect in ("ok", "replay", "result", "violation", "theorem"),
             f"unknown command expectation: {expect!r}")
     session = ACTIVE_RUN.get()
@@ -441,35 +484,33 @@ def run_command(argv, cwd, env, expect, capture, theorem_location, retry_apalach
     private_builds = cwd / ".private-builds"
     if private_builds.is_dir():
         env = dict(os.environ if env is None else env, RAVEN_BUILD_ROOT=str(private_builds))
-    attempts = 3 if retry_apalache_bind else 1
-    for remaining in range(attempts - 1, -1, -1):
-        command = f"$ {shlex.join(argv)}\n"
-        try:
+    command = f"$ {shlex.join(argv)}\n"
+    try:
+        if session is None and timeout is None:
+            result = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT)
+        else:
             if session is None:
-                result = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT)
-            else:
-                result = session.execute(argv, cwd, env, log)
-                if session.jobs == 1:
-                    command = ""
-        except OSError as exc:
-            log(f"{command}{exc}\n")
-            raise CheckError(f"could not run {shlex.join(argv)}: {exc}") from exc
-        output = result.stdout.decode("utf-8", "replace")
-        body = output + ("\n" if output and not output.endswith("\n") else "")
-        log(f"{command}{body}exit {result.returncode}\n")
-        if (remaining == 0 or result.returncode != 1
-                or re.search(r"(?m)^\[(?:ok|violation)\]", output)
-                or not re.search(r"(?m)^Error while starting Apalache server: Failed to bind to address "
-                                 r"[^\n]+: Address already in use\b", output)):
-            break
-        # Raven releases the temporary port before Apalache binds it.
-        log("Retrying Quint verification after an Apalache startup port collision\n")
+                session = CheckRun(1)
+            try:
+                result = (session.execute(argv, cwd, env, log, timeout) if timeout
+                          else session.execute(argv, cwd, env, log))
+            except KeyboardInterrupt:
+                session.interrupt()
+                raise
+            if session.jobs == 1:
+                command = ""
+    except OSError as exc:
+        log(f"{command}{exc}\n")
+        raise CheckError(f"could not run {shlex.join(argv)}: {exc}") from exc
+    output = result.stdout.decode("utf-8", "replace")
+    body = output + ("\n" if output and not output.endswith("\n") else "")
+    log(f"{command}{body}exit {result.returncode}\n")
 
     if expect == "result":
         return result.returncode, output
     if expect == "violation":
-        passed = result.returncode != 0 and re.search(r"(?m)^\[violation\]", output)
+        passed = result.returncode == 1 and re.search(r"(?m)^\[violation\]", output)
     elif expect == "replay":
         # Legacy callers use exit 1 for a mismatch and exit 2 for infrastructure failure.
         passed = result.returncode == 1
@@ -505,8 +546,11 @@ def version_env(root, release, env):
 def build_program(entry, root=ROOT, release=False, env=None):
     env = version_env(root, release, dict(os.environ if env is None else env))
     package = root / package_path(entry["package"], root)
+    flags = build_flags(root, release)
+    if release and entry["package"] == "src" and platform.system() == "Darwin":
+        flags.extend(("-minimum-os-version:13.0", "-extra-linker-flags:-Wl,-dead_strip_dylibs"))
     output = run([sys.executable, "-B", ROOT / "scripts/odin-build.py", "build", package,
-                  *build_flags(root, release)], cwd=root, env=env, capture=True)
+                  *flags], cwd=root, env=env, capture=True)
     prefix = "Odin output directory: "
     locations = [line.removeprefix(prefix) for line in output.splitlines() if line.startswith(prefix)]
     require(len(locations) == 1, f"missing Odin output directory for {package}")
@@ -676,7 +720,9 @@ def verify_imports(selected, root=ROOT, compiler=True, *, check_all=False):
 
 @contextmanager
 def private_tree(root=ROOT, *, writable=True):
-    mutable = ("src", "replay", "specs", "proofs") if writable else ()
+    # A normal model also needs stable inputs between the definedness scan
+    # and the checker invocation.
+    mutable = ("src", "replay", "specs", "proofs") if writable else ("specs",)
     with tempfile.TemporaryDirectory(dir=root / ".raven", prefix="check-mutant-") as temporary:
         new = Path(temporary).resolve()
         (new / ".private-builds").mkdir()
@@ -743,31 +789,361 @@ def prove(entry, root=ROOT):
                 expect="theorem", theorem_location=(proof, first, last))
 
 
+def quint_cache(root=ROOT):
+    # Use the physical Raven output for persistence. Only Quint needs an alias.
+    return (root / ".raven").resolve(strict=True) / "quint" / (
+        f"{QUINT_VERSION}-{platform.system().lower()}-{platform.machine()}")
+
+
+def quint_home(cache):
+    # Quint passes paths to the shell, and its tool paths also appear in PATH.
+    if QUINT_SHELL_PATH.fullmatch(str(cache)):
+        return cache
+    aliases = Path("/tmp") / f"kinko-quint-{os.getuid()}"
+    aliases.mkdir(mode=0o700, exist_ok=True)
+    info = aliases.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
+            f"Quint alias directory must be private: {aliases}")
+    alias = aliases / sha256(os.fsencode(cache)).hexdigest()
+    try:
+        alias.symlink_to(cache, target_is_directory=True)
+    except FileExistsError:
+        pass
+    require(alias.is_symlink() and alias.resolve() == cache, f"invalid Quint cache alias: {alias}")
+    return alias
+
+
+def tool_path(name):
+    for directory in os.get_exec_path():
+        path = shutil.which(name, path=directory)
+        if path is None:
+            continue
+        candidate = Path(path).absolute()
+        # A mise shim can't activate a tool from Veil's clean environment.
+        if candidate.parent.name == "shims":
+            result = subprocess.run(["mise", "which", name], capture_output=True, text=True)
+            if result.returncode == 0 and Path(result.stdout.strip()).is_file():
+                return Path(result.stdout.strip())
+        else:
+            return candidate
+    raise CheckError(f"required executable {name} is missing")
+
+
+def quint_system_path(home, system_dirs):
+    excluded = {"elan", "lake", "lean", "java"}
+    for directory in map(Path, system_dirs):
+        if not any(os.access(directory / name, os.X_OK) for name in excluded):
+            yield directory
+            continue
+        # Keep PATH order and share the filtered directory across invocations.
+        # Publish via rename so concurrent readers never see a partial directory.
+        names = sorted(path.name for path in directory.iterdir() if path.name not in excluded)
+        digest = sha256(os.fsencode(directory) + b"\0" + b"\0".join(map(os.fsencode, names))).hexdigest()
+        filtered = home / f"system-tools-{digest}"
+        if not filtered.is_dir():
+            with tempfile.TemporaryDirectory(dir=home, prefix="system-tools-") as staging:
+                tools = Path(staging) / "bin"
+                tools.mkdir()
+                for name in names:
+                    (tools / name).symlink_to(directory / name)
+                try:
+                    tools.rename(filtered)
+                except OSError:
+                    if not filtered.is_dir():
+                        raise
+        yield filtered
+
+
+def quint_environment(home, temporary, system_dirs=("/usr/bin", "/bin", "/usr/sbin", "/sbin")):
+    keep = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "NO_COLOR", "FORCE_COLOR",
+            "SSL_CERT_FILE", "SSL_CERT_DIR", "http_proxy", "https_proxy", "no_proxy",
+            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+    env = {name: os.environ[name] for name in keep if name in os.environ}
+    elan = home / "veil/elan"
+    env.update(QUINT_HOME=str(home), ELAN_HOME=str(elan), TMPDIR=str(temporary),
+               PATH=os.pathsep.join(map(str, (elan / "bin", home / "tools",
+                                            *quint_system_path(home, system_dirs)))))
+    return env
+
+
+@contextmanager
+def quint_workspace(root, *, prepare=False, need_veil=True):
+    cache = quint_cache(root)
+    if prepare:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(cache.is_dir(), "Quint toolchain is missing. Run mise run veil:prepare.")
+    home = quint_home(cache)
+    quint = tool_path("quint")
+    with (cache.with_name(cache.name + ".lock").open("a") as lock,
+          tempfile.TemporaryDirectory(prefix="quint-", dir=home) as temporary):
+        lock_quint(lock, fcntl.LOCK_EX if prepare else fcntl.LOCK_SH)
+        env = quint_environment(home, temporary)
+        ready = home / ".kinko-ready"
+        pinned = f"{QUINT_VERSION}\n{VEIL_LEAN}\n"
+        version = run([quint, "--version"], root, env, capture=True, timeout=30)
+        require(version.strip() == QUINT_VERSION, f"expected Quint {QUINT_VERSION}, got {version.strip()}")
+        if prepare and not ready.exists():
+            prepare_quint_installation(quint, home, env, root)
+            marker = Path(temporary) / "ready"
+            marker.write_text(pinned, encoding="utf-8")
+            marker.replace(ready)
+        require(ready.is_file() and ready.read_text(encoding="utf-8") == pinned,
+                "Quint toolchain is missing or incomplete. Run mise run veil:prepare.")
+        require(os.access(home / RUST_EVALUATOR, os.X_OK), "the pinned Quint Rust evaluator is missing")
+        if need_veil:
+            elan_bin = home / "veil/elan/bin"
+            require(all((elan_bin / tool).is_file() and os.access(elan_bin / tool, os.X_OK)
+                        for tool in ("elan", "lake", "lean")),
+                    "Veil's pinned elan, Lake and Lean launchers are missing")
+            require(any(workspace.is_file()
+                        for workspace in home.glob("veil/workspace-*/.lake/build/lib/lean/Quint.olean")),
+                    "the compiled Quint library for Veil is missing")
+            lean = home / "veil/elan/toolchains/leanprover--lean4---v4.35.0/bin"
+            require(all(os.access(lean / tool, os.X_OK) for tool in ("lean", "lake")),
+                    f"Veil's pinned Lean and Lake are missing ({VEIL_LEAN})")
+            run([quint, "veil", "status"], root, env, timeout=30)
+        yield quint, home, env, Path(temporary)
+
+
+def lock_quint(lock, mode):
+    # CheckRun can interrupt a worker waiting for a separate runner to finish.
+    session = ACTIVE_RUN.get()
+    if session is None:
+        fcntl.flock(lock, mode)
+        return
+    while True:
+        try:
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            with session.condition:
+                interrupted = session.condition.wait_for(lambda: session.stopped, timeout=0.2)
+                require(not interrupted, "check run interrupted while waiting for the Quint cache")
+
+
+def keep_veil_checkers(home):
+    # Quint 0.35.0 has no capacity setting. It keeps four directories, and
+    # skips eviction of any others touched in the last minute. The external
+    # lock covers both the timestamp adjustment and Quint's entire invocation.
+    now = time()
+    for path in home.glob("veil/workspace-*/.lake/quint_checkers/*"):
+        if path.is_dir() and not path.is_symlink() and path.stat().st_mtime < now + CHECKER_HOLD / 2:
+            os.utime(path, (now + CHECKER_HOLD, now + CHECKER_HOLD))
+
+
+def veil_verdict(quint, arguments, invariant, cwd, home, env, temporary):
+    with (home / ".checkers.lock").open("a") as lock:
+        lock_quint(lock, fcntl.LOCK_EX)
+        keep_veil_checkers(home)
+        try:
+            return model_verdict(quint, ["verify", *arguments, "--backend", "veil"],
+                                 "veil", invariant, cwd, env, temporary)
+        finally:
+            keep_veil_checkers(home)
+
+
+def prepare_quint_installation(quint, home, env, root):
+    write_block(f"Preparing Quint {QUINT_VERSION} in {home}\n"
+                f"Downloads elan 4.2.4, {VEIL_LEAN}, Veil 2.0 and its Lean packages, "
+                "and the Quint Rust simulator. Allow about 5 GB on the build volume.\n")
+    tools = home / "tools"
+    tools.mkdir(exist_ok=True)
+    for name in ("git", "curl", "npm", "npx", "node", "unzip"):
+        target = tools / name
+        executable = tool_path(name)
+        if not target.is_symlink():
+            target.symlink_to(executable)
+        require(target.resolve() == executable.resolve(), f"stale Veil installation tool: {target}")
+    pending = home / "veil/.setup.lock"
+    if pending.is_file():
+        pid = pending.read_text(encoding="utf-8").strip()
+        require(re.fullmatch(r"[1-9][0-9]*", pid), f"unreadable Quint installation lock: {pending}")
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            pending.unlink()
+    run([quint, "veil", "install"], root, env, timeout=3600)
+    run([quint, "veil", "status"], root, env, timeout=30)
+    # Download the evaluator here, before readers share the installation.
+    temporary = Path(env["TMPDIR"])
+    probe = temporary / "veil_probe.qnt"
+    probe.write_text("""module veil_probe {
+  var n: int
+  action init = n' = 0
+  action step = n' = 1 - n
+  val safe = n == 0 or n == 1
+}
+""", encoding="utf-8")
+    args = [probe, "--main", "veil_probe", "--step", "step", "--invariant", "safe"]
+    rust = ["run", *args, "--backend", "rust", "--max-samples", "1", "--seed", "42", "--n-threads", "1"]
+    require(model_verdict(quint, rust, "rust", "safe", root, env, temporary) == "ok",
+            "Quint's rust failed its installation check")
+    require(veil_verdict(quint, args, "safe", root, home, env, temporary) == "ok",
+            "Quint's veil failed its installation check")
+
+
+def model_verdict(quint, arguments, engine, invariant, cwd, env, temporary):
+    with tempfile.TemporaryDirectory(dir=temporary, prefix="verdict-") as output:
+        report = Path(output) / "result.json"
+        command = [quint, *arguments, "--out", report]
+        started = monotonic()
+        code, diagnostics = run(command, cwd, env, expect="result", timeout=MODEL_TIMEOUT)
+        elapsed = monotonic() - started
+        require(code in (0, 1) and report.is_file(),
+                f"{engine} gave no verdict for {invariant} (exit {code}): {shlex.join(map(os.fspath, command))}")
+        try:
+            result = read_json(report)
+        except (ValueError, OSError) as exc:
+            raise CheckError(f"unreadable {engine} report for {invariant}: {exc}") from exc
+        require(type(result) is dict, f"invalid {engine} report for {invariant}")
+        require(result.get("errors") == []
+                and result.get("stage") == ("running" if engine == "rust" else "verifying"),
+                f"{engine} gave an error for {invariant}: {result.get('errors') or result.get('message')}")
+        status = result.get("status")
+        if code == 0 and status == "ok":
+            require(not result.get("violated"), f"{engine} reported conflicting verdicts for {invariant}")
+            if engine == "veil":
+                explored = result.get("exploredStates")
+                require(type(explored) is int and explored >= 1,
+                        f"veil must report at least one explored state for {invariant} (exploredStates={explored!r})")
+            write_block(f"[ok] {engine}: {invariant} ({elapsed:.2f}s)\n")
+            return status
+        # Only one invariant is selected. Rust and TLC 0.35 omit its name
+        # from their structured counterexamples, whereas Veil identifies it.
+        violated = result.get("violated", [invariant] if engine in ("rust", "tlc") else None)
+        trace = result.get("trace")
+        has_trace = isinstance(trace, list) and bool(trace)
+        # TLC can report a violation without emitting a trace in Quint 0.35.
+        require(code == 1 and status == "violation" and violated == [invariant]
+                and (has_trace or (engine == "tlc" and "trace" not in result)),
+                f"{engine} gave no counterexample for {invariant} (exit {code}, status {status!r}): "
+                f"{diagnostics.strip()}")
+        states = f", {len(trace)} states" if has_trace else ""
+        write_block(f"[violation] {engine}: {invariant} ({elapsed:.2f}s{states})\n")
+        return status
+
+
+def partial_operators(expression):
+    if isinstance(expression, dict):
+        if expression.get("kind") == "name" and expression.get("name") in PARTIAL_OPERATORS:
+            yield expression["name"]
+        if expression.get("kind") == "app" and (operator := expression.get("opcode")) in PARTIAL_OPERATORS:
+            args = expression["args"]
+            if not (operator in ("idiv", "imod") and len(args) == 2
+                    and args[1].get("kind") == "int" and args[1]["value"] > 0):
+                yield operator
+        for value in expression.values():
+            yield from partial_operators(value)
+    elif isinstance(expression, list):
+        for value in expression:
+            yield from partial_operators(value)
+
+
+def validate_definedness(reviews):
+    require(type(reviews) is dict and reviews, "definedness requires at least one reviewed syntax digest")
+    for digest, review in reviews.items():
+        require(re.fullmatch(r"[0-9a-f]{64}", digest), f"invalid definedness digest {digest!r}")
+        fields(review, "operators argument")
+        operators = array(review["operators"])
+        require(all(type(name) is str and name in PARTIAL_OPERATORS for name in operators)
+                and operators == sorted(set(operators)), "definedness operators must be known, sorted and unique")
+        require(nonempty(review["argument"]).strip(), "definedness needs a proof argument")
+
+
+def check_model_definedness(quint, root, cwd, env, temporary, arguments, reviews=None):
+    # The compiler resolves imports and aliases before the scan. Bind each
+    # reviewed proof to the compiled syntax and to the exact property checked.
+    with tempfile.TemporaryDirectory(dir=temporary, prefix="definedness-") as output:
+        report = Path(output) / "compiled.json"
+        run([quint, "compile", *arguments, "--target", "json", "--out", report],
+            cwd, env, timeout=MODEL_TIMEOUT,
+            log=lambda block: write_block("\n".join(line for line in block.splitlines()
+                                                     if not line.startswith('{"stage":"compiling"')) + "\n"))
+        compiled = read_json(report)
+    require(type(compiled) is dict and compiled.get("stage") == "compiling" and compiled.get("errors") == []
+            and isinstance(compiled.get("modules"), list) and compiled["modules"],
+            "Quint compiler gave no module syntax for the definedness check")
+    modules = compiled["modules"]
+    operators = sorted(set(partial_operators(modules)))
+    if not operators:
+        return
+    digest = sha256(json.dumps([arguments, modules], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    proof = reviews.get(digest) if reviews else None
+    if proof is None:
+        proofs = read_json(root / "tests/vectors/foundation/quint-definedness.json")
+        proof = proofs.get(digest)
+    require(type(proof) is dict and proof.get("operators") == operators and proof.get("argument"),
+            f"unreviewed partial Quint operators {', '.join(operators)} in {' '.join(arguments)} "
+            f"(syntax digest {digest})")
+    write_block(f"Matched definedness review {digest[:12]} ({', '.join(operators)})\n")
+
+
+def exhaustive_model(entry, invariant, module, cwd, root=ROOT):
+    arguments = [entry["spec"], "--main", module, "--step", entry.get("step", "step"), "--invariant", invariant]
+    engine = entry.get("backend", "veil")
+    reviews = entry.get("definedness")
+    if engine == "tlc":
+        require("reason" in entry and nonempty(entry["reason"]).strip(), "TLC requires a model-specific reason")
+        write_block(f"Exhaustive backend TLC for {module}.{invariant} because {entry['reason']}\n")
+        # TLC needs Java. Give it the caller's Java only for this explicit engine.
+        with quint_workspace(root, need_veil=False) as (quint, _, env, temporary):
+            check_model_definedness(quint, root, cwd, env, temporary, arguments, reviews)
+            env["PATH"] = os.environ["PATH"]
+            if "JAVA_HOME" in os.environ:
+                env["JAVA_HOME"] = os.environ["JAVA_HOME"]
+            with socket.socket() as reserved:
+                reserved.bind(("127.0.0.1", 0))
+                port = reserved.getsockname()[1]
+            return model_verdict(quint, ["verify", *arguments, "--backend", "tlc",
+                                        "--server-endpoint", f"127.0.0.1:{port}"],
+                                 engine, invariant, cwd, env, temporary)
+    require(engine == "veil", f"unknown exhaustive engine {engine!r}")
+    write_block(f"Exhaustive backend Veil for {module}.{invariant}\n")
+    with quint_workspace(root) as (quint, home, env, temporary):
+        check_model_definedness(quint, root, cwd, env, temporary, arguments, reviews)
+        return veil_verdict(quint, arguments, invariant, cwd, home, env, temporary)
+
+
+def check_model_property(entry, module, invariant, cwd, root, *, witness=False):
+    if witness:
+        arguments = [entry["spec"], "--main", module, "--step", entry.get("step", "step"), "--invariant", invariant]
+        with quint_workspace(root, need_veil=False) as (quint, _, env, temporary):
+            status = model_verdict(quint, ["run", *arguments, "--backend", "rust", *SIMULATION],
+                                   "rust", invariant, cwd, env, temporary)
+        if status == "violation":
+            return
+        write_block(f"No simulated counterexample for {module}.{invariant}. Running the declared exhaustive backend.\n")
+    status = exhaustive_model(entry, invariant, module, cwd, root)
+    expected = "violation" if witness else "ok"
+    require(status == expected, f"{module}.{invariant}: expected {expected}, got {status}")
+
+
 def verify_model(entry, root=ROOT):
     spec = entry["spec"]
     main = entry.get("main", Path(spec).stem)
     extractions = entry.get("extracted", [])
     for ext in extractions:
         run([root / "bin/raven-ir", "check-quint", ext["kernel"], ext["file"]], cwd=root)
-    for module in entry.get("tests", []):
-        run(["quint", "test", spec, "--main", module], cwd=root)
+    if entry.get("tests"):
+        with quint_workspace(root, need_veil=False) as (quint, _, env, _temporary):
+            for module in entry["tests"]:
+                run([quint, "test", spec, "--main", module, "--backend", "rust"],
+                    root, env, timeout=MODEL_TIMEOUT)
 
-    def verify(tree, module, invariant, expect="ok"):
-        run([root / "bin/raven-quint", "verify", spec, "--backend", "tlc", "--main", module,
-             "--step", entry.get("step", "step"), "--invariant", invariant], cwd=tree,
-            expect=expect, retry_apalache_bind=True)
-
-    # Quint's server and TLC write relative to their working directory.
+    # Quint's exhaustive backends may write relative to their working directory.
     # Keeping normal models in private working directories also isolates
     # their output from concurrently running mutant and scaffold checks.
     with private_tree(root, writable=False) as work:
-        verify(work, main, entry["invariant"])
+        check_model_property(entry, main, entry["invariant"], work, root)
         for witness in entry.get("witnesses", []):
-            verify(work, main, witness, "violation")
+            check_model_property(entry, main, witness, work, root, witness=True)
+        source_count = 0
+        source_seconds = 0.0
         for mutant in entry.get("mutants", []):
             if "main" in mutant:
-                verify(work, mutant["main"], mutant["breaks"], "violation")
+                check_model_property(entry, mutant["main"], mutant["breaks"], work, root, witness=True)
                 continue
+            started = monotonic()
             with private_tree(root) as private:
                 if "kernel" in mutant:
                     ext = next(item for item in extractions if item["kernel"] == mutant["kernel"])
@@ -775,7 +1151,11 @@ def verify_model(entry, root=ROOT):
                     run([root / "bin/raven-ir", "extract-quint", ext["kernel"], "-o", ext["file"]], cwd=private)
                 else:
                     change(private, [private / spec], mutant)
-                verify(private, main, mutant["breaks"], "violation")
+                check_model_property(entry, main, mutant["breaks"], private, root, witness=True)
+            source_count += 1
+            source_seconds += monotonic() - started
+        if source_count:
+            write_block(f"{spec}: {source_count} source mutant(s) checked in {source_seconds:.2f}s\n")
 
 
 def shorten_trace(path):
@@ -916,12 +1296,13 @@ def verify_replay(entry, env, root=ROOT, *, binary):
     jobs = session.jobs if session is not None else 1
     with tempfile.TemporaryDirectory(dir=root / ".raven", prefix="check-replay-") as temporary:
         directory = Path(temporary).resolve()
-        run(["quint", "run", spec, "--main", entry.get("main", Path(spec).stem),
-             "--step", entry.get("step", "step"), "--invariant", entry["invariant"],
-             "--backend", "rust", "--max-samples", str(entry.get("samples", entry["traces"])),
-             "--n-traces", str(entry["traces"]), "--max-steps", str(entry["steps"]),
-             "--seed", str(entry.get("seed", 42)), "--out-itf", directory / "trace-{seq}.itf.json"],
-            cwd=root, env=env)
+        with quint_workspace(root, need_veil=False) as (quint, _, quint_env, _temporary):
+            run([quint, "run", spec, "--main", entry.get("main", Path(spec).stem),
+                 "--step", entry.get("step", "step"), "--invariant", entry["invariant"],
+                 "--backend", "rust", "--max-samples", str(entry.get("samples", entry["traces"])),
+                 "--n-traces", str(entry["traces"]), "--max-steps", str(entry["steps"]),
+                 "--seed", str(entry.get("seed", 42)), "--out-itf", directory / "trace-{seq}.itf.json"],
+                cwd=root, env=quint_env, timeout=MODEL_TIMEOUT)
         traces = sorted(directory.glob("*.itf.json"))
         require(len(traces) == entry["traces"], f"expected {entry['traces']} traces, got {len(traces)}")
         for trace in traces:
@@ -941,13 +1322,35 @@ def verify_replay(entry, env, root=ROOT, *, binary):
 
 
 def check_odin(path, programs):
+    if path in SPACE_INDENTED_REPLAYS:
+        # Raven emits four-space indents. Normalize only its generated files
+        # in the vet copy so handwritten code still gets every style check.
+        with private_tree() as work:
+            name = Path(path).name
+            for part in ("adapter", "types"):
+                source = work / path / f"{name}_{part}.gen.odin"
+                require(source.is_file() and not source.is_symlink(),
+                        f"{source.name}: expected a regular generated file")
+                code = source.read_text(encoding="utf-8")
+                require(code.startswith("// Code generated by raven-quint codegen "),
+                        f"{source.name}: missing generated file header")
+                code = re.sub(r"(?m)^(?: {4})+", lambda match: "\t" * (len(match[0]) // 4), code)
+                source.write_text(code, encoding="utf-8")
+            # The imported Raven runtime has its own formatting conventions.
+            # All handwritten files in the adapter stay subject to strict vet.
+            vet_odin(path, programs, cwd=work, extra_flags=("-vet-packages:main",))
+        return
+    vet_odin(path, programs)
+
+
+def vet_odin(path, programs, *, cwd=ROOT, extra_flags=()):
     flags = [] if path in programs else ["-no-entry-point"]
     if path.endswith(".odin"):
         flags.append("-file")
     failures = []
     for target in ([], ["-target:linux_amd64"], ["-target:linux_arm64"]):
         try:
-            run(["odin", "check", path, *VET, *flags, *target])
+            run(["odin", "check", path, *VET, *extra_flags, *flags, *target], cwd=cwd)
         except CheckError as exc:
             failures.append(str(exc))
     require(not failures, "\n    ".join(failures))
@@ -959,6 +1362,8 @@ def exclusive_check(kind, entry):
         return Path(entry["package"]).name in {"input", "process", "folder", "session", "cli", "acceptance"}
     if kind == "scripts":
         # Each of these tools can measure time or use an OS service.
+        if "scripts/dev-e2e.sh" in entry:
+            return True
         return any(re.search(r"(?:bench|timeout|keychain|hdiutil|differential|test_input|"
                              r"test_exchange|reference_check|oracle)", arg)
                    for arg in entry if arg.endswith(".py"))
@@ -1098,12 +1503,21 @@ def main():
     job.add_argument("--only", choices=KINDS, action="append")
     job.add_argument("--release", action="store_true")
     sub.add_parser("list")
+    sub.add_parser("veil-path", help="print the physical Quint cache path for CI")
+    sub.add_parser("prepare-veil", help="install the pinned Quint/Veil dependencies")
     program = sub.add_parser("program")
     program.add_argument("name")
     program.add_argument("--release", action="store_true")
     args = parser.parse_args()
-    paths = check_files()
     try:
+        if args.action == "veil-path":
+            print(quint_cache())
+            return 0
+        if args.action == "prepare-veil":
+            with quint_workspace(ROOT, prepare=True):
+                pass
+            return 0
+        paths = check_files()
         require(paths, "no package check files")
         if args.action == "program":
             with redirect_stdout(sys.stderr):

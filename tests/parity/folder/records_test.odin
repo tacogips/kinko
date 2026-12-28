@@ -126,6 +126,9 @@ record_decoder_go_type_errors :: proc(t: ^testing.T) {
 		{`{"folders":{}}`, "folderConfigPayload.folders of type []kinko.FolderRecord"},
 		{`{"folders":[true]}`, "folderConfigPayload.folders.0 of type kinko.FolderRecord"},
 		{`{"folders":[{"name":[]}]}`, "folderConfigPayload.folders.0.name of type string"},
+		{`{"FOLDERS":{}}`, "folderConfigPayload.FOLDERS of type []kinko.FolderRecord"},
+		{`{"folders":[{"NAME":5}]}`, "folderConfigPayload.folders.0.NAME of type string"},
+		{`{"folders":[{"created_at":5}]}`, "folderConfigPayload.folders.0.created_at of type time.Time"},
 	}) {
 		cfg := vault.Config{allocator = A()}
 		defer vault.destroy_config(&cfg)

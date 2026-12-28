@@ -53,4 +53,7 @@ Publish the verified staged assets to the authorized GitHub release and confirm
 their SHA-256 digests. Update the tap formula from the published Homebrew
 assets and test it through `tacogips/tap/kinko`. Follow the applicable repository
 and tap policies for commits, tags and pushes. The first Odin release notes
-must record that Windows support ended on amd64 and arm64.
+must record that Windows support ended on amd64 and arm64, name each release
+target still awaiting native execution, and explain when to reset affected sync
+baselines before the first push. See the
+[Odin release notes](../../../README.md#odin-release-notes).

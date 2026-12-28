@@ -132,7 +132,7 @@ PHASE_TO_PLANS = {
 1. Read the active plan
 2. Select a subtask to work on (consider parallelization)
 3. Implement following the deliverable specifications
-4. Update task status and progress log
+4. Record the Odin package checks and their exit statuses
 5. Mark completion criteria as done
 
 For the Odin migration, follow [the workflow constraints](../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md)

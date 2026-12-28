@@ -4,6 +4,7 @@
     "src/provider",
     "src/bws",
     "src/bws/kernel",
+    "replay/bws_call",
     "tests/fake_bws",
     "tests/fixture/fake_bws",
     "tests/parity/bws",

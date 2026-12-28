@@ -52,16 +52,16 @@ For each changed file, identify its relationships with other changed files:
 
 1. **Interface Definitions**:
    - If file defines interfaces, find all implementations in other changed files
-   - Example: `internal/domain/repository/user.go` → `internal/repository/postgres/user.go`
+   - Example: `internal/domain/repository/user.odin` → `internal/repository/postgres/user.odin`
 
 2. **Function Call Relationships**:
    - If file defines functions, search for callers in other changed files
    - Use Grep to find function call sites across changed files
-   - Example: `internal/usecase/user_service.go::CreateUser()` called from `internal/handler/http/user_handler.go`
+   - Example: `internal/usecase/user_service.odin::CreateUser()` called from `internal/handler/http/user_handler.odin`
 
 3. **Type Dependencies**:
    - If file defines types (structs), find where they're used in other changed files
-   - Example: `internal/domain/model/user.go::User` used in `internal/usecase/user_service.go` and `internal/handler/http/user_handler.go`
+   - Example: `internal/domain/model/user.odin::User` used in `internal/usecase/user_service.odin` and `internal/handler/http/user_handler.odin`
 
 4. **Architectural Layer Relationships**:
    - Group files from different layers that implement the same feature
@@ -70,11 +70,11 @@ For each changed file, identify its relationships with other changed files:
 
 5. **Test and Implementation**:
    - Match test files with their implementation files
-   - Example: `user_service.go` with `user_service_test.go`
-   - Pattern: Files with corresponding `_test.go` files
+   - Example: `user_service.odin` with `user_service_test.odin`
+   - Pattern: Files with corresponding `_test.odin` files
 
 6. **Import/Dependency Analysis**:
-   - Check import statements in Go files to find cross-file dependencies
+   - Check imports in Odin packages to find cross-file dependencies
    - Find files that import from each other within the changed files
 
 ### Step 3: Create Relationship Groups
@@ -226,7 +226,7 @@ grep -n "{TypeName}" {other_files}
 
 ```bash
 # Identify feature name from file path
-# Example: internal/repository/postgres/user.go -> feature: "user"
+# Example: internal/repository/postgres/user.odin -> feature: "user"
 
 # Find files with same feature across layers:
 # - repository: internal/repository/*/{feature}*
@@ -242,9 +242,9 @@ grep -n "{TypeName}" {other_files}
 ### Chunk 1: Interface/Implementation
 
 **Files in this chunk**:
-1. `internal/domain/repository/user_repository.go` - Interface definition
-2. `internal/repository/postgres/user_repository.go` - PostgreSQL implementation
-3. `internal/repository/memory/user_repository.go` - In-memory implementation
+1. `internal/domain/repository/user_repository.odin` - Interface definition
+2. `internal/repository/postgres/user_repository.odin` - PostgreSQL implementation
+3. `internal/repository/memory/user_repository.odin` - In-memory implementation
 
 **Relationship description**:
 The interface `UserRepository` is defined in domain layer and implemented by both PostgreSQL and in-memory repositories.
@@ -261,8 +261,8 @@ The interface `UserRepository` is defined in domain layer and implemented by bot
 ### Chunk 2: Caller/Callee
 
 **Files in this chunk**:
-1. `internal/usecase/user_service.go` - Defines `CreateUser()` function
-2. `internal/handler/http/user_handler.go` - Calls `CreateUser()`
+1. `internal/usecase/user_service.odin` - Defines `CreateUser()` function
+2. `internal/handler/http/user_handler.odin` - Calls `CreateUser()`
 
 **Relationship description**:
 UseCase defines CreateUser, which is called by HTTP handler.
@@ -279,9 +279,9 @@ UseCase defines CreateUser, which is called by HTTP handler.
 ### Chunk 3: Architectural Layers
 
 **Files in this chunk**:
-1. `internal/repository/postgres/document_repository.go` - Repository layer
-2. `internal/usecase/document_service.go` - UseCase layer
-3. `internal/handler/http/document_handler.go` - Handler layer
+1. `internal/repository/postgres/document_repository.odin` - Repository layer
+2. `internal/usecase/document_service.odin` - UseCase layer
+3. `internal/handler/http/document_handler.odin` - Handler layer
 
 **Relationship description**:
 All layers involved in document management feature.

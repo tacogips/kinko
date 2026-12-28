@@ -12,12 +12,12 @@ retain the failing ITF path and seed. Use `raven-quint shrink INPUT NEW_FILE` fo
 deterministic step failures. Replay the shortened file before and after fixing
 the implementation and keep it as a regression case.
 
-For typed models, start from examples/kv_lease/raven.model.json. Map every input
+For typed models, start from replay/vault_lock/raven.model.json. Map every input
 and observable to its Quint declaration. Run `mise exec -- raven-quint codegen
-examples/kv_lease/raven.model.json` after editing the schema. Review the generated
+replay/vault_lock/raven.model.json` after editing the schema. Review the generated
 types and adapters, then use `check-codegen` with the same manifest to detect drift.
 Use the Driver callbacks to apply only decoded inputs and compare actual fields
 with the expected state. Copy borrowed strings and collections before retaining
-them across steps. Run `mise run test:itf` and `mise run test:quint`. For a typed
+them across steps. Run `mise run model` and `mise run replay`. For a typed
 failure, pass the compiled failing runner to `shrink INPUT NEW_FILE --runner BIN`
 and verify the reduced trace also passes under the corrected runner.

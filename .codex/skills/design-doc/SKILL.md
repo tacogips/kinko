@@ -89,7 +89,7 @@ All external references MUST be stored in `design-docs/references/`.
 ### Adding References
 
 1. Add the reference entry to `design-docs/references/README.md`
-2. For detailed reference materials, create a topic subdirectory (e.g., `references/golang/`)
+2. For detailed reference materials, create a topic subdirectory (e.g., `references/odin/`)
 3. Link to `design-docs/references/` in design documents
 
 ## Document Template
@@ -152,26 +152,21 @@ Code may be included when it serves a clear design purpose:
 ### Example: Good vs Verbose
 
 **Verbose (avoid):**
-```go
-// Full implementation with all error handling, imports, etc.
-package main
+```odin
+package storage
 
-import (
-    "context"
-    "database/sql"
-    // ... many imports
-)
-// ... 50+ lines of code
+import "core:mem"
+
+// Full implementation and setup omitted here.
 ```
 
 **Concise (preferred):**
-```go
-// Key pattern: dependency injection
-type Service struct {
-    repo Repository
+```odin
+Service :: struct {
+    repo: Repository,
 }
 
-func (s *Service) Process(ctx context.Context, data Input) (Output, error) { /* ... */ }
+process :: proc(service: ^Service, data: Input) -> (Output, fault.Error)
 ```
 
 ## Quick Reference

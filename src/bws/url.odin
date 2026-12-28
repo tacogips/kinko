@@ -90,7 +90,24 @@ url_escape :: proc(s: string, mode: URL_Mode, a: mem.Allocator) -> (string, mem.
 	return string(buf), nil
 }
 
+// The output can borrow s when it is already lowercase ASCII.
 lower_url :: proc(s: string, a: mem.Allocator) -> (string, mem.Allocator_Error) {
+	needs_lower := false
+	for b in transmute([]byte)s {
+		if b >= utf8.RUNE_SELF do return lower_url_unicode(s, a)
+		needs_lower = needs_lower || ('A' <= b && b <= 'Z')
+	}
+	if !needs_lower do return s, nil
+	buf, err := make([]byte, len(s), a)
+	if err != nil do return "", err
+	for b, i in transmute([]byte)s {
+		buf[i] = b | 32 if 'A' <= b && b <= 'Z' else b
+	}
+	return string(buf), nil
+}
+
+@(private)
+lower_url_unicode :: proc(s: string, a: mem.Allocator) -> (string, mem.Allocator_Error) {
 	n := 0
 	for r in s do n += utf8.rune_size(unicode.to_lower(r))
 	buf, ae := make([]byte, n, a)

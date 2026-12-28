@@ -31,6 +31,7 @@ __pycache__/
 # Riela run records
 /.riela/*
 !/.riela/workflows/
+/tmp/riela-prompt-spill/
 
 # Local secrets and environment
 **/.direnv
