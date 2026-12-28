@@ -1,6 +1,6 @@
 {
   "id": "plan",
-  "description": "Astra 6.3 writes or updates the overall plan and picks the iteration scope.",
+  "description": "Astra 6.3 writes or updates the overall plan and cuts the design areas.",
   "executionBackend": "codex-agent",
   "model": "gpt-6.3-astra",
   "modelFreeze": true,
@@ -9,7 +9,7 @@
   "promptTemplateFile": "prompts/plan.md",
   "variables": {},
   "output": {
-    "description": "Astra 6.3 writes or updates the overall plan and picks the iteration scope.",
+    "description": "Astra 6.3 writes or updates the overall plan and cuts the design areas.",
     "jsonSchema": {
       "type": "object",
       "properties": {
@@ -19,11 +19,38 @@
         "scope": {
           "type": "string"
         },
-        "deliverables": {
+        "areas": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "brief": {
+                "type": "string"
+              },
+              "design_path": {
+                "type": "string"
+              },
+              "shared_interfaces": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "brief",
+              "design_path",
+              "shared_interfaces"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 8
         },
         "acceptance_checks": {
           "type": "array",
@@ -41,7 +68,7 @@
       "required": [
         "iteration",
         "scope",
-        "deliverables",
+        "areas",
         "acceptance_checks",
         "deferred"
       ],

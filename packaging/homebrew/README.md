@@ -1,36 +1,34 @@
-# Homebrew Packaging
+# Homebrew packaging
 
-Homebrew releases install a standalone Go binary from GitHub Release assets.
-The published archive contains `bin/kinko`.
+The formula installs the standalone Odin CLI from a GitHub release archive.
+Each archive contains `bin/kinko` and `README.md`.
 
-Build release archives:
-
-```bash
-scripts/build-homebrew-release.sh darwin-arm64 darwin-x64 linux-arm64 linux-x64
-```
-
-The command writes archives and checksum files under `dist/homebrew/`.
-
-Create or update the GitHub release named `v<version>` with those archives, then
-render the formula into the tap checkout:
-
-```bash
-scripts/render-homebrew-formula.sh <version> ../homebrew-tap/Formula/kinko.rb
-```
-
-For the default mise task wrappers:
+On macOS, use the tool versions from `mise.toml` to stage all four archives.
 
 ```bash
 mise run build:homebrew -- darwin-arm64 darwin-x64 linux-arm64 linux-x64
-mise run homebrew:formula -- <version>
-mise run homebrew:tap-formula -- <version>
+mise run homebrew:formula -- "$(cat VERSION)"
 ```
 
-Verify from the tap checkout:
+The builder writes the archives and their SHA-256 sidecars to `.raven/homebrew/`.
+The renderer reads the same directory and writes `.raven/homebrew/Formula/kinko.rb`.
+Set `RELEASE_DIR` to stage in another directory. Relative values resolve from
+the repository root. Copy the staged files before Raven cleans up its output.
+Use `RELEASE_VERSION` on the builder and pass that same version to the renderer
+when preparing a version other than the one in `VERSION`.
+
+Check the candidate formula locally.
 
 ```bash
-ruby -c Formula/kinko.rb
-brew audit --strict kinko || brew audit --strict --formula kinko
+ruby -c .raven/homebrew/Formula/kinko.rb
+```
+
+When the matching archives are available on the authorized GitHub release,
+render the formula into the tap checkout and verify installation there.
+
+```bash
+mise run homebrew:tap-formula -- "$(cat VERSION)"
+brew audit --strict --formula tacogips/tap/kinko
 brew install tacogips/tap/kinko
 brew test tacogips/tap/kinko
 ```

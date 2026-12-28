@@ -1,0 +1,5 @@
+You are the design reviewer (Gemini 4 Neon). Change no files in the repository.
+
+Read `.riela/workflows/kinko-odin-migration/CONSTRAINTS.md`, the plan, the matrix, `impl-plans/active/odin-migration-packages.json` and all `design-docs/specs/design-odin-*.md` documents. The areas were reviewed on their own. Review how they fit together: contradicting types, layouts, errors or ownership; interfaces nobody owns; import cycles; matrix rows, Go behaviour or findings without a package; dependencies that are missing or needlessly serial; overlapping `write_paths` of packages that can run at the same time; packages that cannot be built or tested before a sibling is ready.
+
+Report each finding with severity, location, problem and a concrete fix. `high` is wrong behaviour, data loss or weaker security; `mid` means parallel implementers would build things that do not fit or a gap stays; `low` is the rest. Do not invent findings; an empty list is valid. Set `needs_revision` to true only if a high or mid finding exists.

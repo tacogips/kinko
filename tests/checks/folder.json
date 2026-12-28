@@ -1,0 +1,173 @@
+{
+  "id": "folder",
+  "check": [
+    "src/folder",
+    "tests/fixture/folders",
+    "tests/folder_owner",
+    "tests/parity/folder",
+    "replay/folder_lifecycle",
+    "tests/hdiutil"
+  ],
+  "programs": [
+    {
+      "name": "folder_owner",
+      "package": "tests/folder_owner"
+    },
+    {
+      "name": "hdiutil_test",
+      "package": "tests/hdiutil"
+    }
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/folder",
+      "sanitize": [
+        "address",
+        "thread"
+      ]
+    }
+  ],
+  "quint": [
+    {
+      "spec": "specs/folder_lifecycle.qnt",
+      "main": "folder_lifecycle",
+      "step": "step",
+      "invariant": "safe",
+      "witnesses": [
+        "never_second_owner",
+        "never_foreign_close",
+        "never_orphan_storage",
+        "never_kept_directory",
+        "never_leak"
+      ],
+      "mutants": [
+        {
+          "find": "pure val RETRY_AT_EXIT = true",
+          "replace": "pure val RETRY_AT_EXIT = false",
+          "breaks": "freed_closes"
+        },
+        {
+          "find": "pure val CHECK_BEFORE_REMOVE = true",
+          "replace": "pure val CHECK_BEFORE_REMOVE = false",
+          "breaks": "no_live_delete"
+        },
+        {
+          "find": "pure val SAVE_BEFORE_DELETE = true",
+          "replace": "pure val SAVE_BEFORE_DELETE = false",
+          "breaks": "record_has_storage"
+        },
+        {
+          "find": "pure val KEEP_WHEN_REPLACED = true",
+          "replace": "pure val KEEP_WHEN_REPLACED = false",
+          "breaks": "record_has_storage"
+        },
+        {
+          "find": "pure val CLEAN_AT_EXIT = true",
+          "replace": "pure val CLEAN_AT_EXIT = false",
+          "breaks": "directory_removed"
+        },
+        {
+          "find": "pure val CLEAN_FAILED_MOUNT = true",
+          "replace": "pure val CLEAN_FAILED_MOUNT = false",
+          "breaks": "directory_removed"
+        },
+        {
+          "find": "pure val LOCK_BEFORE_ATTACH = true",
+          "replace": "pure val LOCK_BEFORE_ATTACH = false",
+          "breaks": "no_mount_during_purge"
+        },
+        {
+          "find": "pure val MATCH_DIRECTORY_IDENTITY = true",
+          "replace": "pure val MATCH_DIRECTORY_IDENTITY = false",
+          "breaks": "replacement_preserved"
+        }
+      ],
+      "tests": [
+        "folder_lifecycle_regression"
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "spec": "specs/folder_lifecycle.qnt",
+      "main": "folder_lifecycle",
+      "step": "step",
+      "invariant": "safe",
+      "adapter": "replay/folder_lifecycle",
+      "coverage": "sharded",
+      "samples": 1000,
+      "traces": 1000,
+      "steps": 25,
+      "seed": 42,
+      "fixed": [
+        "tests/regression/folder_lifecycle.itf.json"
+      ],
+      "mutants": [
+        {
+          "file": "src/folder/hold.odin",
+          "find": "if err.kind != .Lock_Conflict do break",
+          "replace": "if err.kind != .Lock_Conflict || t.sys != nil do break"
+        },
+        {
+          "file": "src/folder/lifecycle.odin",
+          "find": "if mounted.mounted do return message",
+          "replace": "if mounted.mounted && o.name == \"\" do return message"
+        },
+        {
+          "file": "src/folder/lifecycle.odin",
+          "find": "err = remove_matching(&state.records, &removed, a)\n",
+          "replace": "err = remove_matching(&state.records, &removed, a)\n\tif !o.keep_storage {\n\t\tdeletion := remove_storage(sys, dir, &removed, a)\n\t\tfault.destroy(&deletion)\n\t}\n"
+        },
+        {
+          "file": "src/folder/lifecycle.odin",
+          "find": "keep_storage = outcome != .Not_Replaced",
+          "replace": "keep_storage = outcome == .Replaced"
+        },
+        {
+          "file": "src/folder/hold.odin",
+          "find": "cleanup_mountpoint(&t, hold.mountpoint_identity, a)\n\t\thold.created",
+          "replace": "_ = t.mountpoint\n\t\thold.created"
+        },
+        {
+          "file": "src/folder/hold.odin",
+          "find": "defer if !published && opened.created do cleanup_mountpoint",
+          "replace": "defer if !published && opened.created && !opened.armed do cleanup_mountpoint"
+        },
+        {
+          "file": "src/folder/hold.odin",
+          "find": "err = storage.acquire_mutation_lock(h.env.sys, h.rt.opts.data_dir, &mutation, a)",
+          "replace": "err = fault.Error{}"
+        },
+        {
+          "file": "src/folder/hold.odin",
+          "find": "storage.remove_empty_dir(t.sys, t.mountpoint, identity, a)",
+          "replace": "storage.remove_file(t.sys, t.mountpoint, a)"
+        }
+      ]
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      ".agents/odin-safety/check.py",
+      "--strict",
+      "src/folder",
+      "tests/fixture/folders",
+      "tests/folder_owner",
+      "tests/parity/folder",
+      "replay/folder_lifecycle",
+      "tests/hdiutil"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/scenarios/folder/reference_check.py"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/hdiutil/check.py"
+    ]
+  ]
+}

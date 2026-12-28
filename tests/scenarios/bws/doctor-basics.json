@@ -1,0 +1,131 @@
+{
+  "name": "bws-doctor-basics",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": false,
+  "secrets": [
+    "bws-fixture-password",
+    "fixture-kinko-token",
+    "fixture-parent-token"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "KINKO_BWS_BIN": "{root}/bin/stub-success",
+    "KINKO_BWS_CONFIG_FILE": "{root}/bin/config",
+    "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+    "BWS_ACCESS_TOKEN": "fixture-parent-token",
+    "PARENT_ONLY_MARKER": "fixture-parent-only"
+  },
+  "links": {
+    "bin/stub-success": "fake_bws"
+  },
+  "files": {
+    "bin/config": "[default]\nserver_base=https://vault.example.invalid/\n",
+    "bin/mode": "empty_token=version\n"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "stdin": "bws-fixture-password\nbws-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_ACCESS_TOKEN": ""
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 11,
+      "env": {
+        "KINKO_BWS_ACCESS_TOKEN": ""
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online",
+        "--check-write",
+        "--yes",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--check-write"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 11
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online",
+        "--check-write"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 11
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/missing-bws"
+      }
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "id": "cli-parser",
+  "check": [
+    "src/cli/kernel",
+    "src/cli",
+    "tests/cli_parse",
+    "replay/cli_dispatch"
+  ],
+  "programs": [
+    {
+      "package": "tests/cli_parse",
+      "name": "cli_parse"
+    },
+    {
+      "package": "replay/cli_dispatch",
+      "name": "cli_dispatch_replay"
+    }
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/cli-parser",
+      "sanitize": [
+        "address",
+        "thread"
+      ],
+      "threads": 1
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/cli/kernel",
+      "extracted": "proofs/extracted/CliKernel.lean",
+      "proof": "proofs/CliProofs.lean",
+      "mutants": [
+        {
+          "find": "return n <= (limit - digit) / base",
+          "replace": "return n < (limit - digit) / base",
+          "theorem": "digit_fits_exact"
+        },
+        {
+          "find": "\tif base == 0 do return false\n",
+          "replace": "",
+          "theorem": "digit_fits_exact"
+        },
+        {
+          "find": " && !(class == 0 && stop_at_operand)",
+          "replace": "",
+          "theorem": "child_words_untouched"
+        }
+      ]
+    }
+  ],
+  "quint": [
+    {
+      "spec": "specs/cli_dispatch.qnt",
+      "main": "cli_dispatch",
+      "invariant": "safe",
+      "tests": [
+        "cli_dispatch_regression"
+      ],
+      "witnesses": [
+        "neverExecChild",
+        "neverFlagError"
+      ],
+      "mutants": [
+        {
+          "find": "closed: s.node == \"exec\",",
+          "replace": "closed: false,",
+          "breaks": "verbatim"
+        },
+        {
+          "find": "force: running and s.force,",
+          "replace": "force: s.force,",
+          "breaks": "quiet"
+        }
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "spec": "specs/cli_dispatch.qnt",
+      "main": "cli_dispatch",
+      "invariant": "safe",
+      "adapter": "replay/cli_dispatch",
+      "coverage": "sharded",
+      "samples": 512,
+      "traces": 512,
+      "steps": 7,
+      "seed": 7,
+      "fixed": [
+        "tests/regression/cli_dispatch.itf.json"
+      ],
+      "mutants": [
+        {
+          "file": "src/cli/compat.odin",
+          "find": "scan_flags(&scan, flags, walk.rest, node.stop_at_operand)",
+          "replace": "scan_flags(&scan, flags, walk.rest, false)"
+        },
+        {
+          "file": "src/cli/compat.odin",
+          "find": "parsed.help = true",
+          "replace": "parsed.help = true\n\t\tparsed.globals.force = true"
+        }
+      ]
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/cli_differential.py",
+      "--seed",
+      "7",
+      "--cases",
+      "1800"
+    ]
+  ]
+}

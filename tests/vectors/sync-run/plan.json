@@ -1,0 +1,7 @@
+{
+  "operation": "reset",
+  "provider_identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "selector_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "maintenance": "{\"reset_baseline\":true,\"reset_checkpoint\":true,\"reset_checkpoint_unscoped\":true,\"empty_scopes\":[{\"provider\":\"x\",\"profile\":\"p\",\"path\":\"local:/a\",\"key\":\"K\",\"scope\":\"path\"}],\"prune_candidates\":[{\"secret_id\":\"s\",\"reason\":\"r\",\"precondition\":{\"provider_identity\":\"\",\"endpoint\":\"\",\"project_id\":\"\",\"machine_id\":\"\"},\"malformed\":true}],\"warnings\":[\"a\\u003cb\"]}",
+  "plan_digest": "718afd8dc7349525b733213b13a95619c5c2af1958648abdec757f1f87928de1"
+}

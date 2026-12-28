@@ -1,0 +1,31 @@
+{
+  "name": "backup-with-stray-file",
+  "platforms": ["darwin", "linux", "windows"],
+  "keychain": false,
+  "secrets": ["harness-fixture-pw"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "files": {"work/fixture.txt": "fixture date: 1980-02-03T04:05:06Z\n"},
+  "masks": {"work/fixture.txt": ["time"]},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "harness-fixture-pw\nharness-fixture-pw\n", "exit": 0},
+    {"machine_id": "0123456789abcdef"},
+    {"remove": ["work/fixture.txt"]},
+    {"write": {"data/notes.txt": "x\n"}},
+    {
+      "by": "a",
+      "args": ["backup", "--current-stdin", "{root}/backups"],
+      "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+      "stdin": "harness-fixture-pw\n",
+      "exit": 0,
+      "masks": ["time"],
+      "save": {"archive": {"stdout": "backup written: .*[/\\\\](kinko-backup-[^\\r\\n]+[.]zip)"}},
+      "archives": {"backups/{archive}": "harness-fixture-pw"},
+      "differs": [{
+        "reason": "folder-archive V7",
+        "stderr": "warning: this backup cannot be restored until these files are removed from the data directory: notes.txt\n"
+      }]
+    },
+    {"by": "b", "at": "copy", "args": ["restore", "--current-stdin", "{root}/backups/{archive}"],
+     "stdin": "harness-fixture-pw\n", "exit": 11}
+  ]
+}

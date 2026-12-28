@@ -1,0 +1,718 @@
+{
+  "packages": [
+    {
+      "id": "foundation",
+      "title": "Vendored slap, shared types, Go rules, check runner",
+      "depends_on": [],
+      "write_paths": [
+        "mise.toml",
+        "VERSION",
+        "slap",
+        "src/fault",
+        "src/gostd",
+        "src/app",
+        "src/secret",
+        "src/secrets/envkey",
+        "src/secrets/keys",
+        "examples/lean_exports",
+        "proofs/extracted/EnvKey.lean",
+        "proofs/EnvKeyProofs.lean",
+        "scripts/package_checks.py",
+        "replay/coverage",
+        "tests/test_package_checks.py",
+        "tests/oracle.py",
+        "tests/test_oracle.py",
+        "tests/repository_policy.py",
+        "tests/policy_cases",
+        "tests/fixture/fixture.odin",
+        "tests/fixture/script.odin",
+        "tests/fixture/wiping.odin",
+        "tests/checks/foundation.json",
+        "tests/parity/foundation",
+        "tests/vectors/foundation",
+        "tests/import_rules.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-vault.md",
+        "design-docs/specs/design-odin-secrets-shell.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-sync-plan.md",
+        "design-docs/specs/design-odin-bws.md"
+      ],
+      "brief": "Create what all others compile against, with real implementations and no stubs. (1) Copy slap/ from the read-only sibling at eda607e with LICENSE and UPSTREAM (one SHA-256 per file); task test:slap runs its own tests. (2) src/fault, src/app (read, write, write_quiet, console decoder, SIGPIPE rule, is_terminal, normalize_path_input), src/secret with init and an assertion against a missing allocator, src/secrets/envkey with its Lean proof and mutants, src/secrets/keys. (3) All of src/gostd as listed in the contract with vectors made by Go 1.27.3: JSON, base64, quoting, print table with its hash, CSV record, errno tables and the Windows text, POSIX and Windows path rules, abs_path, times, durations. The contract has a table that names the section with the rules of each procedure; normalize_rfc3339 follows the table under Times in folder-archive and is not strict RFC 3339. (4) scripts/package_checks.py with the complete check file format of the contract, because no later package may edit it: main and step for models and replays, module tests, witnesses, the three forms of a model mutant, replay mutants in a private tree, trace names without instance prefix, uses for programs of other check files, and the subcommand program with --release. The kind imports needs no field in a check file: it compares every direct import below src with tests/import_rules.json, which you write with all rows and package names of the contract, also for directories of later waves, slap and slap/kernel, and runs deps.py only with --forbid-tests-under. The closure for deps.py includes the package itself, all rows and all grants to single files, such as src/cli/providers.odin to src/bws; the direct check stays per file. The kind also checks the declared package name, because Odin refuses two packages with one name in a program (sync collides with core:sync, kernel with slap/kernel). run --release is the release check: programs and tests with -o:speed and without sanitizers, in their own output directory. A mutant or witness counts only with [violation] in the output. The self-test has the failing cases listed there. Models are checked with raven-quint verify, which picks a free port. (5) mise.toml as its only writer: the tasks of the contract and of cli-delivery, with verify:safety running the safety examples with -o:speed and run --all --release when ODIN_CHECK_RELEASE=1, zig 0.17.0 and shellcheck 0.12.0 pinned, and VERSION with 0.1.11. Move the sample src/main.odin to examples/lean_exports and keep all sample checks running. (6) tests/oracle.py with the exact interface of the contract, tests/repository_policy.py (T31, forbidden stream calls, slap checksums, and the search for vendor terms in src/sync with the terms and exemptions under Repository policy in the contract) and tests/fixture. Covers the text rules T02:14 and D05 too. Later packages must never need to edit these files. Put your checks in tests/checks/foundation.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-16 (mid, performance) at src/gostd/json_parse.odin:85-99,161-230,322-338 and src/gostd/json_write.odin:21-45: The shared JSON codec decodes strings twice, processes ordinary ASCII one rune at a time, allocates bookkeeping and payload separately for each decoded string and copies completed container contents. The writer also processes safe ASCII individually during sizing and output. These costs affect vaults and Bitwarden responses. Evidence: For 20,000 Bitwarden records totaling 22,777,781 bytes, Odin decoded in 235.06 ms before cleanup and 259.87 ms including cleanup, versus Go 40.95 ms. Peak RSS was 137.72 versus 55.14 MiB. Odin JSON parsing alone took 184.57 ms before cleanup and 134.48 MiB. Parsing the 3.45 MB vault envelope took 22.69 versus 4.86 ms. Quoting its ciphertext took 38.89 versus 3.49 ms. perf.log exit 0. Fix: Scan and copy safe ASCII spans in bulk during decoding and writing. Reduce per-string bookkeeping and redundant frame copies with document-owned allocation blocks or an equivalent ownership-safe design. Preserve wiping, allocation-failure behavior, Go-compatible escaping, malformed UTF-8 handling, error offsets and sink semantics. Benchmark all three workloads. Target at most twice Go's median for envelope parsing and quoting, and at most three times Go's decode time with peak RSS below 100 MiB for the direct Bitwarden case.\n\nCheckpoint review CR-17 (mid, performance) at src/gostd/base64.odin:11-66: Base64 decoding performs a complete branch-heavy decode to calculate size and repeats it to fill the destination. Large encrypted vaults pay this cost on every load. Evidence: Decoding 3,451,928 ciphertext characters into 2,588,945 bytes took 43.35 ms in Odin and 2.42 ms in Go over seven alternating optimized samples. perf.log exit 0. Fix: Calculate the exact destination size for canonical padded input and decode it once using efficient alphabet classification. Preserve Go-compatible CR/LF handling, padding acceptance, malformed-input offsets and allocation cleanup through a compatible fallback. Benchmark canonical and irregular inputs. Target a canonical median within three times Go, approximately 7.3 ms on the measured fixture.\n\nCheckpoint review CR-32 (low, maintainability) at scripts/package_checks.py:595-603,647-674 and tests/test_package_checks.py: Replay-only scheduling builds unrelated programs and recompiles registered adapters. This unnecessarily expands focused verification and allows unrelated benchmark or helper compilation failures to block replay. Evidence: The current scheduler dry run intercepted 29 normal build requests for eight replay adapters. Four adapters were requested twice and 17 requests were for non-adapter programs. source.log exit 0. Fix: Cache normal adapter binaries by package and supply them to verify_replay. Restrict replay-only scheduling to adapters and explicitly required helpers. Keep private mutant builds separate and preserve full-suite behavior. Add a scheduler regression requiring each normal adapter to build once and unrelated benchmark programs to remain unbuilt.\n\nCheckpoint review PF-01 (mid, performance) at src/gostd/text.odin:32-47 (trim_space); hot caller src/bws/response.odin:27, also :87, :119, :121: trim_space finds the right end by decoding every rune of the text from the left, so its cost grows with the whole text and not with the trimmed ends. parse_response calls it on the complete response only to detect an empty answer, so all 22,777,781 bytes are decoded rune by rune before the JSON parser starts. That one call costs 47 ms of the 55.6 ms decode (about 85 percent) and is the entire gap to Go: Go's bytes.TrimSpace reads only the ends. Without it the remaining Odin phases are JSON parse 4.8 to 6.1 ms (string scan about 2.7, copy and allocation about 1.0, nodes and state machine the rest), mapping to records 2.6 ms, the two per-record trims 1.2 to 1.8 ms (also this procedure, 40,000 calls), wiping and freeing 0.4 ms, record allocation 0.04 ms. The comparison is otherwise fair and slightly favours Go: both sides validate the whole text, replace invalid UTF-8, check id, revisionDate and projectId; the Odin time includes wiping and freeing the arena, Go's includes no wiping and no collection after return. Evidence: Method: -o:speed builds of a copy of src in a scratch directory outside the repository, Odin dev-2026-12 and Go 1.27.3 on darwin arm64, load average 24 to 44 on 12 cores. Go and Odin processes alternate; each process drops its first sample. Times are wall minimum / wall median / CPU median in ms. Provider decode of 20,000 records, Odin including wipe and free, 60 samples each (scratch log out/final-bws.log, exit 0): Go 23.97 / 31.18 / 30.71; Odin before 55.60 / 63.33 / 59.79 (2.32 times Go by minimum, 2.03 by median); Odin with only this change 8.96 / 11.63 / 11.49 (0.37 times Go by both). Second run (out/final-bws-marginal.log, exit 0): Go 19.79 / 34.68 / 34.66; this change alone 8.73 / 11.91 / 11.54. Direct timing of trim_space on a text of 22,777,781 bytes, 8 interleaved samples: old minimum 47.3 ms, new below 0.001 ms, same result slice. Phase timers in one process, steady state: parse 6.0, map 2.6 to 2.7, validate 1.2 to 2.0, wipe 0.4 ms; their sum of about 11 ms plus 47 ms matches the 58 ms total. Behaviour: old against new on 6,107,324 inputs (every string of up to four items from 34 items: ASCII and Unicode spaces, U+200B, U+FEFF, lone lead and continuation bytes, truncated sequences; plus random longer texts), same pointer and length each time (out/final-fuzz.log, exit 0), and 1,382,831 under AddressSanitizer (exit 0). tests/parity/foundation (20), tests/parity/bws (50) and tests/parity/vault (47) pass on the changed copy with -o:none -vet and with -sanitize:address (out/final-tests.log, all exit 0). Fix: Replace trim_space in src/gostd/text.odin by a scan from both ends; signature and result (a slice of the input) stay the same, so no caller changes:\n\n// The result borrows the input. Only the trimmed ends are read, so the cost\n// does not depend on the length of the text between them.\ntrim_space :: proc(s: string) -> string {\n\tstart, end := 0, len(s)\n\tfor start < end {\n\t\tr, width := rune(s[start]), 1\n\t\tif r >= utf8.RUNE_SELF do r, width = utf8.decode_rune_in_string(s[start:end])\n\t\tif !is_space(r) do break\n\t\tstart += width\n\t}\n\tfor start < end {\n\t\tr, width := rune(s[end - 1]), 1\n\t\tif r >= utf8.RUNE_SELF do r, width = utf8.decode_last_rune_in_string(s[start:end])\n\t\tif !is_space(r) do break\n\t\tend -= width\n\t}\n\treturn s[start:end]\n}\n\nInvariants: start <= end always; the left loop is the old one limited to s[start:end]; the right loop uses utf8.decode_last_rune_in_string, which returns (RUNE_ERROR, 1) for a byte that does not end a valid sequence, and RUNE_ERROR is not a space, so invalid bytes stop the trim exactly as in the forward scan (a lead byte is never consumed as a continuation, so forward and backward decoding agree on every trailing space rune). An all-space text yields the empty slice at the end of s as before. No secret-dependent timing is added: fewer bytes are read than before. Tests to add in tests/parity/foundation/go_rules_test.odin: (1) vectors from Go strings.TrimSpace for each White_Space rune of is_space at both ends, for U+200B and U+FEFF (kept), and for invalid ends such as \"\\xc2\", \"\\x85\", \"\\xe2\\x80\", \"\\xe2\\x80\\x80\\x80\", \"\\xe1\\xc2\\x85\"; (2) the old forward algorithm as a test-local reference compared with trim_space on every string of up to three items of that alphabet, checking pointer and length; (3) an empty and an all-space input. Measurement to add: keep decode-20000 in tests/bench/bws (owned by bws, no code change needed there) and record the new value. Target: decode-20000 at most 0.6 times Go's median with this change alone (measured 0.37).\n\nCheckpoint review PF-02 (mid, performance) at src/gostd/base64.odin:11-122 (BASE64_VALUES, decode64, decode64_contiguous, base64_decode): The canonical path decodes one quantum of four characters per iteration with four bounds checks on the source, three on the destination and three single-byte stores: nine conditional branches and three stores per four characters in the generated arm64 code. Go decodes eight characters per iteration into one 64-bit big-endian store. This explains the whole remaining difference; allocation and zeroing are the same on both sides (one zeroed buffer of the exact size, one pass, no wiping on success), so the comparison is fair. The reported factor of 2.65 does not reproduce: on the same size of fixture the current code is 1.29 times Go by minimum and 1.12 by median. Evidence: Method: -o:speed builds of a copy of src in a scratch directory outside the repository, Odin dev-2026-12 and Go 1.27.3 on darwin arm64, load average 24 to 44 on 12 cores. Go and Odin processes alternate; each process drops its first sample. Times are wall minimum / wall median / CPU median in ms. Fixture: 3,451,928 characters of canonical Base64 of 2,588,945 pseudo-random bytes. Warm, 468 samples each (scratch log out/final-b64.log, exit 0): Go 0.710 / 1.227 / 1.231; Odin before 0.919 / 1.377 / 1.373 (1.29 and 1.12 times Go); Odin after 0.562 / 0.935 / 0.935 (0.79 and 0.76 times Go). One decode per fresh process, 40 each: Go 0.795 / 1.338; before 0.923 / 1.370; after 0.568 / 0.968 (0.71 and 0.72 times Go). Old and new interleaved in one process, 200 samples, three runs: 0.956 / 1.389 against 0.558 / 0.938 ms. New loop in assembly: six branches and one eight-byte store per eight characters. Line-wrapped input (CR LF every 76 characters, 3,542,768 bytes), which takes the unchanged two-pass path: 5.13 to 5.28 ms before, 5.09 to 5.14 ms after (minimum), so no regression. Behaviour: old against new on 4,465,792 inputs (random canonical texts of 0 to 400 bytes, then mutated by bad bytes, '=', CR, LF, truncation, insertion; all 65,536 byte pairs at the end of a block; a bad byte at every position of a 48-character text), each also with the first and the second allocation failing: same bytes, same offset, same error, and every buffer freed inside the decoder was all zero (out/final-fuzz.log, exit 0); 108,448 cases under AddressSanitizer (exit 0). Existing tests as in PF-01, including the wiping test of go_rules_test.odin, pass. Fix: In src/gostd/base64.odin replace BASE64_VALUES by one read-only table that holds the sextet of each alphabet byte and 0xff otherwise, and decode eight characters per step. Add `import \"base:intrinsics\"`. base64_decode keeps its signature, results, offsets and its fallback to decode64 for anything that is not one contiguous canonical text. Tested code:\n\n// Sextet of each alphabet byte, 0xff for every other byte.\n@(private, rodata)\nbase64_sextets := [256]byte{\n\t0..<'+' = 0xff, '+' = 62, ','..='.' = 0xff, '/' = 63,\n\t'0' = 52, '1' = 53, '2' = 54, '3' = 55, '4' = 56, '5' = 57, '6' = 58, '7' = 59, '8' = 60, '9' = 61,\n\t':'..='@' = 0xff,\n\t'A' = 0, 'B' = 1, ... 'Z' = 25,   // write all 26 out\n\t'['..='`' = 0xff,\n\t'a' = 26, 'b' = 27, ... 'z' = 51, // write all 26 out\n\t'{'..=255 = 0xff,\n}\n\n// After a failure any part of data may hold decoded bytes, so the caller wipes all of it.\n@(private)\ndecode64_contiguous :: proc(s: string, data: []byte, padding: int) -> bool {\n\tfull := len(s) - (4 if padding != 0 else 0)\n\ti, j := 0, 0\n\t// Eight characters give six bytes. The store writes eight: the last two are\n\t// zero and are overwritten by the next block or the tail. q and out are\n\t// bounds-checked slices of constant length that hold every load and the store.\n\tfor full - i >= 8 && len(data) - j >= 8 {\n\t\tq := s[i:][:8]\n\t\ta, b, c, d := base64_sextets[q[0]], base64_sextets[q[1]], base64_sextets[q[2]], base64_sextets[q[3]]\n\t\te, f, g, h := base64_sextets[q[4]], base64_sextets[q[5]], base64_sextets[q[6]], base64_sextets[q[7]]\n\t\tif (a | b | c | d | e | f | g | h) & 0x80 != 0 do return false\n\t\tx := u64(a) << 58 | u64(b) << 52 | u64(c) << 46 | u64(d) << 40 |\n\t\t     u64(e) << 34 | u64(f) << 28 | u64(g) << 22 | u64(h) << 16\n\t\tout := data[j:][:8]\n\t\tintrinsics.unaligned_store((^u64be)(raw_data(out)), u64be(x))\n\t\ti += 8\n\t\tj += 6\n\t}\n\tfor ; i < full; i += 4 {\n\t\tq := s[i:][:4]\n\t\ta, b, c, d := base64_sextets[q[0]], base64_sextets[q[1]], base64_sextets[q[2]], base64_sextets[q[3]]\n\t\tif (a | b | c | d) & 0x80 != 0 do return false\n\t\tout := data[j:][:3]\n\t\tout[0] = (a << 2) | (b >> 4)\n\t\tout[1] = (b << 4) | (c >> 2)\n\t\tout[2] = (c << 6) | d\n\t\tj += 3\n\t}\n\tif padding != 0 {\n\t\tq := s[full:][:3]\n\t\ta, b := base64_sextets[q[0]], base64_sextets[q[1]]\n\t\tif (a | b) & 0x80 != 0 do return false\n\t\tdata[j] = (a << 2) | (b >> 4)\n\t\tif padding == 1 {\n\t\t\tc := base64_sextets[q[2]]\n\t\t\tif c & 0x80 != 0 do return false\n\t\t\tdata[j + 1] = (b << 4) | (c >> 2)\n\t\t}\n\t}\n\treturn true\n}\n\n// in base64_decode, the contiguous attempt becomes:\n\t\tdata, err := make([]byte, n, allocator)\n\t\tif err == nil {\n\t\t\tif decode64_contiguous(s, data, padding) do return data, 0, .None\n\t\t\tif n != 0 do crypto.zero_explicit(raw_data(data), n)\n\t\t\tdelete(data, allocator)\n\t\t} else {\n\t\t\tfailed_size = n\n\t\t}\n\ndecode64 only changes its lookup: `value := base64_sextets[b]; if value != 0xff { x = (x << 6) | u32(value); size += 1; continue }`; drop its local table copy. decode64_contiguous no longer returns the count written: after a failure the caller wipes the whole buffer of n bytes before delete (a block store may have written two bytes past the last complete quantum; they are zero, but wiping all n needs no argument). Invariants and bounds: the block loop runs only while full - i >= 8 and len(data) - j >= 8, and takes q := s[i:][:8] and out := data[j:][:8] as checked slices, so the eight loads and the one eight-byte store are inside them; no #no_bounds_check is used. x has its low 16 bits zero, so out[6] and out[7] receive zero and are written again by the following block, the four-character tail or the padding quantum, which together produce every output byte after j + 6. u64be makes the store independent of the host byte order; the code is the same scalar Odin on arm64 and amd64, macOS and Linux (type-checked with -vet for the four release targets). A valid byte has bit 7 clear and an invalid one is 0xff, so one OR over the eight values tests the block. Timing depends on the secret only through the table lookups, as before and as in Go; the only data-dependent branch is the validity test, which already existed. Tests to add in tests/parity/foundation/go_rules_test.odin: canonical texts whose decoded length is 0 to 20 bytes with padding 0, 1 and 2 (they cross the eight-byte guard, the tail and the padding quantum); a bad byte at each position of a 48-character text with the expected Go offset; all byte pairs at the end of an eight-character block compared with decode64; a failing first allocation; and the existing wiping allocator on a text that fails in its last quantum, asserting that the freed buffer is all zero. Target: canonical decode of the 3,451,928-character fixture at most 0.9 times Go by minimum and by median (measured 0.79 and 0.76); line-wrapped input not slower than now.\n\nCheckpoint review PF-03 (mid, performance) at src/gostd/json_parse.odin:50-58 (Json_Parser), :235-246 (json_string), :455-467 (json_parse): json_parse copies every string into the document blocks, also when the caller keeps the input for the same lifetime. For the Bitwarden list the response bytes and the document live in the same batch arena, so each value exists twice until the batch is destroyed. Of the 41.88 MiB that the decode requests from the arena, about 21.1 MiB are these copies (strings and block slack), about 13.3 MiB are nodes (11.9 MiB members, 1.37 MiB root items), about 4.4 MiB are outgrown parser stacks that the non-freeing arena keeps, and 3.05 MiB are records and attributes. The copies are the largest share of the memory above Go and cost about 2 ms of time (copy plus first touch of fresh pages). The exported interface cannot give this memory back by itself, because json_parse promises that decoded text is owned by the document. This finding adds a second entry point beside it; PF-04 uses it. Evidence: Peak resident memory of one process that reads the 22,777,781-byte fixture from a file and decodes it once, three alternating runs (scratch log out/final-mem.log, exit 0): Go 54.06, 56.45, 54.06 MiB; Odin before 69.00 MiB with 41.88 MiB requested from the arena in 1,104 allocations; Odin with PF-03 and PF-04 47.77 MiB with 20.76 MiB in 426 allocations. /usr/bin/time -l maximum resident set size: 72,433,664 bytes before, 50,135,040 after, Go 56,655,872. (The earlier harness reported 78.2 MiB for the same decode; it read the input differently. The arena figures do not depend on the harness.) Time on top of PF-01, 60 samples each (out/final-bws-marginal.log, exit 0), wall minimum / wall median in ms: PF-01 alone 8.73 / 11.91; with PF-03 and PF-04 6.68 / 10.89; Go 19.79 / 34.68. Without PF-01: 55.60 to 51.52 by minimum. Behaviour: json_parse and json_parse_borrowed of the changed copy against the old json_parse on 3,098,336 generated and mutated documents (escapes, surrogate pairs and lone surrogates, invalid UTF-8, control bytes, duplicate keys, bad numbers and literals, truncation, a special byte at each of 48 offsets for all 256 values, nesting of 9,999 to 10,050 levels, prefix mode, allocation failure at the first, second and fifth allocation): same error kind and text, same used offset, same tree, same raw slices, equal text; non-borrowed text never points into the input; freed blocks are wiped (out/final-fuzz.log, exit 0); 54,584 cases under AddressSanitizer (exit 0). Fix: Add json_parse_borrowed beside json_parse in src/gostd/json_parse.odin; json_parse and every existing caller keep their behaviour. Tested code:\n\n// Json_Parser gains one field:\n\tborrow: bool,\n\n// json_string, first statement inside `if p.input[tail] == '\"' {`:\n\t\tif p.borrow do return p.input[start:tail], {}\n\n// Raw values borrow input. Decoded text and nodes are owned by doc.\njson_parse :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix := false) -> Json_Error {\n\treturn json_parse_input(doc, input, allocator, prefix, false)\n}\n\n// Like json_parse, but a string of plain ASCII without escapes aliases input\n// instead of being copied. The caller keeps input alive and unchanged for as long\n// as it uses doc, and wipes input itself: json_destroy wipes only the blocks.\njson_parse_borrowed :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix := false) -> Json_Error {\n\treturn json_parse_input(doc, input, allocator, prefix, true)\n}\n\n@(private)\njson_parse_input :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix, borrow: bool) -> Json_Error {\n\tjson_destroy(doc)\n\tbuilding := Json_Document{allocator = allocator}\n\tparser := Json_Parser{input = string(input), doc = &building, borrow = borrow}\n\terr := parse_document(&parser, prefix)\n\tif err.kind != .None {\n\t\tjson_destroy(&building)\n\t\treturn err\n\t}\n\tdoc^ = building\n\treturn {}\n}\n\nOnly the fast path of json_string changes: a string that json_ascii_span scans up to its closing quote (bytes 0x20 to 0x7f without quote and backslash) is returned as p.input[start:tail]. Strings with escapes, non-ASCII or invalid UTF-8 still go through decode_string into the blocks, so error texts, offsets, U+FFFD replacement and surrogate handling are untouched. Object keys borrow in the same way. Invariants: with borrow set, Json_Value.text and Json_Member.name point either into input or into a document block; an empty string is a zero-length slice of input instead of nil (it still equals \"\"); json_destroy does not wipe input, exactly as it never wiped raw. No additional copy of a secret is created, so there is nothing new to wipe; the owner of input wipes it. Tests to add in tests/parity/foundation/go_rules_test.odin: run the existing JSON vectors through both entry points and compare trees and errors; assert that a plain ASCII string value and key alias the input and that an escaped, a non-ASCII and an invalid UTF-8 string do not; json_destroy leaves the input bytes unchanged; allocation failure at each allocation returns Out_Of_Memory without leaks under ODIN_TEST_FAIL_ON_BAD_MEMORY. Target together with PF-04: arena requests for the 20,000-record fixture at most 22 MiB (measured 20.76) and peak resident memory below Go's (measured 47.8 against 54.1 MiB).\n\nCheckpoint review TS-01 (mid, performance) at scripts/package_checks.py: verify_replay: All recorded traces of a replay entry run one after another in one process, and again for each mutant. Each trace works on real files, and every durable write forces a full hardware flush (F_FULLFSYNC in src/storage/sys_posix.odin), so the process mostly waits. This is the largest share of the time of `mise run test`. Evidence: Darwin arm64, 12 cores, load average about 30, temporary files on the build volume. `package_checks.py run folder`: 265 s, of which 174 s (66 percent) replay: 97 s for 1,001 traces and 65 s for one mutant. The same 360 folder traces took 34.4 s in six serial processes and 5.7 s in six parallel ones. The full suite took 3,510 s in the last integration. Fix: Split the traces of one entry over several processes and run them at the same time. Every trace still runs, in normal and mutant runs. The coverage requirement (KINKO_REPLAY_COVERAGE) must hold for the union of all shards of the normal run, exactly as strict as now: let the adapters report what they covered in a form the runner can join, without a change to another package if possible, else give one process all traces for the coverage check until the owner can follow. A mutant counts as rejected only by a genuine divergence, never by a setup or decoding error, and the other shards may stop once one shard has rejected it. Do not weaken or skip the flush in production code. Print each shard's command, exit status and output as one block, in a stable order. Self-tests: a failing trace in any shard fails the run; missing coverage fails; a setup error does not reject a mutant.\n\nCheckpoint review TS-02 (mid, performance) at scripts/package_checks.py: run_checks, check_odin and main: The runner has no parallelism: 16 check files with about 1,100 commands run one after another on 12 cores. About half of the commands are exact repeats within one run, for example the same `odin check` of src/shell six times per target. Evidence: Darwin arm64, 12 cores, load average about 30, temporary files on the build volume. Log of the last full gate: 1,113 commands, 554 of them exact repeats; 621 `odin check` calls, 204 distinct. The runner contains no thread or process pool. Fix: Run independent checks at the same time with a bounded pool: default about half of the cores, one setting to change it, and 1 gives today's order. Weigh heavy commands (TLC, Lean, sanitizer tests, release builds) so that memory stays bounded, and run alone what measures time or uses a shared resource: benchmarks, timeout tests, disk image tests and tests of the real keychain. Within one run, execute an identical deterministic compile check once and report the reuse. Every distinct check still runs; a failure anywhere fails the run and is printed again at the end with its command; output is not mixed; an interrupt ends all children. Check that build outputs, private trees and temporary directories of parallel checks cannot collide. Print the elapsed time per package and per kind of command at the end. Target: the full suite in at most a third of the serial time on the same machine and load, measured with both settings, with the same set of executed checks. Self-tests for failure, interrupt, reuse and the setting.",
+      "checks": [
+        "python -B scripts/package_checks.py run foundation",
+        "mise run verify:packages",
+        "mise run verify:safety",
+        "mise run lint",
+        "mise run test"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "vault",
+      "title": "Files, locks, bootstrap file and vault formats",
+      "depends_on": [
+        "foundation"
+      ],
+      "write_paths": [
+        "src/storage",
+        "src/vault",
+        "specs/vault_lock.qnt",
+        "specs/vault_replace.qnt",
+        "replay/vault_lock",
+        "replay/vault_replace",
+        "proofs/extracted/VaultKernel.lean",
+        "proofs/VaultKernelProofs.lean",
+        "tests/regression/vault_lock.itf.json",
+        "tests/regression/vault_replace.itf.json",
+        "tests/fixture/vaults",
+        "tests/checks/vault.json",
+        "tests/parity/vault",
+        "tests/vectors/vault",
+        "tests/bench/vault",
+        "tests/bench/vault.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-vault.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement src/storage (injected System, atomic replacement, mutation lock with takeover, layout and purge, bootstrap file, tree.odin with the signatures of folder-archive and File_Kind of the contract) and src/vault (metadata, blobs, KDF bounds, data, configuration, scope procedures, keys, legacy migration) for macOS, Linux and Windows. Port T04, T24, T74, T75. Both Quint models with replay on the real step procedures, witnesses and mutants; the KDF kernel with Lean proofs and mutants. tests/fixture/vaults has the fake System and a cheap vault. Exchange vaults with the oracle in both directions through backup, restore and migration, which need no keychain. Deviations D1 to D9 each need a test. Benchmark cases go into tests/bench/vault.json, load, save and replace as program bench_vault. The KDF kernel is declared as package vault_kernel. Put your checks in tests/checks/vault.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-07 (high, logic) at src/storage/tree.odin:244 and src/storage/sys_posix.odin:143-155, src/storage/sys_windows.odin:180-200: The storage removal primitive used for mountpoint cleanup attempts regular-file deletion before directory removal. A pathname check in the caller alone cannot prevent a replacement file from being unlinked between validation and removal. Evidence: The current POSIX implementation calls unlink before rmdir. The Windows implementation calls DeleteFileW before RemoveDirectoryW. The POSIX replacement-file regression deleted the unrelated file. storage.log exit 1. Fix: Provide a directory-only removal operation for CR-06 using the appropriate native directory operation on each platform. Preserve the existing general removal API for other callers. Reject regular files, symlinks, reparse points and nonempty directories, and support identity verification or conservative refusal where identity cannot be established safely. Exercise the existing fault-injection mechanism and replacement boundary.\n\nCheckpoint review CR-18 (mid, performance) at src/vault/data.odin:40-51,115-143 and src/vault/scopes.odin:65-85,97-108: Vault decoding retains a complete generic JSON document while cloning keys and values into growing destination maps. The overlapping representations contribute substantial memory and conversion overhead beyond the shared parser. Evidence: For 100,000 entries, plaintext decoding took 64.08 ms and 61.36 MiB in Odin versus 28.12 ms and 17.19 MiB in Go. The generic Odin document alone reached 45.09 MiB. Full encrypted loading took 125.15 versus 35.63 ms and 65.98 versus 19.28 MiB. Ten-entry loading remained competitive at 0.088 versus 0.141 ms. perf.log exit 0. Fix: Reserve map capacity from known member counts and avoid duplicate key and value ownership using a typed decoding path or explicit transfer of decoded storage. Coordinate with CR-16 and CR-17. Retain duplicate-key and null semantics, deterministic diagnostics, allocation-failure handling and wiping. Target plaintext loading within 1.5 times Go's median and twice its peak RSS, with full encrypted loading within twice Go after shared codec fixes. Retain the small-vault benchmark.\n\nCheckpoint review CR-19 (mid, performance) at src/vault/data.odin:149-201,232-240,266-274: Vault and configuration serialization extract and sort map keys during the sizing pass and repeat the work during output. Key order does not affect the required encoded byte count. Evidence: Saving 100,000 entries took 121.16 ms in Odin and 58.53 ms in Go. Odin sizing alone took 35.16 ms, with one large-scope extraction and sort taking 10.81 ms. Ten-entry saves were 8.23 versus 8.12 ms. perf.log exit 0. Fix: Count encoded bytes without sorting or reuse one ordered traversal across both passes. Preserve exact allocation sizes, deterministic Go-compatible bytes, wiping and file and directory synchronization. Add a sizing regression that detects repeated sorting and compare end-to-end saves after CR-16. Target at most 1.5 times Go's large-vault median with no material small-vault regression.\n\nCheckpoint review CR-27 (mid, maintainability) at replay/vault_replace/main.odin:129-175 and tests/checks/vault.json: Replacement replay derives the successful durability outcome from the Done phase instead of observing the production outcome. A completed operation reporting incorrect durability can pass verification. Evidence: Changing the isolated production implementation to return Replaced_Unsynced with Done passed all 128 generated Quint traces, including 24 reaching Done. Original and mutant replay both exited 0. vault.log harness exit 0. Fix: Translate the actual replacement outcome independently of the terminal phase. Preserve the model's pending representation for unfinished operations and separate crash and power-loss handling. Register the outcome-only mutant and require a trace reaching Done to reject it while the unchanged adapter passes.",
+      "checks": [
+        "python -B scripts/package_checks.py run vault"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "process",
+      "title": "Child processes",
+      "depends_on": [
+        "foundation"
+      ],
+      "write_paths": [
+        "src/process",
+        "proofs/extracted/Capture.lean",
+        "proofs/CaptureProofs.lean",
+        "tests/child_helper",
+        "tests/checks/process.json",
+        "tests/parity/process",
+        "tests/vectors/process"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-bws.md",
+        "design-docs/specs/design-odin-secrets-shell.md",
+        "design-docs/specs/design-odin-folder-archive.md"
+      ],
+      "brief": "Implement src/process as in the contract: lookup, child environment, start and wait for exec; run_captured with input, limits and deadline; status decoding and signal names; the Windows rules as pure code tested everywhere. Rules: secrets-shell (exec), bws (Child processes), folder-archive (Needed: input of the child). Include the review fixes there: attribute list cleanup and the case without handles, the empty environment block, the pause limited by the remaining time, a failing TerminateProcess. The kernel src/process/kernel (package capture) with its Lean proof and mutants. capture_unix.odin takes its system calls from Unix_Ops with the exact signatures of the contract, and unix_runner gives the replay of bws a Runner on such a table; test it here with a scripted table too. Input for the child works on macOS and Linux; on Windows it is refused with the text of the contract. tests/child_helper is declared under programs, so that others can list it in uses. It is the test program with the forms of secrets-shell and replaces T40:129. Put your checks in tests/checks/process.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-21 (mid, performance) at src/process/env.odin:57-62,77-98: Child environment construction repeatedly scans previously accepted assignments and every remaining suffix for duplicate keys. Unique selected environments incur quadratic comparisons. Evidence: At 1,000, 2,500, 5,000 and 10,000 unique selected keys, Odin took 0.76, 3.56, 13.30 and 60.74 ms. Go construction and environment deduplication took 0.11, 0.24, 0.46 and 1.00 ms. The 10,000-key suffix scan alone performs 49,995,000 comparisons. perf.log exit 0. Fix: Index assigned names while preserving first inherited assignment, last selected assignment, stable deterministic ordering, Windows case folding, SYSTEMROOT handling and NUL rejection. Avoid redundant sorting where ordering is already guaranteed. Benchmark unique keys, inherited overrides and case-folded duplicates. Target below 5 ms at 10,000 keys and less than threefold growth when doubling from 5,000.\n\nCheckpoint review CR-22 (mid, performance) at src/process/capture.odin:26-36,57-86 and src/process/capture_unix.odin:154-155,209: Subprocess capture grows secret buffers in a non-reclaiming arena and then clones the completed output. Superseded buffers and the final copy remain resident alongside subsequent decoding. Evidence: Capturing 22,777,781 bytes from the same local child reached 92.20 MiB in Odin and 71.23 MiB in Go, with comparable elapsed time. Capture plus Bitwarden decoding reached 201.91 versus 86.92 MiB. Direct Odin decoding reached 137.72 MiB. perf.log exit 0. Fix: Separate explicitly wiped, reclaimable capture scratch from returned output ownership, or transfer a capacity-aware buffer without a final clone. Preserve output limits, truncation, timeout behavior, child reaping, error ownership and wiping across platform implementations. Target capture-only peak RSS no higher than Go's measured 72 MiB and combined capture-plus-decode overhead within 35 MiB of direct Odin decoding after CR-16.",
+      "checks": [
+        "python -B scripts/package_checks.py run process"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "input",
+      "title": "Password, line and confirmation input",
+      "depends_on": [
+        "foundation"
+      ],
+      "write_paths": [
+        "src/input",
+        "tests/fixture/pty",
+        "tests/checks/input.json",
+        "tests/parity/input",
+        "tests/vectors/input"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-session-admin.md"
+      ],
+      "brief": "Implement src/input for all platforms: line reader, no-echo reading, password modes, descriptor reading with time and size limits, normalization, confirmation, shared answers. Port T27 and the four cases of T28 that call only this package: T28:201, T28:558, T28:575 and T28:590 (fd_read_timeout). Test with scripts, real pipes and pseudo-terminals, never with the user's terminal. Check that no freed block holds a password. Put your checks in tests/checks/input.json and report every other change outside write_paths as an integration request.",
+      "checks": [
+        "python -B scripts/package_checks.py run input"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "cli-parser",
+      "title": "Command types, parser, help and completion",
+      "depends_on": [
+        "foundation"
+      ],
+      "write_paths": [
+        "src/cli/names.odin",
+        "src/cli/commands.odin",
+        "src/cli/hook_commands.odin",
+        "src/cli/sync_commands.odin",
+        "src/cli/compat.odin",
+        "src/cli/walk.odin",
+        "src/cli/canonical.odin",
+        "src/cli/number.odin",
+        "src/cli/help.odin",
+        "src/cli/complete.odin",
+        "src/cli/version.odin",
+        "src/cli/errors.odin",
+        "src/cli/getwd.odin",
+        "src/cli/getwd_posix.odin",
+        "src/cli/getwd_windows.odin",
+        "src/cli/defaults.odin",
+        "src/cli/platform_posix.odin",
+        "src/cli/platform_windows.odin",
+        "src/cli/kernel",
+        "specs/cli_dispatch.qnt",
+        "replay/cli_dispatch",
+        "proofs/extracted/CliKernel.lean",
+        "proofs/CliProofs.lean",
+        "tests/regression/cli_dispatch.itf.json",
+        "tests/cli_parse",
+        "tests/cli_differential.py",
+        "tests/checks/cli-parser.json",
+        "tests/parity/cli-parser",
+        "tests/vectors/cli-parser"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-secrets-shell.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-bws.md"
+      ],
+      "brief": "Implement the part of src/cli that needs no handler: all slap structs and the command tree (also for sync, folder, backup and restore; the area designs have the exact structs, tags, usage texts and defaults, session-admin those of init, unlock, lock, status, explosion, password change, migration and config, bws the names and defaults of its flags), both walks, flag parser, canonical argv, help, completion, version, working directory, defaults of the global options, environment snapshot, SIGPIPE handler and Explorer check. The API is under Command line in the contract. Provider names reach help and completion as Usage_Names. tests/cli_parse is a program that parses and prints the result; tests/cli_differential.py compares it with the oracle on random command lines that stop before a handler, all __complete lines and all help texts. Kernel with Lean proofs, model with replay, mutants. Do not write a dispatcher. The kernel is declared as package cli_kernel. Put your checks in tests/checks/cli-parser.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-13 (mid, logic) at src/cli/canonical.odin:14-39,65-98: Canonical argument construction copies plaintext secret operands into the ordinary command arena. Removing the synthetic prefix by slicing leaves the plaintext in memory that the command does not wipe. Evidence: The bounded-arena probe found plaintext pointers for set, set-key --value and config set inside the ordinary arena at offsets 699, 1480 and 2623. This contradicts design-odin-cli-delivery.md:99. cli.log exit 1. Fix: Keep sensitive values borrowed from the original invocation through canonical parsing or place copies in explicitly wiped storage. Restore the correct selected operand after parsing without allocating plaintext in ordinary arenas. Preserve slap parsing, repeated-flag precedence, positional syntax, empty values and diagnostics. Test all three forms, repeated sensitive flags and parse failures with allocator inspection.",
+      "checks": [
+        "python -B scripts/package_checks.py run cli-parser",
+        "python -B tests/cli_differential.py --seed 7 --cases 1800"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "shell-codec",
+      "title": "Shell quoting and import scanner",
+      "depends_on": [
+        "foundation"
+      ],
+      "write_paths": [
+        "src/shell/codec.odin",
+        "src/shell/import_scan.odin",
+        "src/shell/exclude.odin",
+        "tests/checks/shell-codec.json",
+        "tests/parity/shell-codec",
+        "tests/vectors/shell-codec"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-secrets-shell.md"
+      ],
+      "brief": "Implement the codecs for posix, fish and nu, scope markers and titles, the linear import scanner and the split of exclusions, as pure code of package shell. Port the scanner cases of T38 and T39 that the matrix assigns to this package, the tables from Go and the speed test. Values live in the secret allocator that the caller passes; no error text contains input. Put your checks in tests/checks/shell-codec.json and report every other change outside write_paths as an integration request.",
+      "checks": [
+        "python -B scripts/package_checks.py run shell-codec"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "sync-plan",
+      "title": "Neutral sync planning and BWS state formats",
+      "depends_on": [
+        "foundation"
+      ],
+      "write_paths": [
+        "src/sync/kernel",
+        "src/sync/model",
+        "src/sync/selector.odin",
+        "src/sync/glob.odin",
+        "src/sync/path_map.odin",
+        "src/sync/local.odin",
+        "src/sync/plan.odin",
+        "src/sync/policy.odin",
+        "src/sync/status.odin",
+        "src/bws/format",
+        "specs/sync_plan.qnt",
+        "specs/extracted/sync_kernel.qnt",
+        "replay/sync_plan",
+        "proofs/extracted/SyncKernel.lean",
+        "proofs/SyncKernelProofs.lean",
+        "tests/regression/sync_plan.itf.json",
+        "tests/fixture/sync_plan",
+        "tests/checks/sync-plan.json",
+        "tests/parity/sync-plan",
+        "tests/vectors/sync-plan",
+        "tests/bench/sync-plan",
+        "tests/bench/sync-plan.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-plan.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement src/sync/kernel, src/sync/model, src/sync and src/bws/format with the final Format of the contract, which includes the procedures that sync-run needs (survey, in_boundary, check_prune_pin, State.notice, Edit.disown). Port T49, T52, T60 to T63, T69 to T73 except T61:286, T62:72, T62:98, T62:111, T63:78, T72:29 and T72:91, which need sync-run. Test check_pin directly. No vault, no process, no provider import. The words bws, bitwarden, organization and project_id must not occur in src/sync, also not in comments, see Repository policy in the contract. The planner benchmark is program bench_sync_plan. Kernel with exhaustive table, Lean proofs, model with replay for the BWS format and the peer format, mutants, also of the kernel under the model. Byte vectors for plans, checkpoints and states come from Go. src/sync is declared as package kinko_sync and its kernel as sync_kernel, see Package names in the contract. Put your checks in tests/checks/sync-plan.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-09 (high, logic) at src/sync/plan.odin:30-88 and src/sync/local.odin:11-52: Planning distinguishes logical and local path identities even when they materialize into the same vault profile, scope, path and key. A pull can classify an overwrite as a creation and bypass conflict handling. Evidence: MappedPull persisted local X at /work/demo, configured work=/work and supplied a different remote X identified by local:/work/demo. Execution reported zero conflicts, created=1 and updated=0. Reloading confirmed replacement of the local value. check.log exit 1. Fix: Index materialized local destinations during planning and detect collisions across local entries, observed remote identities and relevant stored identities. Reject ambiguous mappings or classify against the actual existing entry before preview and execution. Preserve valid logical mappings, selection and persisted BWS identities. Test the reproduced case, two remote identities targeting one destination and independent profiles.\n\nCheckpoint review CR-24 (mid, performance) at src/sync/plan.odin:30-55,106-109 and src/sync/status.odin:45-81: Online status reconstructs typed sync state and then calls a planner that reconstructs the same state again. The planner lacks an entry point for a previously decoded, context-compatible state. Evidence: A counting format callback recorded two read_state calls for one online status request. reads.log exit 1. On an already opened 8,171,777-byte document with 5,000 entries, owners and actions, Odin's first and second typed reads took 17.16 and 21.55 ms. Go's single typed decode took 51.47 ms. perf.log exit 0. The defect is duplicate work despite the competitive individual decoder. Fix: Add a planning entry point accepting already decoded state while retaining the stored-input API. Reuse the decoded state in online status and expose the same path to CR-25. Preserve context validation, legacy conversion, ownership checks, notices and borrowed lifetimes. Require exactly one typed decode per request and eliminate the measured second-read cost without changing plans or status output.\n\nCheckpoint review CR-29 (mid, maintainability) at specs/sync_plan.qnt:78-102,126 and tests/checks/sync-plan.json:81-85: The deletion witness is satisfied by an empty final state even when the entry disappeared before synchronization. It does not establish that a sync transition actually performed a deletion. Evidence: A private Quint regression executed init, edit_there(1), edit_there(0), then a plain push. Both sides and the baseline were already empty before sync. The resulting state satisfied safe and violated never_deleted. Both Quint tests passed. witness.log exit 0. Fix: Track whether a sync transition applied Delete_Local or Delete_Remote to a previously present entry and define the witness from that event. Keep the reproduced no-op sequence as a negative regression. Require a positive witness containing an actual deletion and replay it through the production planner.",
+      "checks": [
+        "python -B scripts/package_checks.py run sync-plan"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "harness",
+      "title": "Differential scenario runner and benchmarks",
+      "depends_on": [
+        "foundation"
+      ],
+      "write_paths": [
+        "tests/differential.py",
+        "tests/test_differential.py",
+        "scripts/bench.py",
+        "tests/scenarios/harness",
+        "tests/bench/harness.json",
+        "tests/checks/harness.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-vault.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-sync-plan.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-bws.md"
+      ],
+      "brief": "Implement the scenario mode of tests/differential.py on top of tests/oracle.py, with every field of the scenario format in cli-delivery, because no later package may edit the runner. That is: four role combinations on the same absolute path, --reference-only for Go in both roles, setup steps (write, remove, machine_id), data directories chosen with at, saved values such as the archive name with its time and the folder ID, checked masks, comparison of output, exit code and file tree after each step, encrypted backup archives decrypted with zipfile and compared entry by entry, and differs for documented deviations, which must really occur. Keychain cleanup with --recover, honest counts of skipped cases. The runner gets every program, also kinko, with package_checks.py program NAME. The other design documents show what scenarios need: folder-archive (Differential scenarios, Archive format), session-admin (Key stores: account name), sync-plan (Differential test), sync-run (Decisions), bws (Fake bws). Show that a changed message, a changed byte and a changed archive entry are detected. Write the two scenarios under Stale lock in cli-delivery (platforms darwin and linux, placeholder {hostname}, process ID 2147483647, and the counterpart with another host) and one with a backup archive. A file that still has the bytes of files or write gets no masks. The scenarios use every field except links, which the self-test covers with a small fake program. scripts/bench.py implements the whole case format under Benchmarks in cli-delivery, also generated files, reset and in-process programs. Everything is tested with the oracle and small fake programs, because kinko does not exist yet. Put your checks in tests/checks/harness.json and report every other change outside write_paths as an integration request.",
+      "checks": [
+        "python -B scripts/package_checks.py run harness",
+        "python -B tests/differential.py --scenarios tests/scenarios/harness --reference-only"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "session",
+      "title": "Session token and key stores",
+      "depends_on": [
+        "vault",
+        "process"
+      ],
+      "write_paths": [
+        "src/session",
+        "proofs/extracted/SessionKernel.lean",
+        "proofs/SessionKernelProofs.lean",
+        "tests/fixture/stores",
+        "tests/checks/session.json",
+        "tests/parity/session",
+        "tests/vectors/session",
+        "tests/bench/session",
+        "tests/bench/session.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement src/session with its kernel, the D-Bus client and the stores for macOS (/usr/bin/security through process.run_captured), Linux and Windows. Port T43. Lean proofs with mutants for classification and expiry. Tests use Fake_Store or an injected runner, never the real keychain. The benchmark of load_dek with the fake store is program bench_session. Known answers for token bytes and account names come from Go. Record the Linux and Windows stores as unverified unless they ran. The kernel is declared as package session_kernel. Put your checks in tests/checks/session.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-12 (mid, logic) at src/session/token.odin:60-103,267-275,300-319: Expiry cleanup observes an expired token and subsequently performs unconditional session removal. A concurrent refresh can publish a new session between those operations and have its token and wrap key revoked. Evidence: The expired_status_versus_refresh probe installed a fresh session immediately before token removal and verified that it was active. After the original expired status call completed, the fresh session was locked. storage.log exit 1. Fix: Coordinate token publication and expiry cleanup with session-specific synchronization. Revalidate the observed token under that protection before removing it or its wrap key. Preserve normal unlock independence from the vault mutation lock, legacy migration locking and expired-session cleanup before a wrong password. Add refresh-during-cleanup and unchanged-expired-token regressions.",
+      "checks": [
+        "python -B scripts/package_checks.py run session"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "archive",
+      "title": "Backup and restore",
+      "depends_on": [
+        "vault",
+        "input",
+        "harness"
+      ],
+      "write_paths": [
+        "src/archive",
+        "proofs/extracted/ArchiveKernel.lean",
+        "proofs/ArchiveKernelProofs.lean",
+        "tests/scenarios/archive",
+        "tests/bench/archive.json",
+        "tests/checks/archive.json",
+        "tests/parity/archive",
+        "tests/vectors/archive",
+        "tests/bench/archive"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement backup and restore with the ZIP reader and writer, manifest, staging and commit. Port T03, T32 to T36 except T03:353 and T35:12. Kernel with Lean proofs and mutants, the sweep over every file operation of a commit, mutated and truncated archives. Passwords, plaintext and decrypted archives live on Host.backing. Clean names with gostd.clean_slash_path. T32:59 and T32:136 open the restored vault with vault.unwrap_dek, not with a session. Exchange archives with the oracle in both directions; both commands work without the keychain. Scenarios use save, archives and, for V7, differs. The ZipCrypto benchmark is program bench_archive. src/archive is declared as package kinko_archive and its kernel as archive_kernel. Put your checks in tests/checks/archive.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-04 (high, logic) at src/archive/restore.odin:44-65,136-160: Restore checks the four vault files but accepts a residual lock/session.token. Restoring the associated backup can immediately reactivate an existing session despite reporting that the restored vault is locked. Evidence: The restore_with_residual_token probe retained the session token and fake wrap-key store while removing the vault directory. Restore printed LOCKED and session.status returned active=true. storage.log exit 1. Fix: Extend the locked target inspection to reject an existing session token, including a symlink or other unexpected object at that path. Propagate inspection failures before committing files. Preserve the existing target checks and locked-state guarantee. Add a backup and restore regression with residual session state and verify that rejection leaves the target unchanged.\n\nCheckpoint review CR-05 (high, logic) at src/archive/zip_write.odin:56-80, src/archive/zip.odin:94-106 and src/archive/backup.odin:42-65: Backup accepts entries larger than the restore reader's 64 MiB maximum. It can publish an archive, report success and issue no warning even though restore will always reject it. Evidence: A 67,108,865-byte bootstrap file produced a successful backup with empty stderr. Reading the resulting archive failed with the maximum-entry-size error. storage.log exit 1. Fix: Enforce MAX_ENTRY_SIZE on every collected entry before publishing the archive. Name the offending entry in the diagnostic and leave no successful-looking output file. Keep the reader limit, encryption, ZIP32 checks and ordinary backup compatibility. Test exact-limit and limit-plus-one bootstrap and vault entries, including successful round trips at the limit.",
+      "checks": [
+        "python -B scripts/package_checks.py run archive",
+        "python -B tests/differential.py --scenarios tests/scenarios/archive --reference-only"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "bws",
+      "title": "Provider interface and BWS provider",
+      "depends_on": [
+        "vault",
+        "process",
+        "sync-plan",
+        "harness"
+      ],
+      "write_paths": [
+        "src/provider",
+        "src/bws/config.odin",
+        "src/bws/config_file.odin",
+        "src/bws/config_file_unix.odin",
+        "src/bws/config_file_windows.odin",
+        "src/bws/url.odin",
+        "src/bws/ip.odin",
+        "src/bws/environment.odin",
+        "src/bws/client.odin",
+        "src/bws/response.odin",
+        "src/bws/redact.odin",
+        "src/bws/adapter.odin",
+        "src/bws/transport.odin",
+        "src/bws/sdk_gate.odin",
+        "src/bws/project.odin",
+        "src/bws/open.odin",
+        "src/bws/doctor.odin",
+        "src/bws/doctor_output.odin",
+        "src/bws/kernel",
+        "specs/bws_call.qnt",
+        "replay/bws_call",
+        "proofs/extracted/Transport.lean",
+        "proofs/TransportProofs.lean",
+        "tests/regression/bws_call.itf.json",
+        "tests/fake_bws",
+        "tests/fixture/fake_bws",
+        "tests/scenarios/bws",
+        "tests/bench/bws.json",
+        "tests/checks/bws.json",
+        "tests/parity/bws",
+        "tests/vectors/bws",
+        "tests/bench/bws"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-bws.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-sync-plan.md"
+      ],
+      "brief": "Implement src/provider (interface, faults, descriptor, choice of a provider, doctor types) and src/bws (configuration, URLs, private environment, client, adapter, transport gate, project, doctor, canary, DESCRIPTOR). Port T05 to T09, T64, T15:77, T15:98, T59:337, T68:16 and T68:46, and the fake bws (T54), declared under programs. Doctor_Host.random has a data pointer. The canary needs Reread too. The backing allocator owns adapter and boundary until close. Values go into argv only with both flags, version 2.0.0 and the warning. src/bws must not import src/sync/model itself and uses the aliases of src/provider. Benchmarks inside one process are program bench_bws. Transport kernel with Lean proofs, call model with replay through process.unix_runner, mutants of model and code. Never call the network service or a real bws. The kernel is declared as package transport. Put your checks in tests/checks/bws.json and report every other change outside write_paths as an integration request.\n\nCheckpoint review CR-14 (mid, logic) at src/provider/contract.odin:10-32 and src/bws/adapter.odin:30: The provider contract describes remote operations but cannot express a transfer policy forbidding local deletion. A stateless additions-and-updates-only provider cannot communicate that restriction to the shared executor. Evidence: A synthetic peer with only Read capability, no state key and no reread callback successfully executed delete-local and removed a persisted key. check.log exit 1. The migration constraints require peer transfers to prohibit deletions. No live iroh implementation was exercised. Fix: Expose a provider-neutral transfer policy that can prohibit local and remote deletions independently of transport capabilities. Keep BWS behavior and serialized Go capability names unchanged. Give the executor in CR-15 an explicit way to identify permitted effects. Test BWS and an additions-and-updates-only fixture through the public contract.\n\nCheckpoint review PF-04 (mid, performance) at src/bws/response.odin:28 (parse_response), :75 and :97 (ownership comments of decode_projects and decode_records): parse_response parses the response with the copying json_parse although the response bytes and the decoded records are owned by the same call arena (adapter.odin record_call and list_projects pass the arena of the batch as scratch to call and to the decoder). This doubles every plain value: about 21.1 MiB of the 41.88 MiB that the decode requests, and it is the reason why the direct decode peaks above Go (69.0 against 54.1 MiB in the same harness). Is it worth reopening bws while cli waits for it: the time gap is closed by PF-01 in foundation alone, and capture plus decode already peaked below Go (78.3 against 86.9 MiB in the records). So this is not a reason to hold cli back. It is one changed call and two comments without any change of the exported interface of bws; do it in the same pass as PF-05 if bws is dispatched, otherwise defer it. Evidence: Same measurements as PF-03 (both changes are needed for the effect): peak resident memory 69.00 to 47.77 MiB, Go 54.06 to 56.45 MiB; arena requests 41.88 to 20.76 MiB, allocations 1,104 to 426; decode on top of PF-01 8.73 / 11.91 to 6.68 / 10.89 ms (wall minimum / median), Go 19.79 / 34.68 (scratch logs out/final-mem.log and out/final-bws-marginal.log, exit 0). Behaviour: a dump of decode_records for List, Get, Create and Edit and of decode_projects (class, error text, every field and attribute) is byte-identical between the repository copy and the changed copy for 1,500,000 generated cases over five seeds (names in other case, with U+212A and U+017F, escaped names, duplicates, null, non-string values, rows that are not objects, missing id or revisionDate, wrong project, mutation mismatch, empty and blank responses, mutated and truncated bytes; out/final-fuzz.log, all SAME). The changed copy under AddressSanitizer with every input in a heap buffer of its exact size: 100,000 cases, same digest as the old version, exit 0. tests/parity/bws: 50 tests pass plain and with -sanitize:address. Fix: Requires PF-03. In src/bws/response.odin parse_response, replace `err := gostd.json_parse(doc, bytes, scratch)` by `err := gostd.json_parse_borrowed(doc, bytes, scratch)`, and change the two comments to `// Decoded strings borrow bytes or the document blocks in the call arena.` Nothing else changes: decode_fields still assigns member.value.text. Invariant to state at decode_records and decode_projects: bytes must stay alive and unchanged as long as the returned records or projects are used. Check each caller: adapter.odin record_call and list_projects (bytes come from call with the same arena: holds), tests/bench/bws/main.odin and tests/parity/process/benchmark/main.odin (the fixture outlives the rows: holds), tests/parity/bws (string constants: holds). Wiping is unchanged: values now exist once, in the response buffer that secret.arena_destroy wipes. The redaction of error texts does not depend on the copy. Tests to add in tests/parity/bws: decode a response held in a heap buffer of exact size inside a secret arena, use every field after the decode, then destroy the arena, under -sanitize:address; assert that a plain value aliases the response buffer and an escaped one does not. Measurement to add to tests/bench/bws: peak resident memory of decode-20000 in a fresh process. Target: below Go's 54 to 56 MiB (measured 47.8) and decode-20000 at most 0.4 times Go's median together with PF-01 (measured 0.30 to 0.31).\n\nCheckpoint review PF-05 (low, performance) at src/bws/response.odin:51-73 (decode_fields): decode_fields compares every member name with the field names through strings.equal_fold, which decodes runes and consults the case-folding tables: 29 calls per record of the fixture, 2.6 ms for 20,000 records. That is about a quarter of the decode once PF-01 is in, but only about a tenth of Go's time, so it does not close a gap. Go looks for the exact name first and folds only when that fails. Not worth reopening bws for it alone; apply it together with PF-04 if bws is dispatched. Evidence: Phase timer for the mapping loop, steady state in one process: 2.6 to 2.7 ms. Decode with wipe, 60 samples each, wall minimum / wall median in ms (scratch log out/final-bws-marginal.log, exit 0): PF-01 alone 8.73 / 11.91; PF-01 with this change 8.07 / 11.47; all changes together 5.86 / 11.92 (first run 6.86 / 9.27); Go 19.79 / 34.68. Without PF-01: 55.60 to 53.69 by minimum. Behaviour: covered by the same 1,500,000 identical decoder dumps and the AddressSanitizer run as PF-04, which include names in other case, U+212A for k, U+017F for s, escaped names and duplicate keys. Fix: In decode_fields look for an exact name first and fold only when none matches. Tested loop:\n\n\tfor member in node.members {\n\t\t// names differ under case folding, so an exact match is the only match.\n\t\tfield := -1\n\t\tfor name, i in names do if member.name == name {\n\t\t\tfield = i\n\t\t\tbreak\n\t\t}\n\t\tif field < 0 {\n\t\t\tfor name, i in names do if strings.equal_fold(member.name, name) {\n\t\t\t\tfield = i\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t\tif field < 0 || member.value.kind == .Null do continue\n\t\tif member.value.kind != .String {\n\t\t\tfield_prefix := index_text if index >= 0 else typ\n\t\t\treturn invalid_response({\"json: cannot unmarshal \", json_kind(member.value.kind), \" into Go struct field \", field_prefix, \".\", member.name, \" of type string\"}, a)\n\t\t}\n\t\tvalues[field] = member.value.text\n\t}\n\treturn {}\n\nInvariant: the names of each call differ pairwise under case folding (true for {id, name} and for the eight secret fields), so an exact match is the only fold match and the result is the same as before; keep that sentence as the comment. Duplicate keys still let the last non-null value win, null still leaves the earlier value, and the first non-string value in document order still produces the same error text. Tests to add in tests/parity/bws: one row per field with the exact name, with another case, with the Kelvin sign and the long s, with a duplicate and with null after a value. Target: mapping phase of the 20,000-record fixture below 1 ms; no ratio to Go is at stake.",
+      "checks": [
+        "python -B scripts/package_checks.py run bws",
+        "python -B tests/differential.py --scenarios tests/scenarios/bws --reference-only"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "delivery",
+      "title": "Version, release scripts and CI",
+      "depends_on": [
+        "vault"
+      ],
+      "write_paths": [
+        "scripts/build-target.sh",
+        "scripts/build-release.sh",
+        "scripts/build-homebrew-release.sh",
+        "scripts/render-homebrew-formula.sh",
+        "scripts/pack-archive.py",
+        "packaging/homebrew",
+        ".github/workflows/verify.yml",
+        "tests/errno_vectors",
+        "tests/release_scripts.py",
+        "tests/checks/delivery.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-vault.md"
+      ],
+      "brief": "Port the release and Homebrew scripts with reproducible archives, checksums and formula, the musl build with zig, and verify.yml with pinned actions, timeouts and minimal permissions (follow the secure-github-action skill). kinko has no main yet: test the scripts with tests/errno_vectors as the package argument and with small files as archive members. tests/errno_vectors compares gostd.errno_text and provokes errors through src/storage. The macOS job runs mise run test and then ODIN_CHECK_RELEASE=1 mise run verify:safety. The CI jobs call mise tasks, so they need no change when kinko is complete. Write only below .raven or a temporary directory, never dist/. Publish nothing. Put your checks in tests/checks/delivery.json and report every other change outside write_paths as an integration request. For D06, the hosted macOS test step uses KINKO_CI_ORACLE_MODE=vectors. Keep the pinned Go oracle local. The local gate passed with access to both oracle files denied. The first hosted run remains open, as do production archive and smoke checks after CLI dispatch.",
+      "checks": [
+        "python -B scripts/package_checks.py run delivery",
+        "shellcheck scripts/*.sh",
+        "python -B tests/release_scripts.py"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "admin",
+      "title": "Administration commands",
+      "depends_on": [
+        "session",
+        "input",
+        "harness"
+      ],
+      "write_paths": [
+        "src/admin",
+        "specs/session_admin.qnt",
+        "replay/session_admin",
+        "tests/regression/session_admin.itf.json",
+        "tests/vectors/zoneinfo",
+        "tests/scenarios/admin",
+        "tests/bench/admin.json",
+        "tests/checks/admin.json",
+        "tests/parity/admin",
+        "tests/vectors/admin"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement init, unlock, lock, status, doctor, migration, password change, explosion and config with admin.Host. The check for mounted folders is the value Host.mounts; tests pass a fake Mount_Guard, also for T16:86, and a nil value refuses. Passwords, Vault_Data and Config live on Host.backing. Port T02, T15, T16, T23, T25, T28 and T30 except the cases that the matrix assigns to foundation, input, bws or cli. Local time rules with the zone files. Model of session and password change with replay through the real session and admin code, with mutants; the model has constants, so use main session_ok and the mutant modules. Scenario files for the session-admin rows of cli-delivery. Put your checks in tests/checks/admin.json and report every other change outside write_paths as an integration request. Register and verify the admin handlers, the session_admin model and replay, and the admin scenarios against the accepted session package. Include cross-binary authorization in the later command scenarios. Integration follow-up: the handlers, 89 tests, session_admin model, production replay and three reference scenarios exist and pass. The prior gateway failure prevented the dedicated impl-review step. Review the existing implementation and tests in that step. The dedicated checkpoint package review passed, including 97 handler tests and session replay. Serial integration added the session publication lock to purge and verified the concurrent-publisher regression.\n\nCheckpoint review CR-01 (high, logic) at src/admin/lifecycle.odin:36-54: Initialization checks for existing vault artifacts before collecting the password and then initializes without a mutation lock. Another initializer can finish during the prompt and have its vault overwritten. Evidence: The init_while_waiting_for_input probe initialized a competing vault through the input hook. The outer init succeeded and replaced its metadata. Go main has the same ordering. storage.log exit 1. Fix: After collecting the password, acquire the mutation lock and inspect all four vault artifacts again using error-reporting filesystem operations. Refuse existing artifacts and inspection failures before writing. Hold the lock through initialization and bootstrap publication. Preserve preflight and prompt ordering. Add the competing-initializer regression and verify that every existing vault file remains unchanged.\n\nCheckpoint review CR-02 (high, logic) at src/admin/explosion.odin:23-105: Explosion and reinitialization authenticate a vault and check its mounts before confirmation. After acquiring the mutation lock they validate only the path and layout. They can delete a replacement vault or the backing storage of a newly mounted folder. Evidence: Replacing the vault immediately before lock acquisition with one using a different password resulted in successful deletion. Two independent mount probes recorded one guard call and successful purge after the simulated mount became active. storage.log and admin.log both exited 1. Fix: Retain the identity and authorization material of the authenticated metadata. Under the mutation lock, reload and compare it, reload encrypted folder configuration and repeat the mount guard before deleting wrap keys or files. Abort on any discrepancy or inspection failure. Coordinate with CR-03. Test replacement, password change and mounting during confirmation through both explosion and reinitialization. Preserve cancellation behavior and existing prompt order.\n\nCheckpoint review CR-26 (mid, maintainability) at replay/session_admin/observe.odin:88-146: The session replay adapter reports fixture setup errors, trace decoding errors and actual state divergence with the same exit status. A failed test setup can therefore satisfy a required mutant check. Evidence: The unchanged adapter replayed the fixed regression successfully with exit 0. With an unavailable temporary directory it failed before transitions, printed a replay mismatch and exited 1. The real package_checks.run(expect=\"replay\") accepted that result. native.log harness exit 0. Fix: Distinguish setup, decoding and coverage failures from observed state mismatches. Reserve exit 1 for genuine divergence and use a separate nonzero status such as 2 for infrastructure failures. Add regressions for unavailable storage and malformed traces, plus a real state mutant. Verify the existing runner rejects infrastructure failures and still accepts the genuine mismatch.\n\nCheckpoint review CR-30 (mid, maintainability) at tests/parity/admin/wiping_test.odin:13-34: The wiping test aggregates allocator activity across unlock, configuration writes, configuration reads and password change. Successful releases from one handler can hide another handler bypassing the inspected allocator. Evidence: Replacing all three h.backing uses in the isolated config implementation with context.allocator left TestAdminWipesPasswordsAndConfigOnHostBacking passing. Both original and mutant tests exited 0 with memory tracking enabled. native.log harness exit 0. Fix: Measure allocation and release activity independently around each handler. Require the expected sensitive allocations to use the inspected backing and to be wiped before release, including failure paths. Add the demonstrated allocator-bypass mutant and require the corresponding configuration check to fail.\n\nCheckpoint review CR-31 (mid, maintainability) at tests/parity/admin/app_test.odin:50-109: Three distinct Go initialization scenarios execute the identical Odin helper with an explicit data directory, disabled preflight and failing store. This loses successful default preflight, implicit-directory behavior and the precise no-NOTICE assertion. Evidence: Compared the three wrappers with Go main app_test.go:243,328,462. A private mutant refusing every implicit directory or default or required preflight still passed all three Odin tests. source.log and init.log exited 0. Fix: Parameterize the admin fixture locally with directory explicitness, preflight mode and store availability. Restore the original working-store implicit-directory case, working-store explicit-directory bootstrap case and failing-store preflight-off case. Assert absence of NOTICE when creating a new bootstrap configuration. Require the demonstrated mutant to fail.",
+      "checks": [
+        "python -B scripts/package_checks.py run admin",
+        "python -B tests/differential.py --scenarios tests/scenarios/admin --reference-only"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "folder",
+      "title": "Encrypted folders",
+      "depends_on": [
+        "session",
+        "input",
+        "process",
+        "harness"
+      ],
+      "write_paths": [
+        "src/folder",
+        "specs/folder_lifecycle.qnt",
+        "replay/folder_lifecycle",
+        "tests/regression/folder_lifecycle.itf.json",
+        "tests/fixture/folders",
+        "tests/folder_owner",
+        "tests/hdiutil",
+        "tests/scenarios/folder",
+        "tests/checks/folder.json",
+        "tests/parity/folder",
+        "tests/vectors/folder"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement folder records, storage, .gitignore handling, lifecycle, macOS backend and the unsupported backend of other platforms, and ensure_none_mounted for admin. Port T17 to T21 except T21:772 and T21:942. Passwords, configuration and child output live on Host.backing. Model with replay on the real handlers, with mutants. The image test mounts only images it created below a temporary directory and always detaches them. Scenario files for records without mounting. Put your checks in tests/checks/folder.json and report every other change outside write_paths as an integration request. Register the missing folder package, model, replay and scenarios. Provide the mount guard for CLI composition and verify the archived folder record and omitted storage round trip.\n\nCheckpoint review CR-03 (high, logic) at src/folder/hold.odin:20-72 and src/folder/lifecycle.odin:87-99: Folder attachment uses only the per-folder lifecycle lock. A mount can begin after the final purge guard check while another operation holds the vault mutation lock. Evidence: A new probe acquired the vault mutation lock and successfully opened a folder through the fake backend while retaining that lock. races.log exit 1. The independent purge probes in storage.log and admin.log also exited 1. Fix: Coordinate attachment with the mutation lock using the established mutation-before-lifecycle lock order. Load and validate current folder state within that protected interval and retain protection through attachment. Release both locks before waiting for the foreground owner to exit. Test attempted attachment during purge and completed attachment during confirmation alongside CR-02.\n\nCheckpoint review CR-06 (high, logic) at src/folder/hold.odin:39-78,104-116 and src/folder/lifecycle.odin:133-157: A folder hold remembers only whether it created the mountpoint. Cleanup removes whatever subsequently occupies that pathname, including an unrelated regular file. Evidence: The retired_mountpoint probe opened a folder, detached it separately, replaced its mountpoint with a regular file and closed the original hold. Cleanup deleted the replacement. storage.log exit 1. Fix: Record the created directory's filesystem identity in the hold and failed-open cleanup state. Remove only the same empty directory using the directory-only operation from CR-07. Preserve replacement files, symlinks, foreign directories and pre-existing mountpoints. Test each replacement after independent detach and during failed attachment.\n\nCheckpoint review CR-08 (high, logic) at src/folder/gitignore.odin:109-145: Gitignore rollback validates the file and subsequently truncates or removes it. Another writer can append data after validation and lose that data during rollback, violating the documented V12 guarantee. Evidence: A concurrent append injected at Truncate was discarded and the original five-byte file remained. A second probe appended to a newly created file at Remove and the entire file disappeared. storage.log and races.log both exited 1. Fix: Make rollback preserve unrelated bytes even when another writer changes the file at the final destructive operation. Where exclusive ownership cannot be guaranteed, retain the file and report that cleanup is needed. Preserve successful append behavior and existing concurrent-edit diagnostics. Add deterministic regressions at both Truncate and Remove, including partial-write failures.",
+      "checks": [
+        "python -B scripts/package_checks.py run folder",
+        "python -B tests/differential.py --scenarios tests/scenarios/folder --reference-only"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "secrets-shell",
+      "title": "Secret commands, export, import, direnv, hook and exec",
+      "depends_on": [
+        "session",
+        "input",
+        "process",
+        "shell-codec",
+        "harness"
+      ],
+      "write_paths": [
+        "src/secrets/scope.odin",
+        "src/secrets/validate.odin",
+        "src/secrets/mutation.odin",
+        "src/secrets/copy.odin",
+        "src/secrets/move.odin",
+        "src/secrets/display.odin",
+        "src/secrets/profile.odin",
+        "src/secrets/prune.odin",
+        "src/shell/import_export.odin",
+        "src/shell/direnv.odin",
+        "src/shell/hook.odin",
+        "src/shell/exec.odin",
+        "tests/scenarios/secrets-shell",
+        "tests/bench/secrets-shell.json",
+        "tests/checks/secrets-shell.json",
+        "tests/parity/secrets-shell",
+        "tests/vectors/secrets-shell"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-secrets-shell.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement the handlers of src/secrets and src/shell with the Host and option structs of the contract. Port T13, T14, T22, T26, T29, T37 to T39, T41, T42 and T44 except the cases that the matrix assigns to shell-codec or cli, among them T37:55, T42:502, T42:519, T44:183 and T44:211. List child_helper under uses. hook enter runs with force and without a prompt. Include the interleaving tests for delete and move, allocation failures without a partial save, and a scan of all output for fixture values. exec passes selected values only through process.child_env. Scenario files for all leaves. Put your checks in tests/checks/secrets-shell.json and report every other change outside write_paths as an integration request. Register the missing handlers and command scenarios using the accepted codecs, session package and process package.\n\nCheckpoint review CR-20 (mid, performance) at src/secrets/scope.odin:109-125: Secret command handlers pass a non-reclaiming arena to the entire vault codec. Temporary documents, ciphertext buffers, map growth allocations and intermediate representations survive until close_vault. Evidence: For the same 100,000-entry encrypted fixture, Odin's handler allocator reached 122.53 MiB median peak RSS versus 66.02 MiB with the reclaiming backing allocator. Go load reached 19.28 MiB. The repeated timing comparison was noisy and did not independently establish a handler latency regression. perf.log and last.log exited 0. Fix: Use reclaimable storage for codec temporaries where explicit wiping is guaranteed, or separate temporary codec storage from retained command secret data. Keep the command arena for consumers requiring it. Test success and failure with wiping instrumentation. Benchmark the actual handler allocator configuration and target peak RSS within 15 percent of the reclaiming Odin codec path, approximately 76 MiB before CR-18.",
+      "checks": [
+        "python -B scripts/package_checks.py run secrets-shell",
+        "python -B tests/differential.py --scenarios tests/scenarios/secrets-shell --reference-only"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "sync-run",
+      "title": "Sync execution and maintenance",
+      "depends_on": [
+        "session",
+        "input",
+        "bws",
+        "sync-plan",
+        "harness"
+      ],
+      "write_paths": [
+        "src/sync/run",
+        "specs/sync_run.qnt",
+        "specs/extracted/sync_durable.qnt",
+        "replay/sync_run",
+        "proofs/extracted/SyncDurable.lean",
+        "proofs/SyncDurable.lean",
+        "tests/regression/sync_run",
+        "tests/fixture/sync_engine",
+        "tests/scenarios/sync-run",
+        "tests/bench/sync-run.json",
+        "tests/checks/sync-run.json",
+        "tests/parity/sync-run",
+        "tests/vectors/sync-run"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-sync-plan.md",
+        "design-docs/specs/design-odin-bws.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Implement the handlers of the seven sync leaves with run.Host, collect_local, the locked snapshot, executor with checkpoints and resume, retries, progress, results, bootstrap, reconcile, metadata upgrade, reset and prune. Port T45 to T47, T50, T51, T53, T55 to T59, T65 to T68 except T55:157, T59:337, T68:16 and T68:46, and T61:286, T62:72, T62:98, T62:111, T63:78, T72:29, T72:91. Tests at level Command call the handler; they may import bws.DESCRIPTOR and list fake_bws under uses. The engine knows only provider and model.Format; no provider name occurs in it. Durable kernel with Lean proofs, model with replay through execute, crash at every step, mutants of both kernels and of the executor. Scenario files also for the dry runs of sync-plan, with the fake bws. Set the machine ID after init, and state every documented deviation in differs with its number. No vendor term in src/sync, also not in comments, see Repository policy in the contract. Do not build anything for iroh. Put your checks in tests/checks/sync-run.json and report every other change outside write_paths as an integration request. Register the missing executor, replay and fixtures against the accepted provider boundary. Verify the existing BWS planner with the fake executable and exercise the peer-shaped provider independently of BWS.\n\nCheckpoint review CR-10 (high, logic) at src/sync/run/prune.odin:37-60,145-169 and src/sync/run/baseline.odin:11-22: A completed checkpoint can supply automatic deletion proof for an ignored remote-only record. Merely observing a record during push can make it eligible for a later prune without explicit acknowledgement. Evidence: IgnoredPrune completed a push containing one matched and one ignored remote record. Reloaded state had only one baseline and owner, yet automatic prune selected the ignored record using the completed-checkpoint reason. The probe stopped before deletion. check.log exit 1. Fix: Accept checkpoint-derived proof only for actions that establish legitimate synchronization or ownership of that specific record. Exclude ignored, skipped and retained actions. Preserve independently valid baseline and ownership proofs, revision checks and explicit immutable-ID acknowledgement. Test mixed matched and ignored pushes, keep-policy actions and positive automatic-prune cases.\n\nCheckpoint review CR-11 (high, performance) at src/sync/run/executor.odin:143-145,174-180, src/sync/run/resume.odin:104-126 and src/sync/run/snapshot.odin:89-105: Each confirmed mutation serializes the cumulative checkpoint into the command-lifetime arena. Temporary maps, encoded actions and previous checkpoint strings accumulate quadratically and can exhaust memory during large pushes. Evidence: At 40, 80 and 160 creates, optimized Odin peak RSS was 15.95, 42.77 and 148.50 MiB. Go used 13.09, 14.80 and 14.20 MiB. Resetting independent Odin serialization scratch after each write reduced RSS to 7.02, 7.48 and 8.53 MiB. All variants had identical final hashes and cumulative byte counts. The 160-action state was 260,257 bytes. perf.log and last.log exited 0. A separate allocation probe measured 96,166,905 retained bytes at 128 actions in check.log, which exited 1 from unrelated logic assertions. Fix: Give each save_edit invocation independent short-lived scratch storage for formatting, temporary maps and save preparation. Copy escaping errors or retained values to their proper owner before releasing scratch. Preserve every checkpoint write, atomic replacement, fsync and resume boundary. Benchmark 40, 80 and 160 mutations with identical hashes. Target at most 16 MiB peak RSS at 160 and approximately linear retained-memory growth.\n\nCheckpoint review CR-15 (mid, logic) at src/sync/run/direction.odin:79-103, src/sync/run/preflight.odin:15-25,188-195 and src/sync/run/executor.odin:192-201: Resolved actions are checked only against remote capabilities. An explicit delete-local resolution needs Read and can delete a local key during a stateless transfer. Evidence: StatelessDelete resolved a divergent peer pull with delete-local under the default deletion policy. Execution succeeded and reloading confirmed removal. The resulting action required only Read. check.log exit 1. Fix: Apply the transfer policy from CR-14 after conflict resolution and deletion policy processing, before preview, and again at executor preflight. Reject forbidden effects before any local or remote mutation. Cover delete-local, delete-remote, dry-run and direct executor entry, while retaining BWS deletion semantics and permitted peer additions and updates.\n\nCheckpoint review CR-23 (mid, performance) at src/sync/run/prune.odin:17-21,37-60,68-85,145-164: Prune proof construction scans the baseline slice for every owner and checkpoint confirmation. Empty-scope selection and candidate revision checks also perform repeated owner searches. Evidence: For 5,000, 10,000 and 20,000 matching owners and baselines, Odin proof construction took 12.38, 43.29 and 129.54 ms. Go took 2.33, 5.12 and 11.36 ms. Proof counts matched. The additional nested searches were confirmed in source. perf.log exit 0. Fix: Build reusable baseline and ownership indexes once per plan, preserving stored-key versus computed-identity handling, revision checks and the corrected proof eligibility from CR-10. Benchmark owners, completed confirmations and empty path scopes. Target at most 25 ms for 20,000 matching records and less than threefold growth when doubling input.\n\nCheckpoint review CR-25 (mid, performance) at src/sync/run/direction.odin:65-76: Push and pull decode stored state for notices and checkpoint handling, then cause the planner to decode the same document again. Evidence: Instrumented dry-run handlers recorded two read_state calls for both push and pull. direction.log exit 1. On 5,000 entries the repeated Odin read consumed another 21.55 ms after a 17.16 ms first read. Go's single typed decode took 51.47 ms. perf.log exit 0. Fix: Pass the already decoded state to the planning API introduced by CR-24. Preserve notice ordering, checkpoint selection, conflict handling, legacy state behavior and stateless providers. Require one typed decode for each push and pull, including dry-run, and identical plans and persisted state. Eliminate the second-read time and allocations.\n\nCheckpoint review CR-28 (mid, maintainability) at replay/sync_run/main.odin:295-311 and tests/checks/sync-run.json: Sync replay verifies stored state and intermediate transitions but can accept an executor returning failure after a modeled successful finish. Evidence: An isolated mutant returned Failed.Run and an explicit error after successfully saving the completed checkpoint. It passed all four fixed traces, including local-vault-before-finish ending in Do_Finish. Original and mutant replay both exited 0. sync_fixed.log harness exit 0. Fix: When a consumed transition represents a successful Do_Finish, require a successful returned Outcome and empty error. Retain distinct handling for modeled crashes, refusals, injected failures and truncated traces. Register the completion-error mutant and verify that it fails the existing successful-finish regression.",
+      "checks": [
+        "python -B scripts/package_checks.py run sync-run",
+        "python -B tests/differential.py --scenarios tests/scenarios/sync-run --reference-only"
+      ],
+      "status": "accepted",
+      "reopened": true
+    },
+    {
+      "id": "cli",
+      "title": "Dispatcher, services and main program",
+      "depends_on": [
+        "cli-parser",
+        "admin",
+        "folder",
+        "archive",
+        "secrets-shell",
+        "sync-run",
+        "bws",
+        "harness"
+      ],
+      "write_paths": [
+        "src/main.odin",
+        "src/cli/options.odin",
+        "src/cli/dispatch.odin",
+        "src/cli/hook.odin",
+        "src/cli/doctor.odin",
+        "src/cli/sync.odin",
+        "src/cli/providers.odin",
+        "src/cli/services.odin",
+        "tests/scenarios/cli",
+        "tests/bench/cli.json",
+        "tests/checks/cli.json",
+        "tests/parity/cli",
+        "tests/vectors/cli"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-bws.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-secrets-shell.md",
+        "design-docs/specs/design-odin-folder-archive.md"
+      ],
+      "brief": "Connect everything: finalize and preflight, the exhaustive command switch, forwarding tables of sync and doctor, provider table, Services, main with the one OS_Store and its cleanup before exit. The mount check of admin is folder.load_records with ensure_none_mounted. A provider without doctor counts as unknown in doctor mode; push and pull leave the check of --provider to the handler. Services.backing is the heap and goes into every Host. Port T01, T10 to T12, T48 and all other cases that go through cli.run or test the parsing of arguments, as the matrix lists them (since the contract review also T21:772, T37:55, T42:502, T42:519, T44:183, T44:211 and T55:157), and the provider choice tests with a synthetic second row. Through public dispatch, verify that offline status and reset accept a flag owned by the second row when --provider is omitted, and return exit 11 for that flag when the selected provider does not own it. Run every scenario directory in all four role combinations and fix what differs in the package that owns it through integration requests. A difference is accepted only with a number from a design table in differs. Keychain scenarios run one at a time with the real HOME and delete their items. Declare the program kinko (package src). Put your checks in tests/checks/cli.json and report every other change outside write_paths as an integration request. The current build exits with unknown program kinko. Register the production executable and verify parser-to-handler dispatch, provider selection, and the archive and BWS scenarios in all four role combinations. Verify the archive V7 stderr difference through real dispatch. Keep the D06 vector mode working when adding CLI gates to the hosted test step. Retain every live four-role comparison in the local gate and report hosted omissions. Checkpoint integration accepted the domain packages. The dispatcher, composition, production executable registration and dedicated CLI review are the remaining prerequisites for the candidate build and four-role scenarios. Include the new numbered deviations when testing affected commands through public dispatch.\n\nIntegration handoff: implement and register the production kinko executable and dispatcher; four-role scenarios and integrated CLI tests are blocked until registration. Compose the accepted handlers and provider table on macOS and Linux only. Apply the 2026-12-28 platform decision instead of the original Windows requirements.",
+      "checks": [
+        "python -B scripts/package_checks.py run cli",
+        "mise run build",
+        "python -B tests/differential.py --scenarios tests/scenarios",
+        "python -B tests/cli_differential.py --seed 11 --cases 1800"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "acceptance",
+      "title": "End-to-end checks, documents and removal of samples",
+      "depends_on": [
+        "cli",
+        "delivery"
+      ],
+      "write_paths": [
+        "README.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "mise.toml",
+        "scripts/dev-e2e.sh",
+        "tests/repository_policy.py",
+        "tests/policy_cases",
+        "design-docs/specs/command.md",
+        "design-docs/specs/architecture.md",
+        "design-docs/specs/notes.md",
+        "design-docs/specs/design-bws-sync.md",
+        ".agents/skills/release-workflow",
+        ".agents/skills/impl-plan",
+        ".agents/skills/homebrew-release",
+        ".agents/skills/kinko-secret-ops",
+        ".agents/skills/raven-ir",
+        ".agents/skills/raven-lean",
+        ".agents/skills/raven-quint",
+        ".agents/skills/odin-package-design/SKILL.md",
+        ".agents/agents",
+        ".codex/skills",
+        "impl-plans/README.md",
+        "packaging/homebrew/README.md",
+        "counter",
+        "examples/counter_declarative",
+        "examples/fixed_arrays",
+        "examples/kv_lease",
+        "examples/lean_exports",
+        "replay/main.odin",
+        "lean-odin/lean.odin",
+        "proofs/Verified.lean",
+        "specs/counter.qnt",
+        "specs/kv_lease.qnt",
+        "specs/itf_showcase.qnt",
+        "tests/negative.py",
+        "tests/stage2_itf.py",
+        "tests/stage3_quint_connect.py",
+        "tests/tamper_kv.py",
+        "tests/codegen_negative",
+        "tests/itf",
+        "tests/parity_native",
+        "tests/regression/counter_cap_mutant.itf.json",
+        "tests/regression/gate_arming_overflow.itf.json",
+        "tests/regression/gate_no_fault_latch.itf.json",
+        "tests/regression/gate_open_above_threshold.itf.json",
+        "tests/regression/kv_keep_expired_mutant.itf.json",
+        "tests/regression/rate_limiter_lean_mutant.itf.json",
+        "tests/regression/rate_limiter_odin_mutant.itf.json",
+        "tests/regression/rate_limiter_quint_mutant.itf.json",
+        "tests/checks/acceptance.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Port scripts/dev-e2e.sh with its 15 scenarios. Update all active documents and skills from Go to Odin (D10), with the notes of the area designs on sync reset before the first push, and TLS, and extend the policy test to these files. Remove the samples of the scaffold and their tests, after showing which kinko check replaces each. Keep examples/gate_controller, which the build of raven-ir imports, tests/_port_base_common.py, which the kept tests/test_harness_timeout.py imports, and every trace in tests/regression that a kinko package added; only the eight listed traces of the scaffold go. In the raven and odin-package-design skills, replace references to removed samples by files of kinko. Build all release and Homebrew archives into .raven, check contents, checksums, version and repeatability. Run the full checks, the release check (ODIN_CHECK_RELEASE=1 mise run verify:safety, which builds and runs all programs and tests with -o:speed), all scenarios and the benchmarks, and record platform evidence for D02 and D03, with separate entries for native execution and type-checking. Run the foundation parity and platform stream tests natively on Linux amd64 and arm64 and record the results. Leave dist/ alone, install and publish nothing. Put your checks in tests/checks/acceptance.json and report every other change outside write_paths as an integration request. Run the integrated wave-2 parity suites natively on Linux amd64 and arm64. Record password descriptor and terminal behavior, subprocess status and descriptor cleanup, and filesystem locking and atomic replacement. Run the candidate startup and KDF cases in tests/bench/vault.json. Repeat the vault codec benchmark against a fresh Go baseline with matched fixtures and machine load. Investigate the large-vault gap in JSON and Base64 processing and the two save passes while preserving wire bytes and wiping. Run the native Linux Secret Service and supported-platform archive filesystem checks. Repeat the archive and BWS command benchmarks with the candidate. Investigate the BWS list JSON and endpoint identity costs using a freshly matched Go baseline and preserve response validation and secret wiping. For sync-run, use the fixture startup measurement and the verified 10,000-entry reference cases. Record matched candidate timings, provider call counts and config write counts once public CLI dispatch is available. Checkpoint package reviews met the shared codec, vault, subprocess and checkpoint performance targets. Repeat the measurements on a quiet host alongside the actual candidate timings. The quick Go reference sync sweep and separate fake startup case passed.\n\nIntegration handoff: final release and native runtime verification targets macOS amd64/arm64 and Linux amd64/arm64. Include the end of Windows support in the Odin release notes. Production version smoke and all 24 four-role scenarios passed on Darwin arm64. Finish the dev end-to-end script, scaffold cleanup, user documentation, comparative command benchmarks and production archive and Homebrew verification. Record native results for Darwin amd64 and both Linux targets. The first hosted CI run awaits publication.",
+      "checks": [
+        "python -B scripts/package_checks.py run acceptance",
+        "mise run test",
+        "ODIN_CHECK_RELEASE=1 mise run verify:safety",
+        "bash scripts/dev-e2e.sh",
+        "python -B tests/differential.py --scenarios tests/scenarios",
+        "mise run bench"
+      ],
+      "status": "pending"
+    }
+  ]
+}

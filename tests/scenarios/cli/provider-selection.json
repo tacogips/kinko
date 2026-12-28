@@ -1,0 +1,24 @@
+{
+  "name": "cli-provider-selection",
+  "platforms": ["darwin", "linux"],
+  "secrets": ["cli-selection-fixture-password"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "cli-selection-fixture-password\ncli-selection-fixture-password\n", "exit": 0},
+    {"machine_id": "0000000000000001"},
+    {"by": "a", "args": ["sync", "push", "--dry-run"], "stdin": "cli-selection-fixture-password\n", "exit": 11,
+      "differs": [{
+        "reason": "bws 1",
+        "stderr": "Re-enter password: No sync provider selected. Use --provider or set sync.provider; choices: bws.\n"
+      }]},
+    {"by": "b", "args": ["sync", "status", "--online"], "stdin": "cli-selection-fixture-password\n", "exit": 11,
+      "differs": [{
+        "reason": "bws 1",
+        "stderr": "Re-enter password: No sync provider selected. Use --provider or set sync.provider; choices: bws.\n"
+      }]},
+    {"by": "a", "args": ["sync", "status", "--online", "--provider=other"], "exit": 11},
+    {"by": "b", "args": ["sync", "reset", "--provider=other"], "exit": 11},
+    {"by": "a", "args": ["sync", "status", "--json"], "stdin": "cli-selection-fixture-password\n", "exit": 0},
+    {"by": "b", "args": ["sync", "reset", "--json"], "stdin": "cli-selection-fixture-password\n", "exit": 0}
+  ]
+}

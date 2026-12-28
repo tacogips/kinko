@@ -1,0 +1,368 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "source": "specs/sync_plan.qnt",
+    "status": "ok",
+    "description": "After remote edits create and remove a record, a plain push on the empty snapshot performs no deletion."
+  },
+  "vars": [
+    "agreed",
+    "bad",
+    "base",
+    "clock",
+    "deleted",
+    "here",
+    "last",
+    "owner",
+    "quiet",
+    "syncs",
+    "target",
+    "there"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "agreed": {
+        "#bigint": "0"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "clock": {
+        "#bigint": "0"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "0"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "init",
+        "side": {
+          "tag": "Side_Remote",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "0"
+      },
+      "target": {
+        "tag": "Side_Remote",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "agreed": {
+        "#bigint": "0"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "clock": {
+        "#bigint": "1"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "0"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "edit_there",
+        "side": {
+          "tag": "Side_Remote",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "1"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "0"
+      },
+      "target": {
+        "tag": "Side_Remote",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "1"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "agreed": {
+        "#bigint": "0"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "clock": {
+        "#bigint": "2"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "0"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "edit_there",
+        "side": {
+          "tag": "Side_Remote",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "0"
+      },
+      "target": {
+        "tag": "Side_Remote",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "agreed": {
+        "#bigint": "0"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "clock": {
+        "#bigint": "2"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "0"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "sync",
+        "side": {
+          "tag": "Side_Remote",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "quiet": true,
+      "syncs": {
+        "#bigint": "1"
+      },
+      "target": {
+        "tag": "Side_Remote",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      }
+    }
+  ]
+}

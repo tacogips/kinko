@@ -1,0 +1,107 @@
+{
+  "name": "bws-command-preflight",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": false,
+  "secrets": [
+    "bws-fixture-password",
+    "fixture-kinko-token",
+    "fixture-parent-token"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "KINKO_BWS_BIN": "{root}/bin/stub-success",
+    "KINKO_BWS_CONFIG_FILE": "{root}/bin/config",
+    "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+    "BWS_ACCESS_TOKEN": "fixture-parent-token",
+    "PARENT_ONLY_MARKER": "fixture-parent-only"
+  },
+  "links": {
+    "bin/stub-success": "fake_bws"
+  },
+  "files": {
+    "bin/config": "[default]\nserver_base=https://vault.example.invalid/\n",
+    "bin/mode": "empty_token=version\n"
+  },
+  "steps": [
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--bws-transport=cli-legacy"
+      ],
+      "stdin": "",
+      "exit": 11
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "pull",
+        "--provider=bws",
+        "--bws-transport=unexpected"
+      ],
+      "stdin": "",
+      "exit": 11
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=unsupported"
+      ],
+      "stdin": "",
+      "exit": 11
+    },
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "stdin": "bws-fixture-password\nbws-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--dry-run"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 11,
+      "env": {
+        "KINKO_BWS_ACCESS_TOKEN": ""
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "status",
+        "--provider=bws",
+        "--online"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 1
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 1,
+      "env": {
+        "KINKO_BWS_SERVER_URL": "http://insecure.example.invalid"
+      }
+    }
+  ]
+}

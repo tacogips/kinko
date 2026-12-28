@@ -1,6 +1,6 @@
 {
   "id": "design",
-  "description": "Opus 5.6 designs the iteration scope or resolves design findings.",
+  "description": "Opus 5.6 designs one area; areas run in parallel.",
   "executionBackend": "claude-code-agent",
   "model": "claude-opus-5-6",
   "modelFreeze": true,
@@ -9,7 +9,7 @@
   "promptTemplateFile": "prompts/design.md",
   "variables": {},
   "output": {
-    "description": "Opus 5.6 designs the iteration scope or resolves design findings.",
+    "description": "Opus 5.6 designs one area; areas run in parallel.",
     "jsonSchema": {
       "type": "object",
       "properties": {

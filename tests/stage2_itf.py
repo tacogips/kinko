@@ -19,10 +19,13 @@ REJECTS = [
 
 def run() -> None:
     with Harness("stage2") as h:
-        h.run(["odin", "test", "quint-odin", f"-out:{h.path('itf_test')}"])
+        h.run([
+            "odin", "test", "quint-odin", "-vet", "-o:none",
+            "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", f"-out:{h.path('itf_test')}",
+        ])
 
         check = h.path("itf_check")
-        h.run(["odin", "build", "tests/itf", f"-out:{check}"])
+        h.run(["odin", "build", "tests/itf", "-o:none", f"-out:{check}"])
         h.run(
             [
                 "quint", "run", "specs/itf_showcase.qnt", "--backend", "rust",

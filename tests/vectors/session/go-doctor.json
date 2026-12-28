@@ -1,0 +1,30 @@
+{
+  "missing": {
+    "stdout": "OK session-key-source: vault metadata uses random session key material.\nOK session-token: no corrupt active session diagnostics.\n",
+    "stderr": ""
+  },
+  "unreadable": {
+    "stdout": "WARNING session-token: session token could not be read: read {root}/data/lock/session.token: is a directory\n",
+    "stderr": ""
+  },
+  "json": {
+    "stdout": "WARNING session-token: session token is not valid JSON.\n",
+    "stderr": ""
+  },
+  "payload-base64": {
+    "stdout": "WARNING session-token: session token payload is not valid base64.\n",
+    "stderr": ""
+  },
+  "signature-base64": {
+    "stdout": "WARNING session-token: session token signature is not valid base64.\n",
+    "stderr": ""
+  },
+  "signature": {
+    "stdout": "WARNING session-token: session token signature does not match current metadata.\n",
+    "stderr": ""
+  },
+  "signed-expired": {
+    "stdout": "OK session-key-source: vault metadata uses random session key material.\nOK session-token: no corrupt active session diagnostics.\n",
+    "stderr": ""
+  }
+}

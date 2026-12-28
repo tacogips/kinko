@@ -1,0 +1,43 @@
+{
+  "id": "admin",
+  "check": ["src/admin", "replay/session_admin"],
+  "programs": [{"name": "session_admin", "package": "replay/session_admin"}],
+  "tests": [{"package": "tests/parity/admin", "sanitize": ["address", "thread"]}],
+  "quint": [{
+    "spec": "specs/session_admin.qnt",
+    "main": "session_ok",
+    "step": "short_step",
+    "invariant": "safe",
+    "tests": ["session_regression"],
+    "witnesses": ["never_authorized_after_change", "never_expired_live", "never_orphan", "never_unknown"],
+    "mutants": [
+      {"main": "mutant_expiry", "breaks": "inside_deadline"},
+      {"main": "mutant_rotate", "breaks": "current_password_only"},
+      {"main": "mutant_go_sync", "breaks": "honest_change"},
+      {"main": "mutant_relock", "breaks": "failed_refresh_locks"}
+    ]
+  }],
+  "replay": [{
+    "spec": "specs/session_admin.qnt",
+    "main": "session_ok",
+    "adapter": "replay/session_admin",
+    "coverage": "sharded",
+    "invariant": "safe",
+    "steps": 6,
+    "traces": 12,
+    "seed": 42,
+    "fixed": ["tests/regression/session_admin.itf.json"],
+    "mutants": [
+      {"file": "src/session/kernel/kernel.odin", "find": "if now < expires_at", "replace": "if now <= expires_at"},
+      {"file": "src/admin/password_change.odin", "find": "err = update_session_keys(h, &updated, &dek)", "replace": "err = {}"},
+      {"file": "src/admin/password_change.odin", "find": "if outcome == .Not_Replaced do return diagnostic(13, failed, err)", "replace": "if outcome != .Replaced do return diagnostic(13, failed, err)"},
+      {"file": "src/admin/lifecycle.odin", "find": "err = session.lock(h.env, dir, &rt.stderr)", "replace": "err = {}"},
+      {"file": "src/admin/lifecycle.odin", "find": "return session.lock(h.env, h.rt.opts.data_dir, &h.rt.stderr)", "replace": "return {}"}
+    ]
+  }],
+  "scripts": [
+    ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/admin", "replay/session_admin", "tests/parity/admin"],
+    ["bin/raven", "builds", "run", "--", "python", "-B", "tests/parity/admin/check_regressions.py"],
+    ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/admin", "--reference-only"]
+  ]
+}

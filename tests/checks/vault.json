@@ -1,0 +1,154 @@
+{
+  "id": "vault",
+  "check": [
+    "src/storage",
+    "src/vault/kernel",
+    "src/vault",
+    "tests/fixture/vaults",
+    "tests/parity/vault/peer",
+    "tests/bench/vault"
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/vault",
+      "sanitize": [
+        "address",
+        "thread"
+      ],
+      "threads": 1
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/vault/kernel",
+      "extracted": "proofs/extracted/VaultKernel.lean",
+      "proof": "proofs/VaultKernelProofs.lean",
+      "mutants": [
+        {
+          "find": " || memory > 1048576",
+          "replace": "",
+          "theorem": "accepted_iff"
+        },
+        {
+          "find": "if memory < 8 * u32(threads) do return .Memory_Below_Lanes",
+          "replace": "if memory < 8 * u32(threads) && memory >= 8 * u32(threads) do return .Memory_Below_Lanes",
+          "theorem": "accepted_iff"
+        }
+      ]
+    }
+  ],
+  "quint": [
+    {
+      "spec": "specs/vault_lock.qnt",
+      "invariant": "safe",
+      "tests": [
+        "vault_lock"
+      ],
+      "witnesses": [
+        "never_taken_over",
+        "never_orphan_conflict",
+        "never_failed_takeover"
+      ],
+      "mutants": [
+        {
+          "find": "pure val recheck = true",
+          "replace": "pure val recheck = false",
+          "breaks": "one_owner"
+        },
+        {
+          "find": "pure val serializeTakeover = true",
+          "replace": "pure val serializeTakeover = false",
+          "breaks": "one_owner"
+        },
+        {
+          "find": "pure val cleanFailedTakeover = true",
+          "replace": "pure val cleanFailedTakeover = false",
+          "breaks": "no_leftovers"
+        }
+      ]
+    },
+    {
+      "spec": "specs/vault_replace.qnt",
+      "invariant": "safe",
+      "tests": [
+        "vault_replace"
+      ],
+      "witnesses": [
+        "never_unsynced"
+      ],
+      "mutants": [
+        {
+          "find": "pure val syncFile = true",
+          "replace": "pure val syncFile = false",
+          "breaks": "whole"
+        },
+        {
+          "find": "pure val syncDirectory = true",
+          "replace": "pure val syncDirectory = false",
+          "breaks": "honest"
+        }
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "spec": "specs/vault_lock.qnt",
+      "invariant": "safe",
+      "adapter": "replay/vault_lock",
+      "coverage": "sharded",
+      "traces": 1000,
+      "steps": 35,
+      "fixed": [
+        "tests/regression/vault_lock.itf.json"
+      ],
+      "mutants": [
+        {
+          "file": "src/storage/lock.odin",
+          "find": "op.phase = .Recheck",
+          "replace": "op.phase = .Remove"
+        }
+      ]
+    },
+    {
+      "spec": "specs/vault_replace.qnt",
+      "invariant": "safe",
+      "adapter": "replay/vault_replace",
+      "coverage": "sharded",
+      "traces": 1000,
+      "steps": 20,
+      "fixed": [
+        "tests/regression/vault_replace.itf.json",
+        "tests/parity/vault/replace_done.itf.json"
+      ],
+      "mutants": [
+        {
+          "file": "src/storage/replace.odin",
+          "find": "op.phase = .Sync_Dir",
+          "replace": "op.phase = .Done"
+        },
+        {
+          "file": "src/storage/replace.odin",
+          "find": "if err.kind == .None do op.outcome, op.phase = .Replaced, .Done",
+          "replace": "if err.kind == .None do op.outcome, op.phase = .Replaced_Unsynced, .Done"
+        }
+      ]
+    }
+  ],
+  "programs": [
+    {
+      "package": "tests/parity/vault/peer",
+      "name": "vault_peer"
+    },
+    {
+      "package": "tests/bench/vault",
+      "name": "bench_vault"
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/parity/vault/test_oracle_exchange.py"
+    ]
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "id": "contract-review",
+  "description": "Neon reviews how areas and packages fit together.",
+  "executionBackend": "antigravity-agent",
+  "model": "gemini-4-neon",
+  "modelFreeze": true,
+  "agentSandbox": "read-only",
+  "effort": "high",
+  "promptTemplateFile": "prompts/contract-review.md",
+  "variables": {},
+  "output": {
+    "description": "Neon reviews how areas and packages fit together.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "needs_revision": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "mid",
+                  "low"
+                ]
+              },
+              "location": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "severity",
+              "location",
+              "problem",
+              "fix"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "needs_revision",
+        "summary",
+        "findings"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

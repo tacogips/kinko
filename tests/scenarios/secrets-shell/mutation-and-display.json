@@ -1,0 +1,224 @@
+{
+  "name": "mutation-and-display",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": true,
+  "secrets": [
+    "secret-shell-fixture-password",
+    "fixture-shell-value",
+    "fixture-shell-value-other",
+    "fixture-shell-initial-value",
+    "fixture-shell-shared-value",
+    "fixture-shell-wrong-password"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\nsecret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "unlock",
+        "--permanent"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "set",
+        "Z=fixture-shell-value",
+        "A=fixture-shell-initial-value",
+        "A=fixture-shell-value-other",
+        "--profile",
+        "z",
+        "--path",
+        "{root}/first"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "set-key",
+        "EMPTY",
+        "--value=",
+        "--profile",
+        "a",
+        "--path",
+        "{root}/other"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "set-key",
+        "TRIMMED",
+        "--profile",
+        "a",
+        "--path",
+        "{root}/other"
+      ],
+      "exit": 0,
+      "stdin": "   fixture-shell-value  \n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "set",
+        "--shared"
+      ],
+      "exit": 0,
+      "stdin": "Z=fixture-shell-shared-value\nSHARED=fixture-shell-value\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "get",
+        "Z",
+        "--profile",
+        "z",
+        "--path",
+        "{root}/first"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "get",
+        "Z",
+        "--profile",
+        "z",
+        "--path",
+        "{root}/first",
+        "--reveal",
+        "--force"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "get",
+        "MISSING"
+      ],
+      "exit": 1
+    },
+    {
+      "by": "b",
+      "args": [
+        "show",
+        "--profile",
+        "z",
+        "--path",
+        "{root}/first",
+        "ignored"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "show",
+        "--all-scopes",
+        "--profile",
+        "z"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "show",
+        "--all-scopes",
+        "--reveal",
+        "--profile",
+        "z"
+      ],
+      "exit": 10,
+      "stdin": "fixture-shell-wrong-password\n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "profile",
+        "list"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "delete",
+        "SHARED",
+        "--yes"
+      ],
+      "exit": 1
+    },
+    {
+      "by": "b",
+      "args": [
+        "delete",
+        "SHARED",
+        "--shared",
+        "--yes"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "delete",
+        "--all",
+        "--profile",
+        "z",
+        "--path",
+        "{root}/first"
+      ],
+      "exit": 0,
+      "stdin": "n\n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "delete",
+        "--all",
+        "--profile",
+        "z",
+        "--path",
+        "{root}/first"
+      ],
+      "exit": 0,
+      "stdin": "yes\nsecret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "profile",
+        "list"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "lock"
+      ],
+      "exit": 0
+    }
+  ]
+}

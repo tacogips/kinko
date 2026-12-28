@@ -1,0 +1,246 @@
+[
+  {
+    "name": "archive-backup-small",
+    "secrets": [
+      "archive-benchmark-fixture"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "backup",
+        "--current-stdin",
+        "{root}/backups"
+      ],
+      "stdin": "archive-benchmark-fixture\n",
+      "exit": 0
+    },
+    "reset": [
+      "backups"
+    ]
+  },
+  {
+    "name": "archive-restore-small",
+    "secrets": [
+      "archive-benchmark-fixture"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/backups"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0,
+        "save": {
+          "backup": {
+            "path": "backups/kinko-backup-*.zip"
+          }
+        }
+      }
+    ],
+    "run": {
+      "args": [
+        "restore",
+        "--current-stdin",
+        "{root}/backups/{backup}"
+      ],
+      "at": "copy",
+      "stdin": "archive-benchmark-fixture\n",
+      "exit": 0
+    },
+    "reset": [
+      "at/copy"
+    ]
+  },
+  {
+    "name": "archive-backup-large",
+    "secrets": [
+      "archive-benchmark-fixture"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "keychain": true,
+    "files": {
+      "work/in.env": [
+        {
+          "count": 2000,
+          "as": "i",
+          "parts": [
+            "ARCHIVE_KEY_{i}='",
+            {
+              "count": 512,
+              "as": "block",
+              "parts": [
+                "0123456789abcdef"
+              ]
+            },
+            "'\n"
+          ]
+        }
+      ]
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "args": [
+          "unlock",
+          "--permanent"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "args": [
+          "import",
+          "--yes",
+          "--file",
+          "{root}/work/in.env"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "lock"
+        ],
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "backup",
+        "--current-stdin",
+        "{root}/backups"
+      ],
+      "stdin": "archive-benchmark-fixture\n",
+      "exit": 0
+    },
+    "reset": [
+      "backups"
+    ]
+  },
+  {
+    "name": "archive-restore-large",
+    "secrets": [
+      "archive-benchmark-fixture"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "keychain": true,
+    "files": {
+      "work/in.env": [
+        {
+          "count": 2000,
+          "as": "i",
+          "parts": [
+            "ARCHIVE_KEY_{i}='",
+            {
+              "count": 512,
+              "as": "block",
+              "parts": [
+                "0123456789abcdef"
+              ]
+            },
+            "'\n"
+          ]
+        }
+      ]
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "args": [
+          "unlock",
+          "--permanent"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "args": [
+          "import",
+          "--yes",
+          "--file",
+          "{root}/work/in.env"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "lock"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/backups"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0,
+        "save": {
+          "backup": {
+            "path": "backups/kinko-backup-*.zip"
+          }
+        }
+      }
+    ],
+    "run": {
+      "args": [
+        "restore",
+        "--current-stdin",
+        "{root}/backups/{backup}"
+      ],
+      "at": "copy",
+      "stdin": "archive-benchmark-fixture\n",
+      "exit": 0
+    },
+    "reset": [
+      "at/copy"
+    ]
+  },
+  {
+    "name": "archive-zipcrypto-64-mib",
+    "program": "bench_archive",
+    "go_ns": {
+      "zipcrypto-encrypt-mib": 4703043,
+      "zipcrypto-decrypt-mib": 14186969
+    }
+  }
+]

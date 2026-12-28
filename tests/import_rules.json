@@ -1,0 +1,261 @@
+{
+  "imports": {
+    "slap": [
+      "slap/kernel"
+    ],
+    "slap/kernel": [],
+    "src": [
+      "src/cli",
+      "src/admin",
+      "src/app",
+      "src/archive",
+      "src/archive/kernel",
+      "src/bws/format",
+      "src/bws/kernel",
+      "src/cli/kernel",
+      "src/fault",
+      "src/folder",
+      "src/gostd",
+      "src/input",
+      "src/process",
+      "src/process/kernel",
+      "src/provider",
+      "src/secret",
+      "src/secrets",
+      "src/secrets/envkey",
+      "src/secrets/keys",
+      "src/session",
+      "src/session/dbus",
+      "src/session/kernel",
+      "src/shell",
+      "src/storage",
+      "src/sync",
+      "src/sync/kernel",
+      "src/sync/model",
+      "src/sync/run",
+      "src/sync/run/durable",
+      "src/vault",
+      "src/vault/kernel"
+    ],
+    "src/admin": [
+      "src/session",
+      "src/input",
+      "src/vault",
+      "src/storage",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/app": [
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/archive": [
+      "src/archive/kernel",
+      "src/input",
+      "src/vault",
+      "src/storage",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/archive/kernel": [],
+    "src/bws": [
+      "src/bws/kernel",
+      "src/bws/format",
+      "src/provider",
+      "src/process",
+      "src/storage",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/bws/format": [
+      "src/sync/model",
+      "src/sync/kernel",
+      "src/secrets/keys",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/bws/kernel": [],
+    "src/cli": [
+      "slap",
+      "src/admin",
+      "src/app",
+      "src/archive",
+      "src/archive/kernel",
+      "src/bws/format",
+      "src/bws/kernel",
+      "src/cli/kernel",
+      "src/fault",
+      "src/folder",
+      "src/gostd",
+      "src/input",
+      "src/process",
+      "src/process/kernel",
+      "src/provider",
+      "src/secret",
+      "src/secrets",
+      "src/secrets/envkey",
+      "src/secrets/keys",
+      "src/session",
+      "src/session/dbus",
+      "src/session/kernel",
+      "src/shell",
+      "src/storage",
+      "src/sync",
+      "src/sync/kernel",
+      "src/sync/model",
+      "src/sync/run",
+      "src/sync/run/durable",
+      "src/vault",
+      "src/vault/kernel"
+    ],
+    "src/cli/kernel": [],
+    "src/cli/providers.odin": [
+      "src/bws"
+    ],
+    "src/fault": [],
+    "src/folder": [
+      "src/session",
+      "src/input",
+      "src/process",
+      "src/vault",
+      "src/storage",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/gostd": [],
+    "src/input": [
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/process": [
+      "src/process/kernel",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/process/kernel": [],
+    "src/provider": [
+      "src/sync/model",
+      "src/process",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/secret": [
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/secrets": [
+      "src/secrets/keys",
+      "src/session",
+      "src/input",
+      "src/vault",
+      "src/storage",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/secrets/envkey": [],
+    "src/secrets/keys": [
+      "src/secrets/envkey",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/session": [
+      "src/session/kernel",
+      "src/session/dbus",
+      "src/vault",
+      "src/storage",
+      "src/process",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/session/dbus": [
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/session/kernel": [],
+    "src/shell": [
+      "src/secrets",
+      "src/process",
+      "src/secrets/keys",
+      "src/session",
+      "src/input",
+      "src/vault",
+      "src/storage",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/storage": [
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/sync": [
+      "src/sync/model",
+      "src/sync/kernel",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/sync/kernel": [],
+    "src/sync/model": [
+      "src/sync/kernel",
+      "src/secrets/keys",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/sync/run": [
+      "src/sync/run/durable",
+      "src/sync",
+      "src/sync/model",
+      "src/sync/kernel",
+      "src/provider",
+      "src/process",
+      "src/session",
+      "src/input",
+      "src/vault",
+      "src/storage",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/sync/run/durable": [],
+    "src/vault": [
+      "src/vault/kernel",
+      "src/storage",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/vault/kernel": []
+  },
+  "names": {
+    "src": "main",
+    "src/archive": "kinko_archive",
+    "src/archive/kernel": "archive_kernel",
+    "src/bws/kernel": "transport",
+    "src/cli/kernel": "cli_kernel",
+    "src/process/kernel": "capture",
+    "src/session/kernel": "session_kernel",
+    "src/sync": "kinko_sync",
+    "src/sync/kernel": "sync_kernel",
+    "src/vault/kernel": "vault_kernel"
+  }
+}

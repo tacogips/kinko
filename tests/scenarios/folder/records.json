@@ -1,0 +1,20 @@
+{
+  "name": "folder-registration-without-mounting",
+  "platforms": ["darwin"],
+  "keychain": true,
+  "secrets": ["folder-scenario-password"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "folder-scenario-password\nfolder-scenario-password\n", "exit": 0},
+    {"by": "a", "args": ["unlock", "--permanent"], "stdin": "folder-scenario-password\n", "exit": 0},
+    {"by": "a", "args": ["folder", "add", "private"], "exit": 0, "save": {"folder_id": {"path": "data/folders/*"}}},
+    {"by": "b", "args": ["folder", "status"], "exit": 0},
+    {"by": "b", "args": ["folder", "add", "private"], "exit": 11},
+    {"by": "a", "args": ["folder", "remove", "--keep-storage", "private"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 0},
+    {"by": "b", "args": ["folder", "add", "private"], "exit": 0},
+    {"by": "a", "args": ["folder", "remove", "--yes", "private"], "exit": 0},
+    {"by": "b", "args": ["folder", "path", "private"], "exit": 11},
+    {"by": "a", "args": ["lock"], "exit": 0}
+  ]
+}

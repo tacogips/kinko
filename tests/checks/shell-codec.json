@@ -1,0 +1,11 @@
+{
+  "id": "shell-codec",
+  "check": ["src/shell"],
+  "tests": [
+    {"package": "tests/parity/shell-codec", "sanitize": ["address", "thread"], "threads": 1}
+  ],
+  "scripts": [
+    ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/shell", "tests/parity/shell-codec"],
+    ["python", "-B", "tests/parity/shell-codec/oracle_errors.py"]
+  ]
+}

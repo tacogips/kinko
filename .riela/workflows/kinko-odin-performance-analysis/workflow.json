@@ -1,0 +1,38 @@
+{
+  "workflowId": "kinko-odin-performance-analysis",
+  "description": "Fable 5.2 analyses why JSON and Base64 decoding are slower than Go and proves improvements in a copy. The results reopen their packages in kinko-odin-migration, where Sol 6.2 implements and Neon reviews.",
+  "defaults": {
+    "nodeTimeoutMs": 21600000,
+    "maxLoopIterations": 3
+  },
+  "entryStepId": "analyze",
+  "nodes": [
+    {
+      "id": "analyze",
+      "nodeFile": "nodes/node-analyze.json"
+    },
+    {
+      "id": "publish",
+      "nodeFile": "nodes/node-publish.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "analyze",
+      "nodeId": "analyze",
+      "role": "worker",
+      "description": "Fable 5.2 finds why decoding is slower than Go and proves improvements in a copy.",
+      "transitions": [
+        {
+          "toStepId": "publish"
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "nodeId": "publish",
+      "role": "worker",
+      "description": "Hand the proven improvements to the migration workflow."
+    }
+  ]
+}

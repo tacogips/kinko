@@ -1,0 +1,2 @@
+src/sync/selector.odin
+// KINKO_BWS_ACCESS_TOKEN

@@ -1,6 +1,6 @@
 {
   "id": "impl-review",
-  "description": "Neon reviews and tests the implementation.",
+  "description": "Neon reviews and tests one package.",
   "executionBackend": "antigravity-agent",
   "model": "gemini-4-neon",
   "modelFreeze": true,
@@ -9,7 +9,7 @@
   "promptTemplateFile": "prompts/impl-review.md",
   "variables": {},
   "output": {
-    "description": "Neon reviews and tests the implementation.",
+    "description": "Neon reviews and tests one package.",
     "jsonSchema": {
       "type": "object",
       "properties": {

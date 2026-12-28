@@ -1,6 +1,6 @@
 {
   "id": "design-review",
-  "description": "Neon reviews the design.",
+  "description": "Neon reviews the design of one area.",
   "executionBackend": "antigravity-agent",
   "model": "gemini-4-neon",
   "modelFreeze": true,
@@ -9,7 +9,7 @@
   "promptTemplateFile": "prompts/design-review.md",
   "variables": {},
   "output": {
-    "description": "Neon reviews the design.",
+    "description": "Neon reviews the design of one area.",
     "jsonSchema": {
       "type": "object",
       "properties": {

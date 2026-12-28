@@ -1,0 +1,11 @@
+[
+  {
+    "name": "sync-planner",
+    "program": "bench_sync_plan",
+    "go_ns": {
+      "plan-10": 200000,
+      "plan-1000": 20000000,
+      "plan-10000": 195000000
+    }
+  }
+]

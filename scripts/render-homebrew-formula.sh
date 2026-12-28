@@ -1,68 +1,62 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd "$script_dir/.." && pwd)"
-artifact_name="kinko"
-binary_name="kinko"
+# shellcheck source=scripts/build-target.sh
+source "$(dirname "${BASH_SOURCE[0]}")/build-target.sh"
 
 usage() {
-  cat <<EOF
-Usage:
-  scripts/render-homebrew-formula.sh <version> [output-file]
+  cat <<'USAGE'
+Usage: scripts/render-homebrew-formula.sh VERSION [output-file]
 
-Reads archive checksums from:
-  dist/homebrew/$artifact_name-<version>-<target>.tar.gz.sha256
-
-Environment:
-  RELEASE_DIR       Directory containing archives and .sha256 files.
-  RELEASE_BASE_URL  Release URL base. Defaults to GitHub v<version>.
-
-Example:
-  scripts/build-homebrew-release.sh darwin-arm64 darwin-x64 linux-arm64 linux-x64
-  scripts/render-homebrew-formula.sh 0.1.0 Formula/$artifact_name.rb
-EOF
+RELEASE_DIR defaults to .raven/homebrew and holds the four .tar.gz.sha256 files.
+Relative release directories are resolved from the repository root.
+The default output is Formula/kinko.rb inside the release directory.
+RELEASE_BASE_URL defaults to https://github.com/tacogips/kinko/releases/download/vVERSION.
+USAGE
 }
 
 sha_for_target() {
-  local version target release_dir sha_file
-  version="$1"
-  target="$2"
-  release_dir="$3"
-  sha_file="$release_dir/$artifact_name-$version-$target.tar.gz.sha256"
+  local archive="kinko-$version-$1.tar.gz"
+  python -IB - "$directory/$archive.sha256" "$archive" <<'PY'
+from pathlib import Path
+import re
+import sys
 
-  if [[ ! -f "$sha_file" ]]; then
-    printf 'missing checksum file: %s\n' "$sha_file" >&2
-    return 1
-  fi
-
-  awk '{print $1}' "$sha_file"
+path, archive = sys.argv[1:]
+try:
+    fields = Path(path).read_text(encoding="ascii").split()
+except (OSError, UnicodeError) as error:
+    raise SystemExit(str(error)) from None
+if (len(fields) not in (1, 2) or not re.fullmatch(r"[0-9a-fA-F]{64}", fields[0])
+        or (len(fields) == 2 and fields[1] != archive)):
+    raise SystemExit(f"invalid checksum file: {path}")
+sys.stdout.reconfigure(newline="\n")
+print(fields[0].lower())
+PY
 }
 
-main() {
-  if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    usage
-    return
-  fi
-  if [[ "${1:-}" == "" ]]; then
-    usage
-    return 2
-  fi
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then usage; exit 0; fi
+if [[ "$#" -lt 1 || "$#" -gt 2 ]]; then usage >&2; exit 2; fi
+version="$1"
+validate_version "$version"
+directory="$(release_directory .raven/homebrew)"
+output="$(release_path "${2:-$directory/Formula/kinko.rb}" file)"
+release_base_url="${RELEASE_BASE_URL:-https://github.com/tacogips/kinko/releases/download/v$version}"
+release_base_url="${release_base_url%/}"
+if [[ ! "$release_base_url" =~ ^https?://[0-9A-Za-z._~:/%+@?=,-]+$ ]]; then
+  printf 'invalid release base URL\n' >&2
+  exit 1
+fi
 
-  local version output release_dir release_base_url
-  version="$1"
-  output="${2:-$repo_root/Formula/$artifact_name.rb}"
-  release_dir="${RELEASE_DIR:-$repo_root/dist/homebrew}"
-  release_base_url="${RELEASE_BASE_URL:-https://github.com/tacogips/kinko/releases/download/v$version}"
+darwin_arm64_sha="$(sha_for_target darwin-arm64)"
+darwin_x64_sha="$(sha_for_target darwin-x64)"
+linux_arm64_sha="$(sha_for_target linux-arm64)"
+linux_x64_sha="$(sha_for_target linux-x64)"
 
-  local darwin_arm64_sha darwin_x64_sha linux_arm64_sha linux_x64_sha
-  darwin_arm64_sha="$(sha_for_target "$version" darwin-arm64 "$release_dir")"
-  darwin_x64_sha="$(sha_for_target "$version" darwin-x64 "$release_dir")"
-  linux_arm64_sha="$(sha_for_target "$version" linux-arm64 "$release_dir")"
-  linux_x64_sha="$(sha_for_target "$version" linux-x64 "$release_dir")"
-
-  mkdir -p "$(dirname "$output")"
-  cat > "$output" <<EOF
+mkdir -p -- "$(dirname "$output")"
+formula="$(mktemp "$(dirname "$output")/.kinko-formula.XXXXXXXX")"
+trap 'rm -f -- "$formula"' EXIT
+cat > "$formula" <<FORMULA
 class Kinko < Formula
   desc "Local encrypted environment-variable manager"
   homepage "https://github.com/tacogips/kinko"
@@ -76,36 +70,35 @@ class Kinko < Formula
 
   on_macos do
     if Hardware::CPU.arm?
-      url "$release_base_url/$artifact_name-$version-darwin-arm64.tar.gz"
+      url "$release_base_url/kinko-$version-darwin-arm64.tar.gz"
       sha256 "$darwin_arm64_sha"
     else
-      url "$release_base_url/$artifact_name-$version-darwin-x64.tar.gz"
+      url "$release_base_url/kinko-$version-darwin-x64.tar.gz"
       sha256 "$darwin_x64_sha"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "$release_base_url/$artifact_name-$version-linux-arm64.tar.gz"
+      url "$release_base_url/kinko-$version-linux-arm64.tar.gz"
       sha256 "$linux_arm64_sha"
     else
-      url "$release_base_url/$artifact_name-$version-linux-x64.tar.gz"
+      url "$release_base_url/kinko-$version-linux-x64.tar.gz"
       sha256 "$linux_x64_sha"
     end
   end
 
   def install
-    bin.install "bin/$binary_name"
+    bin.install "bin/kinko"
   end
 
   test do
-    assert_path_exists bin/"$binary_name"
-    assert_predicate bin/"$binary_name", :executable?
+    ENV["KINKO_DATA_DIR"] = (testpath/"data").to_s
+    ENV["KINKO_CONFIG"] = (testpath/"bootstrap.toml").to_s
+    assert_equal "$version\n", shell_output("#{bin}/kinko --kinko-dir data --config bootstrap.toml version")
   end
 end
-EOF
-
-  printf 'rendered %s\n' "$output"
-}
-
-main "$@"
+FORMULA
+chmod 0644 "$formula"
+publish_file "$formula" "$output"
+printf 'rendered %s\n' "$output"

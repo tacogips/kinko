@@ -1,0 +1,189 @@
+{
+  "id": "bws",
+  "check": [
+    "src/provider",
+    "src/bws",
+    "src/bws/kernel",
+    "tests/fake_bws",
+    "tests/fixture/fake_bws",
+    "tests/parity/bws",
+    "tests/bench/bws"
+  ],
+  "programs": [
+    {
+      "name": "fake_bws",
+      "package": "tests/fake_bws"
+    },
+    {
+      "name": "bench_bws",
+      "package": "tests/bench/bws"
+    }
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/bws",
+      "sanitize": [
+        "address",
+        "thread"
+      ]
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/bws/kernel",
+      "extracted": "proofs/extracted/Transport.lean",
+      "proof": "proofs/TransportProofs.lean",
+      "mutants": [
+        {
+          "find": "return transport == ARGV && version_exact",
+          "replace": "return transport == ARGV",
+          "theorem": "exposure_needs_consent"
+        },
+        {
+          "find": "if !acknowledged {",
+          "replace": "if false {",
+          "theorem": "exposure_needs_consent"
+        },
+        {
+          "find": "if !cli {",
+          "replace": "if false {",
+          "theorem": "exposure_needs_consent"
+        },
+        {
+          "find": "return UNSUPPORTED",
+          "replace": "return READ_ONLY",
+          "theorem": "unknown_mode_rejected"
+        },
+        {
+          "find": "return VALUE_SAFE",
+          "replace": "return ARGV",
+          "theorem": "auto_never_argv"
+        }
+      ]
+    }
+  ],
+  "quint": [
+    {
+      "spec": "specs/bws_call.qnt",
+      "main": "bws_call",
+      "step": "step",
+      "invariant": "safe",
+      "witnesses": [
+        "never_exposed",
+        "never_ambiguous",
+        "never_held_pipe",
+        "never_lost_answer",
+        "never_second_write"
+      ],
+      "mutants": [
+        {
+          "find": "exposed or op == Write",
+          "replace": "exposed or op != Delete",
+          "breaks": "consent"
+        },
+        {
+          "find": "if (o == Write and warnings == 0) 1 else warnings",
+          "replace": "if (o == Write) warnings + 1 else warnings",
+          "breaks": "one_warning"
+        },
+        {
+          "find": "result' = r, directory' = false",
+          "replace": "result' = r, directory' = true",
+          "breaks": "nothing_left"
+        },
+        {
+          "find": "if (f == Timeout) Timed_Out",
+          "replace": "if (f == Timeout) Failed",
+          "breaks": "timeout_reported"
+        },
+        {
+          "find": "else if (f != Nothing) { if (o == Read) Failed else Bad_Response }",
+          "replace": "else if (f != Nothing) Failed",
+          "breaks": "ambiguity"
+        },
+        {
+          "find": "failing != Nothing or not(streams_open),",
+          "replace": "true,",
+          "breaks": "complete_success"
+        },
+        {
+          "find": "active, failing != Nothing, child == Alive,",
+          "replace": "active, failing != Nothing, child != Absent,",
+          "breaks": "kill_owned"
+        }
+      ],
+      "tests": [
+        "bws_call_regression"
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "spec": "specs/bws_call.qnt",
+      "main": "bws_call",
+      "step": "step",
+      "invariant": "safe",
+      "adapter": "replay/bws_call",
+      "coverage": "sharded",
+      "samples": 512,
+      "traces": 512,
+      "steps": 25,
+      "seed": 42,
+      "fixed": [
+        "tests/regression/bws_call.itf.json"
+      ],
+      "mutants": [
+        {
+          "file": "src/bws/open.odin",
+          "find": "\tif purpose == .Bootstrap || adapter.config.project_id == \"\" {",
+          "replace": "\tadapter.exact = true\n\tif purpose == .Bootstrap || adapter.config.project_id == \"\" {"
+        },
+        {
+          "file": "src/bws/adapter.odin",
+          "find": "if a.warned do return {}",
+          "replace": "if false do return {}"
+        },
+        {
+          "file": "src/bws/client.odin",
+          "find": "defer if home != \"\" do remove_home(home)",
+          "replace": "defer if home != \"\" && c.timeout == 1 do remove_home(home)"
+        },
+        {
+          "file": "src/bws/client.odin",
+          "find": "if mutation do class = .Bad_Response",
+          "replace": "if mutation do class = .Rejected"
+        },
+        {
+          "file": "src/process/capture_unix.odin",
+          "find": "observe_unix(c, exit, ops, pid, true)\n\tif capture.done(c.state) do return",
+          "replace": "if capture.done(c.state) do return"
+        },
+        {
+          "file": "src/process/kernel/kernel.odin",
+          "find": "&& !s.reaped && !s.killed",
+          "replace": "&& !s.killed"
+        },
+        {
+          "file": "src/process/capture_unix.odin",
+          "find": "if code != .EINTR do return reaped, status, code",
+          "replace": "return reaped, status, code"
+        },
+        {
+          "file": "src/process/kernel/kernel.odin",
+          "find": "(s.out_closed && s.err_closed)",
+          "replace": "(s.out_closed || s.err_closed)"
+        }
+      ]
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/differential.py",
+      "--scenarios",
+      "tests/scenarios/bws",
+      "--reference-only"
+    ]
+  ]
+}

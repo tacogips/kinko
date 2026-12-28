@@ -1,0 +1,51 @@
+{
+  "name": "hook-leave-without-vault",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": false,
+  "secrets": [
+    "secret-shell-fixture-password",
+    "fixture-shell-value",
+    "fixture-shell-value-other"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off"
+  },
+  "files": {
+    "bootstrap.toml": "invalid = [\n"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "hook",
+        "leave",
+        ""
+      ],
+      "exit": 0,
+      "env": {
+        "KINKO_HOOK_KEYS": "Z A Z"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "hook",
+        "leave",
+        "fish"
+      ],
+      "exit": 11
+    },
+    {
+      "by": "a",
+      "args": [
+        "hook",
+        "enter",
+        "fish"
+      ],
+      "exit": 11
+    }
+  ]
+}

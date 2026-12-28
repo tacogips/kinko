@@ -1,10 +1,9 @@
 {
   "workflowId": "kinko-odin-migration",
-  "description": "Replace the Go implementation of kinko with Odin. One iteration: plan (Astra 6.3), design (Opus 5.6), design review (Neon), implement (Sol 6.2), implementation review (Neon). Astra 6.3 then audits and starts the next iteration until nothing is left.",
+  "description": "Replace the Go implementation of kinko with Odin, concurrently. One iteration: plan (Astra 6.3), design (Opus 5.6) with review (Neon) in parallel per area, contract (Opus 5.6, Neon), implementation (Sol 6.2) with review (Neon) in parallel per package, integration (Sol 6.2, Neon). Astra 6.3 then audits and starts the next iteration until nothing is left.",
   "defaults": {
     "nodeTimeoutMs": 21600000,
-    "maxLoopIterations": 60,
-    "maxSteps": 300
+    "maxLoopIterations": 60
   },
   "entryStepId": "plan",
   "nodes": [
@@ -21,12 +20,32 @@
       "nodeFile": "nodes/node-design-review.json"
     },
     {
+      "id": "contract",
+      "nodeFile": "nodes/node-contract.json"
+    },
+    {
+      "id": "contract-review",
+      "nodeFile": "nodes/node-contract-review.json"
+    },
+    {
+      "id": "dispatch",
+      "nodeFile": "nodes/node-dispatch.json"
+    },
+    {
       "id": "implement",
       "nodeFile": "nodes/node-implement.json"
     },
     {
       "id": "impl-review",
       "nodeFile": "nodes/node-impl-review.json"
+    },
+    {
+      "id": "integrate",
+      "nodeFile": "nodes/node-integrate.json"
+    },
+    {
+      "id": "integration-review",
+      "nodeFile": "nodes/node-integration-review.json"
     },
     {
       "id": "audit",
@@ -38,10 +57,22 @@
       "id": "plan",
       "nodeId": "plan",
       "role": "worker",
-      "description": "Astra 6.3 writes or updates the overall plan and picks the iteration scope.",
+      "description": "Astra 6.3 writes or updates the overall plan and cuts the design areas.",
       "transitions": [
         {
-          "toStepId": "design"
+          "toStepId": "design",
+          "fanout": {
+            "groupId": "design-areas",
+            "itemsFrom": "/areas",
+            "itemVariable": "area",
+            "concurrency": 4,
+            "joinStepId": "contract",
+            "failurePolicy": "collect-partial",
+            "resultOrder": "input",
+            "writeOwnership": {
+              "mode": "shared-workspace"
+            }
+          }
         }
       ]
     },
@@ -49,7 +80,7 @@
       "id": "design",
       "nodeId": "design",
       "role": "worker",
-      "description": "Opus 5.6 designs the iteration scope or resolves design findings.",
+      "description": "Opus 5.6 designs one area; areas run in parallel.",
       "transitions": [
         {
           "toStepId": "design-review"
@@ -60,15 +91,75 @@
       "id": "design-review",
       "nodeId": "design-review",
       "role": "worker",
-      "description": "Neon reviews the design.",
+      "description": "Neon reviews the design of one area.",
       "transitions": [
         {
           "toStepId": "design",
           "label": "needs_revision"
         },
         {
-          "toStepId": "implement",
+          "toStepId": "contract",
           "label": "!(needs_revision)"
+        }
+      ]
+    },
+    {
+      "id": "contract",
+      "nodeId": "contract",
+      "role": "worker",
+      "description": "Opus 5.6 reconciles the areas and cuts implementation packages.",
+      "transitions": [
+        {
+          "toStepId": "contract-review"
+        }
+      ]
+    },
+    {
+      "id": "contract-review",
+      "nodeId": "contract-review",
+      "role": "worker",
+      "description": "Neon reviews how areas and packages fit together.",
+      "transitions": [
+        {
+          "toStepId": "contract",
+          "label": "needs_revision"
+        },
+        {
+          "toStepId": "dispatch",
+          "label": "!(needs_revision)"
+        }
+      ]
+    },
+    {
+      "id": "dispatch",
+      "nodeId": "dispatch",
+      "role": "worker",
+      "description": "Select the packages whose dependencies are accepted.",
+      "transitions": [
+        {
+          "toStepId": "implement",
+          "label": "dispatch_ready",
+          "fanout": {
+            "groupId": "packages",
+            "itemsFrom": "/packages",
+            "itemVariable": "package",
+            "concurrency": 6,
+            "joinStepId": "integrate",
+            "failurePolicy": "collect-partial",
+            "resultOrder": "input",
+            "writeOwnership": {
+              "mode": "shared-workspace"
+            },
+            "dependencies": {
+              "branchIdFrom": "/id",
+              "dependsOnFrom": "/depends_on",
+              "completedBranchIdsFrom": "/accepted_ids"
+            }
+          }
+        },
+        {
+          "toStepId": "audit",
+          "label": "!(dispatch_ready)"
         }
       ]
     },
@@ -76,7 +167,7 @@
       "id": "implement",
       "nodeId": "implement",
       "role": "worker",
-      "description": "Sol 6.2 implements the scope or fixes review findings.",
+      "description": "Sol 6.2 implements one package; packages of a wave run in parallel.",
       "transitions": [
         {
           "toStepId": "impl-review"
@@ -87,14 +178,41 @@
       "id": "impl-review",
       "nodeId": "impl-review",
       "role": "worker",
-      "description": "Neon reviews and tests the implementation.",
+      "description": "Neon reviews and tests one package.",
       "transitions": [
         {
           "toStepId": "implement",
           "label": "needs_revision"
         },
         {
-          "toStepId": "audit",
+          "toStepId": "integrate",
+          "label": "!(needs_revision)"
+        }
+      ]
+    },
+    {
+      "id": "integrate",
+      "nodeId": "integrate",
+      "role": "worker",
+      "description": "Sol 6.2 integrates the wave, runs the full checks and accepts packages.",
+      "transitions": [
+        {
+          "toStepId": "integration-review"
+        }
+      ]
+    },
+    {
+      "id": "integration-review",
+      "nodeId": "integration-review",
+      "role": "worker",
+      "description": "Neon reviews the combined state.",
+      "transitions": [
+        {
+          "toStepId": "integrate",
+          "label": "needs_revision"
+        },
+        {
+          "toStepId": "dispatch",
           "label": "!(needs_revision)"
         }
       ]

@@ -1,0 +1,24 @@
+{
+  "reference": "Go kinko at main@0e4fdef",
+  "commands": {
+    "mutation-and-display": [
+      {"args": ["get", "Z", "--profile", "z", "--path", "{root}/first"], "stdout": "********\n", "stderr": ""},
+      {"args": ["get", "MISSING"], "stdout": "", "stderr": "secret not found\n"},
+      {"args": ["profile", "list"], "stdout": "a\nz\n", "stderr": ""}
+    ],
+    "shell-import-export": [
+      {"args": ["import", "--yes", "--file", "missing.env"], "stdout": "", "stderr": "read --file: open missing.env: no such file or directory\n"},
+      {"args": ["export", "--path", "{root}/repo"], "stdout": "", "stderr": "sensitive output blocked for non-tty/redirection (use --force)\n"},
+      {"args": ["hook", "leave", "BASH"], "stdout": "unset A\nunset Z\nunset KINKO_HOOK_KEYS\n", "stderr": ""}
+    ],
+    "exec-child": [
+      {"args": ["exec", "--all", "--", "{root}/bin/child", "exit", "7"], "stdout": "", "stderr": "exit status 7\n"},
+      {"args": ["exec", "--all", "--", "/bin/cat"], "stdout": "forwarded stdin\n", "stderr": ""},
+      {"args": ["exec", "--all", "--", "{root}/bin/child", "streams", "3", "4", "0"], "stdout": "ooo", "stderr": "eeee"}
+    ],
+    "hook-leave-without-vault": [
+      {"args": ["hook", "leave", ""], "stdout": "unset A\nunset Z\nunset KINKO_HOOK_KEYS\n", "stderr": ""},
+      {"args": ["hook", "leave", "fish"], "stdout": "", "stderr": "unsupported hook shell \"fish\"; supported shell: bash\n"}
+    ]
+  }
+}

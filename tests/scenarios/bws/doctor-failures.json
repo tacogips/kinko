@@ -1,0 +1,179 @@
+{
+  "name": "bws-doctor-failures",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": false,
+  "secrets": [
+    "bws-fixture-password",
+    "fixture-kinko-token",
+    "fixture-parent-token"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "KINKO_BWS_BIN": "{root}/bin/stub-success",
+    "KINKO_BWS_CONFIG_FILE": "{root}/bin/config",
+    "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+    "BWS_ACCESS_TOKEN": "fixture-parent-token",
+    "PARENT_ONLY_MARKER": "fixture-parent-only"
+  },
+  "links": {
+    "bin/stub-success": "fake_bws"
+  },
+  "files": {
+    "bin/config": "[default]\nserver_base=https://vault.example.invalid/\n",
+    "bin/mode": "empty_token=version\n"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "stdin": "bws-fixture-password\nbws-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nversion=bws 2.0.1\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nversion=bws unrecognized version\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nversion_stderr=version inspection failed\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nprojects_stderr=status 401: fixture-kinko-token\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nprojects_stderr=x509: certificate has expired\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nprojects=[]\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nprojects=[{\"id\":\"alternative\"}]\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16,
+      "env": {
+        "KINKO_BWS_PROJECT_ID": "fixture-project"
+      }
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nlist_stderr=status 403 read forbidden\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online",
+        "--json"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    },
+    {
+      "write": {
+        "bin/mode": "empty_token=version\nlist_stderr=unrecognized provider failure\n"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 16
+    }
+  ]
+}

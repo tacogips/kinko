@@ -1,0 +1,146 @@
+{
+  "name": "exec-child",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": true,
+  "secrets": [
+    "secret-shell-fixture-password",
+    "fixture-shell-value",
+    "fixture-shell-value-other"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off"
+  },
+  "links": {
+    "bin/child": "child_helper"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\nsecret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "unlock",
+        "--permanent"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "set",
+        "ONE=fixture-shell-value",
+        "TWO=fixture-shell-value-other"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "exec",
+        "--env",
+        "ONE",
+        "--",
+        "{root}/bin/child",
+        "env",
+        "{root}/child-output",
+        "ONE"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "exec",
+        "--env=ONE",
+        "--",
+        "{root}/bin/child",
+        "env",
+        "{root}/child-unselected",
+        "TWO"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "exec",
+        "--env",
+        "MISSING",
+        "--",
+        "{root}/bin/child",
+        "exit",
+        "0"
+      ],
+      "exit": 1
+    },
+    {
+      "by": "b",
+      "args": [
+        "exec",
+        "--all",
+        "--",
+        "{root}/bin/child",
+        "args",
+        "{root}/child-args",
+        "",
+        "--env",
+        "TWO"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "exec",
+        "--all",
+        "--",
+        "{root}/bin/child",
+        "exit",
+        "7"
+      ],
+      "exit": 7
+    },
+    {
+      "by": "b",
+      "args": [
+        "exec",
+        "--all",
+        "--",
+        "/bin/cat"
+      ],
+      "exit": 0,
+      "stdin": "forwarded stdin\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "exec",
+        "--all",
+        "--",
+        "{root}/bin/child",
+        "streams",
+        "3",
+        "4",
+        "0"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "lock"
+      ],
+      "exit": 0
+    }
+  ]
+}

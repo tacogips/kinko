@@ -1,0 +1,80 @@
+{
+  "id": "foundation",
+  "check": [
+    "slap",
+    "src/fault",
+    "src/gostd",
+    "src/app",
+    "src/secret",
+    "src/secrets/envkey",
+    "src/secrets/keys",
+    "tests/fixture",
+    "tests/parity/foundation/streams"
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/foundation",
+      "sanitize": [
+        "address"
+      ],
+      "threads": 1
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/secrets/envkey",
+      "extracted": "proofs/extracted/EnvKey.lean",
+      "proof": "proofs/EnvKeyProofs.lean",
+      "mutants": [
+        {
+          "find": "|| b == 95",
+          "replace": "|| b == 95 || b == 61",
+          "theorem": "is_start_spec"
+        },
+        {
+          "find": "|| (b >= 48 && b <= 57)",
+          "replace": "|| (b >= 48 && b <= 57) || b == 10",
+          "theorem": "is_part_spec"
+        },
+        {
+          "find": "if is_start(b) do return .Valid",
+          "replace": "if is_part(b) do return .Valid",
+          "theorem": "accepts_iff"
+        },
+        {
+          "find": "if state == .Invalid do return .Invalid",
+          "replace": "if state == .Invalid do return .Empty",
+          "theorem": "invalid_absorbs"
+        }
+      ]
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/test_package_checks.py"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/test_oracle.py"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/repository_policy.py"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/parity/foundation/test_streams.py"
+    ]
+  ],
+  "programs": [
+    {
+      "package": "tests/parity/foundation/streams",
+      "name": "foundation_streams"
+    }
+  ]
+}

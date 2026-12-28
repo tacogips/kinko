@@ -1,0 +1,192 @@
+{
+  "base64": {
+    "": "",
+    "====": 0,
+    "Y\nQ\n": 2,
+    "Y\nQ=\r=": "a",
+    "YQ": 0,
+    "YQ=": 3,
+    "YQ==": "a",
+    "YQ==\n+": 5,
+    "YQ==Z": 4,
+    "YQ=Z": 2,
+    "YR==": "a",
+    "YWJ=": "ab",
+    "YWJjZA==": "abcd",
+    "Z g==": 1
+  },
+  "csv": {
+    "": null,
+    "\n\r\n": null,
+    "\n a,b": [
+      " a",
+      "b"
+    ],
+    "\"a\n": "parse error on line 1, column 4: extraneous or missing \" in quoted-field",
+    "\"a\nb\"\r\n": [
+      "a\nb"
+    ],
+    "\"a\r\nb\",c": [
+      "a\nb",
+      "c"
+    ],
+    "\"a\"\r": [
+      "a"
+    ],
+    "\"a\"b,c": "parse error on line 1, column 3: extraneous or missing \" in quoted-field",
+    "\"a,b\",c\nnext": [
+      "a,b",
+      "c"
+    ],
+    ",": [
+      "",
+      ""
+    ],
+    "a\"b,c": "parse error on line 1, column 2: bare \" in non-quoted-field",
+    "a,": [
+      "a",
+      ""
+    ],
+    "a,\r": [
+      "a",
+      ""
+    ],
+    "a, b": [
+      "a",
+      " b"
+    ],
+    "a,b\r": [
+      "a",
+      "b"
+    ]
+  },
+  "duration": {
+    "": "time: invalid duration \"\"",
+    "+5s": [
+      5000000000,
+      "5s"
+    ],
+    "--5s": "time: invalid duration \"--5s\"",
+    "-9223372036854775808ns": [
+      -9223372036854775808,
+      "-2562047h47m16.854775808s"
+    ],
+    ".5s": [
+      500000000,
+      "500ms"
+    ],
+    ".s": "time: invalid duration \".s\"",
+    "0": [
+      0,
+      "0s"
+    ],
+    "0.999999999999999999999ns": [
+      1,
+      "1ns"
+    ],
+    "1.s": [
+      1000000000,
+      "1s"
+    ],
+    "15\tµS": "time: unknown unit \"\\x09\\xc2\\xb5S\" in duration \"15\\x09\\xc2\\xb5S\"",
+    "1500ns": [
+      1500,
+      "1.5µs"
+    ],
+    "1H": "time: unknown unit \"H\" in duration \"1H\"",
+    "1d": "time: unknown unit \"d\" in duration \"1d\"",
+    "1e3s": "time: unknown unit \"e\" in duration \"1e3s\"",
+    "1h30m": [
+      5400000000000,
+      "1h30m0s"
+    ],
+    "1us": [
+      1000,
+      "1µs"
+    ],
+    "1µs": [
+      1000,
+      "1µs"
+    ],
+    "1μs": [
+      1000,
+      "1µs"
+    ],
+    "2562048h": "time: invalid duration \"2562048h\"",
+    "5": "time: missing unit in duration \"5\"",
+    "9223372036854775807ns": [
+      9223372036854775807,
+      "2562047h47m16.854775807s"
+    ],
+    "9223372036854775808ns": "time: invalid duration \"9223372036854775808ns\"",
+    "9h": [
+      32400000000000,
+      "9h0m0s"
+    ]
+  },
+  "json": {
+    "": "unexpected end of JSON input",
+    "\"\u0001\"": "invalid character '\\x01' in string",
+    "\"\u003c\u003e\u0026\u2028\u2029\"": "\"\\u003c\\u003e\\u0026\\u2028\\u2029\"",
+    "\"\\q\"": "invalid escape sequence `\\q` in string",
+    "\"\\uAX00\"": "invalid escape sequence `\\uAX00` in string",
+    "\"\\ud800x\"": "\"�x\"",
+    "01": "invalid character '1' after top-level value",
+    "1.": "unexpected end of JSON input",
+    "12 abc": "invalid character 'a' after top-level value",
+    "1e+": "unexpected end of JSON input",
+    "[1,]": "invalid character ']' looking for beginning of value",
+    "[[0]1]": "invalid character '1' after array element",
+    "tX": "invalid character 'X' in literal true (expecting 'r')",
+    "tru": "unexpected end of JSON input",
+    "{\"x\" 1}": "invalid character '1' after object key",
+    "{\"x\": 1,}": "invalid character '}' looking for beginning of object key string",
+    "{\"x\":1,\"x\":2}": "{\"x\":2}",
+    "😀": "invalid character '😀' looking for beginning of value"
+  },
+  "json_bytes": {
+    "225c75": "unexpected end of JSON input",
+    "225c7522": "invalid escape sequence `\\u\"` in string",
+    "225c7531": "unexpected end of JSON input",
+    "225c753122": "invalid escape sequence `\\u1\"` in string",
+    "225c75313222": "invalid escape sequence `\\u12\"` in string",
+    "225c75313233": "unexpected end of JSON input",
+    "225c755a": "invalid escape sequence `\\uZ` in string",
+    "225c75efbfbd": "invalid escape sequence \"\\\\u�\" in string",
+    "225cc3a922": "invalid escape sequence \"\\\\\\xc3\" in string",
+    "225cff22": "invalid escape sequence \"\\\\\\xff\" in string"
+  },
+  "quote": {
+    "'\"\\\u0007\t\u001b": "\"'\\\"\\\\\\a\\t\\x1b\"",
+    "á": "\"á\"",
+    "": "\"\\x7f\"",
+    "": "\"\\u0080\"",
+    "​": "\"\\u200b\"",
+    "K": "\"K\"",
+    "　": "\"\\u3000\"",
+    "😀": "\"😀\"",
+    "󠀁": "\"\\U000e0001\""
+  },
+  "slash_path": {
+    "": ".",
+    "../..": "../..",
+    "./.././../p": "../../p",
+    "/..": "/",
+    "///a": "/a",
+    "/a/../../z/.": "/z",
+    "a/../..": "..",
+    "a//b/../c": "a/c",
+    "a\\b": "a\\b"
+  },
+  "time": {
+    "0000-02-29T00:00:00Z": "0000-02-29T00:00:00Z",
+    "1900-02-29T12:00:00Z": null,
+    "2000-02-29T01:02:03+24:00": "2000-02-29T01:02:03+24:00",
+    "2000-02-29T01:02:03+24:60": "2000-02-29T01:02:03+25:00",
+    "2000-02-29T01:02:60Z": null,
+    "2000-02-29T1:02:03,123456789999+09:60": "2000-02-29T01:02:03.123456789+10:00",
+    "2000-02-29T23:59:59-00:00": "2000-02-29T23:59:59Z",
+    "2000-02-29t01:02:03Z": null,
+    "2026-12-27T05:40:16.010000Z": "2026-12-27T05:40:16.01Z"
+  }
+}

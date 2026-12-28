@@ -1,6 +1,6 @@
 {
   "id": "implement",
-  "description": "Sol 6.2 implements the scope or fixes review findings.",
+  "description": "Sol 6.2 implements one package; packages of a wave run in parallel.",
   "executionBackend": "codex-agent",
   "model": "gpt-6.2-sol",
   "modelFreeze": true,
@@ -9,7 +9,7 @@
   "promptTemplateFile": "prompts/implement.md",
   "variables": {},
   "output": {
-    "description": "Sol 6.2 implements the scope or fixes review findings.",
+    "description": "Sol 6.2 implements one package; packages of a wave run in parallel.",
     "jsonSchema": {
       "type": "object",
       "properties": {
@@ -51,6 +51,12 @@
             "type": "string"
           }
         },
+        "integration_requests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "unresolved": {
           "type": "array",
           "items": {
@@ -63,6 +69,7 @@
         "changed_files",
         "checks",
         "design_deviations",
+        "integration_requests",
         "unresolved"
       ],
       "additionalProperties": false

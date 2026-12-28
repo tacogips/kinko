@@ -1,0 +1,72 @@
+{
+  "id": "integrate",
+  "description": "Sol 6.2 integrates the wave, runs the full checks and accepts packages.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.2-sol",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/integrate.md",
+  "variables": {},
+  "output": {
+    "description": "Sol 6.2 integrates the wave, runs the full checks and accepts packages.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "accepted_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "exit_code": {
+                "type": "integer"
+              },
+              "result": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "exit_code",
+              "result"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "accepted_ids",
+        "changed_files",
+        "checks",
+        "unresolved"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

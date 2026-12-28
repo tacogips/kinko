@@ -612,7 +612,7 @@ Search:
 
 ## Future Extensions
 
-- OS keychain backed KEK wrapping mode (Keychain, Secret Service, Windows DPAPI)
+- OS keychain backed KEK wrapping mode (Keychain and Secret Service)
 - Hardware-backed keys (TPM/Secure Enclave) where available
 - Optional audit log (local, tamper-evident)
 - Profile import/export with explicit re-encryption flow

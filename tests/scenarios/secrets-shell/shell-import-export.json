@@ -1,0 +1,221 @@
+{
+  "name": "shell-import-export",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": true,
+  "secrets": [
+    "secret-shell-fixture-password",
+    "fixture-shell-value",
+    "fixture-shell-shared-value",
+    "fixture-shell-dropped-value",
+    "fixture-shell-first-line\nfixture-shell-second-line",
+    "fixture-shell-first-line",
+    "fixture-shell-second-line",
+    "fixture-shell-blocked-value",
+    "fixture-shell-conflicting-value"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "DIRENV_DIR": "-{root}/repo/.envrc"
+  },
+  "files": {
+    "imports/env": "# kinko:scope=shared\nexport Z='fixture-shell-shared-value'\nexport DROP='fixture-shell-dropped-value'\n# kinko:scope=repo\nexport Z='fixture-shell-value'\nexport A='fixture-shell-first-line\nfixture-shell-second-line'\n",
+    "repo/.envrc": "# fixture\n"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\nsecret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "unlock",
+        "--permanent"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "import",
+        "--yes",
+        "--file",
+        "{root}/imports/env",
+        "--path",
+        "{root}/repo"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "import",
+        "fish",
+        "--yes",
+        "--path",
+        "{root}/repo"
+      ],
+      "exit": 0,
+      "stdin": "set -gx FISH 'fixture-shell-value';\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "import",
+        "nu",
+        "--yes",
+        "--path",
+        "{root}/repo"
+      ],
+      "exit": 0,
+      "stdin": "$env.NU = \"fixture-shell-value\"\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "import",
+        "--yes",
+        "--allow-shared=false"
+      ],
+      "exit": 11,
+      "stdin": "# kinko:scope=shared\nX=fixture-shell-blocked-value\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "import",
+        "--file",
+        "{root}/imports/env",
+        "--yes"
+      ],
+      "exit": 11,
+      "stdin": "X=fixture-shell-conflicting-value\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "import",
+        "--yes",
+        "--file",
+        "missing.env"
+      ],
+      "exit": 13
+    },
+    {
+      "by": "a",
+      "args": [
+        "export",
+        "--path",
+        "{root}/repo"
+      ],
+      "exit": 11
+    },
+    {
+      "by": "b",
+      "args": [
+        "export",
+        "--force",
+        "--path",
+        "{root}/repo",
+        "--exclude",
+        "\"DROP,NU\"",
+        "--exclude",
+        "UNKNOWN"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "export",
+        "fish",
+        "--force",
+        "--shared-only",
+        "--with-scope-comments=false"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "export",
+        "nushell",
+        "--force",
+        "--path",
+        "{root}/repo"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "direnv",
+        "export",
+        "--path",
+        "{root}/explicit"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "direnv",
+        "export",
+        "bash",
+        "--confirm",
+        "--exclude",
+        "DROP"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "hook",
+        "enter",
+        "--confirm",
+        "--path",
+        "{root}/repo"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "hook",
+        "leave",
+        "BASH"
+      ],
+      "exit": 0,
+      "env": {
+        "KINKO_HOOK_KEYS": "Z A Z"
+      }
+    },
+    {
+      "by": "a",
+      "args": [
+        "hook",
+        "leave"
+      ],
+      "exit": 11,
+      "env": {
+        "KINKO_HOOK_KEYS": "Z invalid;key"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "lock"
+      ],
+      "exit": 0
+    }
+  ]
+}

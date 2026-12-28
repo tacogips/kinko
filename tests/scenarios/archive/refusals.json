@@ -1,0 +1,27 @@
+{
+  "name": "archive-password-modes-and-refusals",
+  "platforms": ["darwin", "linux"],
+  "secrets": ["archive-fixture-pw", "wrong-fixture-pw"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "archive-fixture-pw\narchive-fixture-pw\n", "exit": 0},
+    {"by": "a", "args": ["backup", "--current-stdin", "{root}/backups"], "stdin": "wrong-fixture-pw\n", "exit": 10},
+    {
+      "by": "b", "args": ["backup", "--current-fd=0", "{root}/backups"],
+      "stdin": "archive-fixture-pw\n", "exit": 0,
+      "save": {"archive": {"path": "backups/kinko-backup-*.zip"}},
+      "archives": {"backups/{archive}": "archive-fixture-pw"}
+    },
+    {"by": "a", "at": "copy", "args": ["restore", "--current-stdin", "{root}/missing.zip"],
+      "stdin": "archive-fixture-pw\n", "exit": 13},
+    {"by": "a", "at": "copy", "args": ["restore", "--current-stdin", "{root}/backups/{archive}"],
+      "stdin": "   \n", "exit": 10},
+    {"by": "a", "args": ["restore", "--current-stdin", "{root}/backups/{archive}"],
+      "stdin": "archive-fixture-pw\n", "exit": 11},
+    {"write": {"at/copy/bootstrap.toml": "# fixture pre-existing bootstrap\n"}},
+    {"by": "a", "at": "copy", "args": ["restore", "--include-bootstrap", "--current-fd=0", "{root}/backups/{archive}"],
+      "stdin": "archive-fixture-pw\n", "exit": 11},
+    {"by": "a", "at": "copy", "args": ["restore", "--force-tty", "{root}/backups/{archive}"],
+      "stdin": "archive-fixture-pw\n", "exit": 0}
+  ]
+}

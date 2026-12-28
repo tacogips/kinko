@@ -1,6 +1,6 @@
 # kinko
 
-`kinko` is a local encrypted environment-variable manager written in Go.
+`kinko` is a local encrypted environment-variable manager written in Odin. The Odin release supports macOS and Linux on amd64 and arm64.
 
 ## Warning: Alpha Version
 
@@ -151,23 +151,12 @@ same-machine process-inspection exposure and always warns. No shell is used.
 
 ### BWS tests
 
-The default and race suites use hermetic BWS stubs and neither read real-BWS
-credentials nor contact or mutate BWS. A real authenticated CRUD smoke test is
-available only with the `bws_real` build tag and all three explicit gates:
+The normal and sanitizer suites use a local fake BWS executable with synthetic
+records. The provider check command runs that fixture suite.
 
 ```bash
-KINKO_TEST_REAL_BWS=1 \
-KINKO_TEST_BWS_ACCESS_TOKEN='<test access token>' \
-KINKO_TEST_BWS_PROJECT_ID='<dedicated test project id>' \
-go test -tags bws_real ./internal/kinko -run '^TestRealBWSCRUDOwnershipScoped$' -count=1
+mise exec -- python -B scripts/package_checks.py run bws
 ```
-
-Use a dedicated test project. Each run snapshots pre-existing ids, uses a
-cryptographically unique key/note prefix, records every confirmed or discovered
-create immediately, and cleans up only matching run-owned ids one at a time. A
-failed cleanup leaves a logged 0600 manifest containing only project, prefix,
-and allowlisted ids. The real test is excluded from race builds and is not run
-by the default or CI test commands.
 
 ## Design Rationale: Vault Files vs OS Keychain
 
@@ -190,7 +179,7 @@ This section documents the storage design intentionally used by `kinko`.
 File-based vaults are easier to move, back up, restore, and inspect operationally by `kinko-dir` unit.
 
 3. Cross-platform consistency:
-Core vault encryption/decryption stays in one Go implementation. OS-specific behavior is limited to session wrap key storage only.
+The Odin vault implementation shares the same encrypted file format on macOS and Linux. Session wrap keys use the platform keychain.
 
 4. Failure isolation:
 If keychain backend is unavailable, the system fails early on session/keychain preflight, while vault data format and storage remain stable.
@@ -254,19 +243,9 @@ security find-generic-password -a kinko-probe-user -s kinko-session-wrap -w
 security delete-generic-password -a kinko-probe-user -s kinko-session-wrap
 ```
 
-### Windows (PowerShell)
-
-Check Credential Manager access:
-
-```powershell
-cmdkey /list
-```
-
-If this works under your user session, keyring access is usually available for `kinko`.
-
 ### Linux (Secret Service / DBus)
 
-`kinko` uses `github.com/zalando/go-keyring`, which on Linux uses the Secret Service API over DBus (for example, GNOME Keyring-compatible backends).
+On Linux, `kinko` uses the Secret Service API over D-Bus, for example with GNOME Keyring.
 
 Check DBus session:
 
@@ -405,22 +384,22 @@ sequenceDiagram
     end
 ```
 
-## Version Source of Truth
+## Version and release artifacts
 
-- Canonical version file: `internal/build/VERSION`
-- Used by:
-  - mise build task (`mise.toml` ldflags)
-  - Runtime command: `kinko version`
+The root `VERSION` file supplies the build version shown by `kinko version`.
 
-## Release Artifacts and Checksums
-
-Release archives are stored under `dist/release/` as `kinko_<version>_<os>_<arch>.tar.gz` or `.zip` files.
-
-`dist/release/SHA256SUMS` is the checksum manifest for the release archive directory. When multiple release versions are retained in `dist/release/`, the manifest must include one entry for every retained `kinko_*` archive instead of only the newest version. Verify the manifest with:
+The Odin release drops Windows support on amd64 and arm64. macOS and Linux
+releases ship `kinko_<version>_<os>_<arch>.tar.gz` for amd64 and arm64. From
+macOS, stage and verify the four archives with the pinned toolchain.
 
 ```bash
-cd dist/release && shasum -a 256 -c SHA256SUMS
+mise exec -- scripts/build-release.sh
+(cd .raven/release && shasum -a 256 -c SHA256SUMS)
 ```
+
+`SHA256SUMS` covers the release tarballs retained in the staging directory.
+See [Homebrew packaging](packaging/homebrew/README.md) for the separate archives
+used by the formula.
 
 ## Install
 
@@ -434,36 +413,16 @@ kinko version
 
 The Homebrew formula is maintained in `tacogips/homebrew-tap` and installs the latest published GitHub Release artifact for the current platform.
 
-### Go (from local source)
-
-```bash
-go install ./cmd/kinko
-kinko version
-```
-
-### Go (from module path)
-
-```bash
-go install github.com/tacogips/kinko/cmd/kinko@latest
-kinko version
-```
-
-## Build
-
-### mise
+## Build and test
 
 ```bash
 mise install
 mise run build
-./kinko version
+mise run test
 ```
 
-### Go
-
-```bash
-go build -ldflags "-s -w -X github.com/tacogips/kinko/internal/build.version=$(cat internal/build/VERSION)" -o kinko ./cmd/kinko
-./kinko version
-```
+`mise run build` prints the path to the checkout's executable. The development
+tasks use isolated data and bootstrap paths.
 
 ## Basic Usage
 
@@ -858,11 +817,9 @@ Note:
 - `kinko move local-to-shared <key>` and `kinko move shared-to-local <key>` move exactly one key, require an unlocked session, preserve the encrypted vault format, and replace destination keys only with `--overwrite`; `--yes` skips only the move confirmation.
 - Interactive `kinko delete --all` and `kinko delete --shared --all` ask for destructive confirmation before password re-entry; declined confirmation prints `aborted` without asking for the password, while `--yes` still verifies the password before loading, listing, or mutation.
 
-## Go TLS security baseline
+## BWS transport security
 
-Go modules in this repository require Go 1.27.3 or newer for the eMudhra intermediate-certificate
-mitigation (CVE-2026-111943). Rebuild existing binaries and container images to
-activate the updated `crypto/x509` verifier.
+The configured BWS executable handles TLS for Bitwarden API requests.
 
 ### Security review follow-up
 

@@ -1,0 +1,26 @@
+aes	{"blob":{"nonce_b64":"ICEiIyQlJicoKSor","ciphertext_b64":"qJB+yOkhJ0P93aa7nyIoi6Lta96B"},"context":"","key":"AAECAwQFBgcICQoLDA0ODw==","plain":"hello"}
+aes	{"blob":{"nonce_b64":"ICEiIyQlJicoKSor","ciphertext_b64":"qJB+yOmPy77i4iYdrpBmrK773ZoK","aad_b64":"a2lua28udmF1bHRfZGF0YS52MQ=="},"context":"kinko.vault_data.v1","key":"AAECAwQFBgcICQoLDA0ODw==","plain":"hello"}
+aes	{"blob":{"nonce_b64":"ICEiIyQlJicoKSor","ciphertext_b64":"a0imELK1Df+9C3bY3IvEU0/1zRrn"},"context":"","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","plain":"hello"}
+aes	{"blob":{"nonce_b64":"ICEiIyQlJicoKSor","ciphertext_b64":"a0imELJH+SpX4Ck+S6wGCQgaPTph","aad_b64":"a2lua28udmF1bHRfZGF0YS52MQ=="},"context":"kinko.vault_data.v1","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYX","plain":"hello"}
+aes	{"blob":{"nonce_b64":"ICEiIyQlJicoKSor","ciphertext_b64":"ul/KHAMbtGJDAUa5mtcbEe8HAF2/"},"context":"","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","plain":"hello"}
+aes	{"blob":{"nonce_b64":"ICEiIyQlJicoKSor","ciphertext_b64":"ul/KHAMvK8zr/167BLaat0PZgXZG","aad_b64":"a2lua28udmF1bHRfZGF0YS52MQ=="},"context":"kinko.vault_data.v1","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","plain":"hello"}
+argon2id	{"memory":8,"tag":"c75c7c2b7a7a81b9c82c61e1b95bcdc26d67c1c793a21e16a43973b196b0be95","threads":1,"time":1}
+argon2id	{"memory":16,"tag":"5245387e4800927b6b1c952166df9c0f68d4ca570b74f5f0c8a7163e8526feb2","threads":2,"time":1}
+argon2id	{"memory":32,"tag":"3989b125a1cbaab135a062bd2e711c9359dcc028b9dd4c5c7379e36ef6ab64dc","threads":1,"time":2}
+argon2id	{"memory":25,"tag":"964caae00434fd26399592759ce8534aa607c6a77e1cea83fe3cabb29461a60c","threads":3,"time":2}
+argon2id	{"memory":64,"tag":"4a50627d5def43a69ebe6add93feeffcc23dc30bcb4f3f2b048652d0ac074710","threads":1,"time":3}
+argon2id	{"memory":48,"tag":"434b8647735ecf2e52afadeb1dc911a303cc2afa6a293bf9a95474f5c26659af","threads":2,"time":3}
+argon2id	{"memory":128,"tag":"a1ec271f5b894a52d336a7ff762a8bc54edcb3f6e7782d274193e53345a594e3","threads":16,"time":1}
+argon2id	{"memory":64,"tag":"53cd7291f4b25c42aaf71714b27351ed8f878dd6d79588d5fc2945adccc2cc8f","threads":4,"time":4}
+ed25519	{"message":"fixture","public":"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=","seed":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","signature":"hiTMgGyD1XNDghHuqtex8KjJA7XGCw53ToyMEED6nnMiq5CMvnYJC6Nzkez3RMa1xw1doNEFjKVY1LddkOoPAA=="}
+meta_error	{"error":"json: cannot unmarshal array into Go value of type kinko.vaultMeta","input":"[]"}
+meta_error	{"error":"json: cannot unmarshal number -0 into Go struct field vaultMeta.kdf_params_password.threads of type uint8","input":"{\"version\":1,\"kdf_params_password\":{\"threads\":-0}}"}
+meta_error	{"error":"json: cannot unmarshal number 256 into Go struct field vaultMeta.kdf_params_password.threads of type uint8","input":"{\"version\":1,\"kdf_params_password\":{\"threads\":256}}"}
+meta_error	{"error":"json: cannot unmarshal array into Go struct field vaultMeta.kdf_params_password of type kinko.kdfParams","input":"{\"version\":1,\"kdf_params_password\":[]}"}
+meta_error	{"error":"json: cannot unmarshal number 1.0 into Go struct field vaultMeta.version of type int","input":"{\"version\":1.0}"}
+meta_error	{"error":"invalid character 'o' in literal null (expecting 'u')","input":"{\"version\":1,\"unknown\":no}"}
+data_error	{"error":"json: cannot unmarshal array into Go struct field vaultData.profiles.a.a~1b.x~0y of type string","input":"{\"profiles\":{\"a\":{\"a/b\":{\"x~y\":[]}}}}"}
+data_error	{"error":"json: cannot unmarshal number into Go struct field vaultData.shared.a~1b of type string","input":"{\"shared\":{\"a/b\":1}}"}
+data_error	{"error":"json: cannot unmarshal array into Go struct field vaultData.profiles of type map[string]map[string]map[string]string","input":"{\"profiles\":[]}"}
+config_error	{"error":"json: cannot unmarshal number into Go struct field .a of type string","input":"{\"a\":1}"}
+config_error	{"error":"json: cannot unmarshal number into Go struct field .a~1b of type string","input":"{\"a/b\":1}"}

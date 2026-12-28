@@ -1,0 +1,203 @@
+{
+  "name": "bootstrap-push-maintenance",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": false,
+  "secrets": [
+    "sync-fixture-password",
+    "fixture-kinko-token",
+    "fixture-planner-secret",
+    "fixture-updated-secret",
+    "fixture-other-secret"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+    "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+    "KINKO_BWS_SERVER_URL": "https://example.invalid",
+    "KINKO_BWS_PROJECT_ID": "fixture-project"
+  },
+  "links": {
+    "bin/stub-remote": "fake_bws",
+    "bin/stub-stateful": "fake_bws",
+    "bin/stub-partial": "fake_bws",
+    "bin/stub-garbage": "fake_bws"
+  },
+  "files": {
+    "bin/remote.json": "[{\"id\":\"record-ALPHA\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_ALPHA\",\"value\":\"fixture-planner-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"ALPHA\\\"}\",\"revisionDate\":\"revision-1\"},{\"id\":\"record-BRAVO\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_BRAVO\",\"value\":\"fixture-other-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BRAVO\\\"}\",\"revisionDate\":\"revision-1\"}]"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "stdin": "sync-fixture-password\nsync-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "machine_id": "0123456789abcdef"
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "bootstrap",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--from-machine-id=fedcba9876543210"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "sync",
+        "bootstrap",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--from-machine-id=fedcba9876543210",
+        "--yes"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--dry-run",
+        "--progress=none"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      }
+    },
+    {
+      "by": "a",
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--bws-transport=cli-legacy",
+        "--allow-secret-argv",
+        "--progress=none"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      },
+      "differs": [
+        {
+          "reason": "sync-run 4",
+          "runs": [
+            2,
+            4
+          ],
+          "files": {
+            "bin/calls.log": "other"
+          }
+        }
+      ]
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "pull",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      },
+      "differs": [
+        {
+          "reason": "sync-run 4",
+          "runs": [
+            3
+          ],
+          "files": {
+            "bin/calls.log": "other"
+          }
+        }
+      ]
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "status",
+        "--provider=bws",
+        "--json",
+        "--online"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "reconcile",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "reconcile",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--yes"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "reset",
+        "--provider=bws",
+        "--json",
+        "--checkpoint",
+        "--yes"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "id": "session",
+  "check": [
+    "src/session/kernel",
+    "src/session/dbus",
+    "src/session",
+    "tests/fixture/stores",
+    "tests/parity/session/peer",
+    "tests/bench/session"
+  ],
+  "programs": [
+    {"name": "session_peer", "package": "tests/parity/session/peer"},
+    {"name": "bench_session", "package": "tests/bench/session"}
+  ],
+  "tests": [
+    {"package": "tests/parity/session", "sanitize": ["address", "thread"]}
+  ],
+  "lean": [
+    {
+      "kernel": "src/session/kernel",
+      "extracted": "proofs/extracted/SessionKernel.lean",
+      "proof": "proofs/SessionKernelProofs.lean",
+      "mutants": [
+        {"find": "if now < expires_at", "replace": "if now <= expires_at", "theorem": "active_iff"},
+        {"find": "if expires_at == 0", "replace": "if expires_at >= 0", "theorem": "active_iff"},
+        {"find": "carry = 1", "replace": "carry = 0", "theorem": "expiry_is_floor"},
+        {"find": "now_nanos + timeout % NANOS >= NANOS", "replace": "now_nanos + timeout % NANOS >= 0", "theorem": "expiry_is_floor"}
+      ]
+    }
+  ],
+  "scripts": [
+    ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/session", "tests/fixture/stores", "tests/parity/session", "tests/bench/session"],
+    ["python", "-B", "tests/parity/session/test_oracle.py"]
+  ]
+}

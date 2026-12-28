@@ -1,0 +1,131 @@
+{
+  "name": "migration-config-explosion",
+  "keychain": true,
+  "secrets": [
+    "session-vector-password"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "TZ": "UTC",
+    "TMPDIR": "{root}"
+  },
+  "steps": [
+    {
+      "write": {
+        "data/lock/.setup": ""
+      }
+    },
+    {
+      "remove": [
+        "data/lock/.setup"
+      ]
+    },
+    {
+      "by": "a",
+      "args": [
+        "migration",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "migration",
+        "--yes",
+        "--json"
+      ],
+      "exit": 0,
+      "stdin": "session-vector-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "doctor"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "unlock",
+        "--permanent"
+      ],
+      "exit": 0,
+      "stdin": "session-vector-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "config",
+        "set",
+        "parity",
+        "first"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "config",
+        "set",
+        "other",
+        "second"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "config",
+        "show"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "config",
+        "show"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "explosion"
+      ],
+      "exit": 0,
+      "stdin": "session-vector-password\nyes\nwrong\n",
+      "save": {
+        "confirmation": {
+          "stderr": "Type confirmation token \"([A-F0-9]{12})\" to proceed:"
+        }
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "explosion"
+      ],
+      "exit": 0,
+      "stdin": "session-vector-password\nyes\n{confirmation}\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "doctor"
+      ],
+      "exit": 13
+    }
+  ],
+  "files": {
+    "data/vault/meta.v1.json": "{\n  \"version\": 1,\n  \"salt_password_b64\": \"ampqampqampqampqampqag==\",\n  \"wrapped_dek_pass_b64\": \"{\\\"nonce_b64\\\":\\\"kgBuMhriUyoxFKTB\\\",\\\"ciphertext_b64\\\":\\\"o6Tx+HZ6I6j/L7N8mlnJXd7lWyW41KwiXIJ4moq1E1nl4Vpzfh5u9/dpIae/5cCH\\\",\\\"aad_b64\\\":\\\"a2lua28ud3JhcHBlZF9kZWtfcGFzcy52MQ==\\\"}\",\n  \"session_pub_key_b64\": \"A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=\",\n  \"enc_session_priv_key_b64\": \"{\\\"nonce_b64\\\":\\\"NHEZOCEgeKr5ZM7v\\\",\\\"ciphertext_b64\\\":\\\"q2iMWhrYHCnkBa9Z4plZja2bSbOfixs0VMsfDJeUSscXGj2ZrCu2RGtCa8CLbrrLWgL19mhO0KS0kUvt6SRpITKrYAIjtqamarBbp9sBYAg=\\\",\\\"aad_b64\\\":\\\"a2lua28uc2Vzc2lvbl9wcml2X2tleS52MQ==\\\"}\",\n  \"session_key_source\": \"random\",\n  \"kdf_params_password\": {\n    \"algorithm\": \"argon2id\",\n    \"time\": 1,\n    \"memory\": 8,\n    \"threads\": 1,\n    \"key_len\": 32\n  },\n  \"updated_at\": \"2026-01-01T00:00:00Z\"\n}",
+    "data/vault/.kinko-vault-marker": "kinko-vault-v1\n",
+    "data/vault/config.v1.bin": "{\"nonce_b64\":\"NjY2NjY2NjY2NjY2\",\"ciphertext_b64\":\"XUZ3s+gMox8Wxa90AsiCJmBo\",\"aad_b64\":\"a2lua28uY29uZmlnLnYx\"}"
+  },
+  "platforms": [
+    "darwin",
+    "linux"
+  ]
+}

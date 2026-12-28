@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "salt_password_b64": "ampqampqampqampqampqag==",
+  "wrapped_dek_pass_b64": "{\"nonce_b64\":\"kgBuMhriUyoxFKTB\",\"ciphertext_b64\":\"o6Tx+HZ6I6j/L7N8mlnJXd7lWyW41KwiXIJ4moq1E1nl4Vpzfh5u9/dpIae/5cCH\",\"aad_b64\":\"a2lua28ud3JhcHBlZF9kZWtfcGFzcy52MQ==\"}",
+  "session_pub_key_b64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "enc_session_priv_key_b64": "{\"nonce_b64\":\"NHEZOCEgeKr5ZM7v\",\"ciphertext_b64\":\"q2iMWhrYHCnkBa9Z4plZja2bSbOfixs0VMsfDJeUSscXGj2ZrCu2RGtCa8CLbrrLWgL19mhO0KS0kUvt6SRpITKrYAIjtqamarBbp9sBYAg=\",\"aad_b64\":\"a2lua28uc2Vzc2lvbl9wcml2X2tleS52MQ==\"}",
+  "session_key_source": "random",
+  "kdf_params_password": {
+    "algorithm": "argon2id",
+    "time": 1,
+    "memory": 8,
+    "threads": 1,
+    "key_len": 32
+  },
+  "updated_at": "2026-01-01T00:00:00Z",
+  "machine_id": "123456789abcdef0"
+}

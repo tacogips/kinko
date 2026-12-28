@@ -1,0 +1,3 @@
+src/sync/probe.odin
+strings.to_writer(&builder)
+fmt.sbprint(&builder, text)

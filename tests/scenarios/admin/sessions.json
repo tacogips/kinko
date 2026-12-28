@@ -1,0 +1,122 @@
+{
+  "name": "sessions",
+  "keychain": true,
+  "secrets": [
+    "admin-original-fixture",
+    "admin-fixture-value"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "TZ": "UTC"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "exit": 0,
+      "stdin": "admin-original-fixture\nadmin-original-fixture\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "unlock"
+      ],
+      "exit": 0,
+      "stdin": "admin-original-fixture\n",
+      "masks": [
+        "local-time"
+      ]
+    },
+    {
+      "by": "a",
+      "args": [
+        "set",
+        "SHARED_DEMO=admin-fixture-value",
+        "--shared"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "status"
+      ],
+      "exit": 0,
+      "masks": [
+        "local-time"
+      ]
+    },
+    {
+      "by": "b",
+      "args": [
+        "get",
+        "SHARED_DEMO"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "unlock",
+        "--permanent"
+      ],
+      "exit": 0,
+      "stdin": "admin-original-fixture\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "status"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "get",
+        "SHARED_DEMO"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "lock"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "status"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "get",
+        "SHARED_DEMO"
+      ],
+      "exit": 1
+    },
+    {
+      "by": "a",
+      "args": [
+        "unlock",
+        "--timeout=1ns"
+      ],
+      "exit": 13,
+      "stdin": "admin-original-fixture\n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "status"
+      ],
+      "exit": 0
+    }
+  ]
+}

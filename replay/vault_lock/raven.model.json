@@ -1,0 +1,7 @@
+{
+  "spec": "specs/vault_lock.qnt",
+  "module": "vault_lock",
+  "package": "main",
+  "prefix": "vault_lock",
+  "action": {"var": "last"}
+}

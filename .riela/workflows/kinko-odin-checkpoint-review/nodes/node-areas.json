@@ -1,0 +1,44 @@
+{
+  "id": "areas",
+  "description": "List the review angles.",
+  "nodeType": "command",
+  "command": {
+    "scriptPath": "scripts/areas.py"
+  },
+  "variables": {},
+  "output": {
+    "description": "List the review angles.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "areas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "scope"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "areas"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

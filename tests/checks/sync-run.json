@@ -1,0 +1,292 @@
+{
+  "id": "sync-run",
+  "check": [
+    "src/sync/run",
+    "src/sync/run/durable",
+    "tests/fixture/sync_engine",
+    "tests/parity/sync-run",
+    "replay/sync_run"
+  ],
+  "programs": [
+    {
+      "name": "sync_run_replay",
+      "package": "replay/sync_run"
+    }
+  ],
+  "uses": [
+    "fake_bws"
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/sync-run",
+      "sanitize": [
+        "address",
+        "thread"
+      ]
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/sync/run/durable",
+      "extracted": "proofs/extracted/SyncDurable.lean",
+      "proof": "proofs/SyncDurable.lean",
+      "mutants": [
+        {
+          "find": "if delay > p.max_delay { delay = p.max_delay }",
+          "replace": "if delay > p.max_delay { delay = jitter }",
+          "theorem": "wait_is_bounded"
+        },
+        {
+          "find": "c.waited_all > GLOBAL_BUDGET || delay > GLOBAL_BUDGET - c.waited_all",
+          "replace": "false",
+          "theorem": "wait_is_bounded"
+        },
+        {
+          "find": "if !transient || c.attempt >= p.retries",
+          "replace": "if !transient",
+          "theorem": "wait_is_bounded"
+        },
+        {
+          "find": "if c.cap <= p.max_delay / 2 { r.clock.cap = c.cap * 2 }",
+          "replace": "r.clock.cap = c.cap * 2",
+          "theorem": "wait_is_bounded"
+        },
+        {
+          "find": "if !transient || c.attempt >= p.retries",
+          "replace": "if c.attempt >= p.retries",
+          "theorem": "only_transient_waits"
+        },
+        {
+          "find": "if sent < 2 && untouched",
+          "replace": "if untouched",
+          "theorem": "send_needs_untouched"
+        },
+        {
+          "find": "if sent > 0 && applied",
+          "replace": "if applied",
+          "theorem": "confirm_needs_result"
+        },
+        {
+          "find": "untouched := look == .Pinned",
+          "replace": "untouched := look == .Pinned || look == .Unknown",
+          "theorem": "doubt_stops"
+        },
+        {
+          "find": "if !r.opened { return .Save_State }",
+          "replace": "if !r.opened { return .Send }",
+          "theorem": "send_is_prepared"
+        },
+        {
+          "find": "if r.local_staged && !r.vault_saved { return .Save_Vault }",
+          "replace": "if r.local_staged && !r.vault_saved && r.left { return .Save_Vault }",
+          "theorem": "finish_is_last"
+        },
+        {
+          "find": "if mode == .Never { return .Must_Reset }",
+          "replace": "if false { return .Must_Reset }",
+          "theorem": "unfinished_is_protected"
+        },
+        {
+          "find": "if continues { return .Continue }",
+          "replace": "if continues { return .Fresh }",
+          "theorem": "require_resumes"
+        }
+      ]
+    }
+  ],
+  "quint": [
+    {
+      "spec": "specs/sync_run.qnt",
+      "main": "sync_run",
+      "step": "step",
+      "invariant": "safe",
+      "extracted": [
+        {
+          "kernel": "src/sync/run/durable",
+          "file": "specs/extracted/sync_durable.qnt"
+        },
+        {
+          "kernel": "src/sync/kernel",
+          "file": "specs/extracted/sync_kernel.qnt"
+        }
+      ],
+      "witnesses": [
+        "never_finished",
+        "never_continued",
+        "never_adopted",
+        "never_updated",
+        "never_deleted",
+        "never_deleted_here",
+        "never_pushed_2",
+        "never_dropped_later"
+      ],
+      "mutants": [
+        {
+          "kernel": "src/sync/run/durable",
+          "find": "if !r.opened { return .Save_State }",
+          "replace": "if !r.opened { return .Send }",
+          "breaks": "unsaved_send"
+        },
+        {
+          "kernel": "src/sync/run/durable",
+          "find": "if r.unsaved { return .Save_State }",
+          "replace": "if r.unsaved && !r.opened { return .Save_State }",
+          "breaks": "two_open"
+        },
+        {
+          "kernel": "src/sync/run/durable",
+          "find": "if r.local_staged && !r.vault_saved { return .Save_Vault }",
+          "replace": "if r.local_staged && !r.vault_saved && r.left { return .Save_Vault }",
+          "breaks": "false_base"
+        },
+        {
+          "kernel": "src/sync/run/durable",
+          "find": "if sent < 2 && untouched { return .Send }",
+          "replace": "if sent < 2 && (untouched || sent > 0) { return .Send }",
+          "breaks": "unseen"
+        },
+        {
+          "kernel": "src/sync/run/durable",
+          "find": "if sent > 0 && applied { return .Confirm }",
+          "replace": "if sent == 1 && applied { return .Send }\n\tif sent > 0 && applied { return .Confirm }",
+          "breaks": "duplicate"
+        },
+        {
+          "kernel": "src/sync/run/durable",
+          "find": "if continues { return .Continue }",
+          "replace": "if true { return .Continue }",
+          "breaks": "unapproved"
+        },
+        {
+          "kernel": "src/sync/run/durable",
+          "find": "if continues { return .Continue }",
+          "replace": "if continues { return .Other_Plan }",
+          "breaks": "stuck"
+        },
+        {
+          "kernel": "src/sync/kernel",
+          "find": "if by == .Remote || (by != .Local && target == .Local)",
+          "replace": "if by != .Local && target == .Local",
+          "breaks": "rule_side"
+        }
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "spec": "specs/sync_run.qnt",
+      "main": "sync_run",
+      "step": "step",
+      "invariant": "safe",
+      "adapter": "replay/sync_run",
+      "coverage": "sharded",
+      "samples": 10000,
+      "traces": 800,
+      "steps": 40,
+      "seed": 42,
+      "mutants": [
+        {
+          "file": "src/sync/run/durable/durable.odin",
+          "find": "if !r.opened { return .Save_State }",
+          "replace": "if !r.opened { return .Send }"
+        },
+        {
+          "file": "src/sync/run/durable/durable.odin",
+          "find": "if r.unsaved { return .Save_State }",
+          "replace": "if r.unsaved && !r.opened { return .Save_State }"
+        },
+        {
+          "file": "src/sync/run/durable/durable.odin",
+          "find": "if r.local_staged && !r.vault_saved { return .Save_Vault }",
+          "replace": "if r.local_staged && !r.vault_saved && r.left { return .Save_Vault }"
+        },
+        {
+          "file": "src/sync/run/durable/durable.odin",
+          "find": "if sent < 2 && untouched { return .Send }",
+          "replace": "if sent < 2 && (untouched || sent > 0) { return .Send }"
+        },
+        {
+          "file": "src/sync/run/durable/durable.odin",
+          "find": "if sent > 0 && applied { return .Confirm }",
+          "replace": "if sent == 1 && applied { return .Send }\n\tif sent > 0 && applied { return .Confirm }"
+        },
+        {
+          "file": "src/sync/run/durable/durable.odin",
+          "find": "if continues { return .Continue }",
+          "replace": "if true { return .Continue }"
+        },
+        {
+          "file": "src/sync/run/durable/durable.odin",
+          "find": "if continues { return .Continue }",
+          "replace": "if continues { return .Other_Plan }"
+        },
+        {
+          "file": "src/sync/kernel/kernel.odin",
+          "find": "if by == .Remote || (by != .Local && target == .Local)",
+          "replace": "if by != .Local && target == .Local"
+        },
+        {
+          "file": "src/sync/run/executor.odin",
+          "find": "switch durable.next_move(kind, look, x.sent) {",
+          "replace": "switch (.Send if kind == .Create && x.sent == 1 else durable.next_move(kind, look, x.sent)) {"
+        },
+        {
+          "file": "src/sync/run/executor.odin",
+          "find": "x.changes[x.at] = change",
+          "replace": "if record != nil { change.what = .Keep }\n\tx.changes[x.at] = change"
+        },
+        {
+          "file": "src/sync/run/executor.odin",
+          "find": "x.sent = 0",
+          "replace": "if x.sent != 1 { x.sent = 0 }"
+        },
+        {
+          "file": "src/sync/run/executor.odin",
+          "find": "return report(w, &x, .None, {}, a)",
+          "replace": "return report(w, &x, .Run, fault.fixed(1, \"injected error after completed checkpoint save\"), a)"
+        },
+        {
+          "file": "src/sync/run/resume.odin",
+          "find": "\t\tif !settled {\n\t\t\tresult[count] = rule",
+          "replace": "\t\tif settled {\n\t\t\tsettled = false\n\t\t\tfor &old in c.actions {\n\t\t\t\tif model.digest_text(&old.entry_id) == rule.entry_id && rule.by == old.resolution { settled = true; break }\n\t\t\t}\n\t\t}\n\t\tif !settled {\n\t\t\tresult[count] = rule"
+        }
+      ],
+      "fixed": [
+        "tests/regression/sync_run/later-conditional-retry.itf.json",
+        "tests/regression/sync_run/local-vault-before-finish.itf.json",
+        "tests/regression/sync_run/lost-create.itf.json",
+        "tests/regression/sync_run/resume-local-delete.itf.json"
+      ]
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/parity/sync-run/check_witnesses.py"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/parity/sync-run/check_replay_exits.py"
+    ],
+    [
+      "python",
+      "-B",
+      ".agents/odin-safety/check.py",
+      "--strict",
+      "src/sync/run",
+      "tests/fixture/sync_engine",
+      "tests/parity/sync-run",
+      "replay/sync_run"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/differential.py",
+      "--scenarios",
+      "tests/scenarios/sync-run",
+      "--reference-only"
+    ]
+  ]
+}

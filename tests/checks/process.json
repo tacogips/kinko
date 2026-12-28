@@ -1,0 +1,76 @@
+{
+  "id": "process",
+  "check": [
+    "src/process/kernel",
+    "src/process",
+    "tests/child_helper",
+    "tests/parity/process/probe",
+    "tests/parity/process"
+  ],
+  "programs": [
+    {
+      "name": "child_helper",
+      "package": "tests/child_helper"
+    },
+    {
+      "name": "process_probe",
+      "package": "tests/parity/process/probe"
+    }
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/process",
+      "sanitize": [
+        "address",
+        "thread"
+      ],
+      "threads": 1
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/process/kernel",
+      "extracted": "proofs/extracted/Capture.lean",
+      "proof": "proofs/CaptureProofs.lean",
+      "mutants": [
+        {
+          "find": "(s.out_closed && s.err_closed)",
+          "replace": "(s.out_closed || s.err_closed)",
+          "theorem": "success_is_complete"
+        },
+        {
+          "find": "&& !s.reaped && !s.killed",
+          "replace": "&& !s.killed",
+          "theorem": "kill_only_owned"
+        },
+        {
+          "find": "} else if s.failure == NONE {",
+          "replace": "} else {",
+          "theorem": "failure_sticks"
+        },
+        {
+          "find": "next.reaped = true",
+          "replace": "next.reaped = false",
+          "theorem": "failure_ends_with_exit"
+        },
+        {
+          "find": "next.killed = true",
+          "replace": "next.killed = false",
+          "theorem": "failure_is_killed"
+        }
+      ]
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/parity/process/test_descriptors.py"
+    ],
+    [
+      "python",
+      "-B",
+      "tests/parity/process/test_oracle.py"
+    ]
+  ]
+}

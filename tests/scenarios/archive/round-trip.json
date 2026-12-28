@@ -1,0 +1,32 @@
+{
+  "name": "archive-locked-vault-round-trip",
+  "platforms": ["darwin", "linux", "windows"],
+  "keychain": true,
+  "secrets": ["archive-fixture-pw", "archive-local-fixture", "archive-shared-fixture"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "archive-fixture-pw\narchive-fixture-pw\n", "exit": 0},
+    {"by": "a", "args": ["unlock", "--permanent"], "stdin": "archive-fixture-pw\n", "exit": 0},
+    {"by": "a", "args": ["set"], "stdin": "ARCHIVE_LOCAL=archive-local-fixture\n", "exit": 0},
+    {"by": "a", "args": ["set", "--shared"], "stdin": "ARCHIVE_SHARED=archive-shared-fixture\n", "exit": 0},
+    {"by": "a", "args": ["folder", "status"], "exit": 0},
+    {"by": "a", "args": ["lock"], "exit": 0},
+    {
+      "by": "a", "args": ["backup", "--current-stdin", "{root}/backups"],
+      "stdin": "archive-fixture-pw\n", "exit": 0,
+      "save": {"archive": {"path": "backups/kinko-backup-*.zip"}},
+      "archives": {"backups/{archive}": "archive-fixture-pw"}
+    },
+    {
+      "by": "b", "at": "copy",
+      "args": ["restore", "--current-stdin", "--include-bootstrap", "{root}/backups/{archive}"],
+      "stdin": "archive-fixture-pw\n", "exit": 0
+    },
+    {"by": "b", "at": "copy", "args": ["unlock", "--permanent"], "stdin": "archive-fixture-pw\n", "exit": 0},
+    {"by": "a", "args": ["show", "--all-scopes", "--reveal", "--force"], "stdin": "archive-fixture-pw\n", "exit": 0},
+    {"by": "b", "at": "copy", "args": ["show", "--all-scopes", "--reveal", "--force"],
+      "stdin": "archive-fixture-pw\n", "exit": 0},
+    {"by": "b", "at": "copy", "args": ["folder", "status"], "exit": 0},
+    {"by": "b", "at": "copy", "args": ["lock"], "exit": 0}
+  ]
+}

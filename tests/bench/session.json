@@ -1,0 +1,10 @@
+[
+  {
+    "name": "session-load-dek",
+    "program": "bench_session",
+    "runs": 50,
+    "go_ns": {
+      "load-dek-10000": 1141849167
+    }
+  }
+]

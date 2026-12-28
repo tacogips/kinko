@@ -1,0 +1,454 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "source": "specs/sync_plan.qnt",
+    "status": "ok",
+    "description": "Deleting only the local copy removes the baseline and preserves ownership of the remote record."
+  },
+  "vars": [
+    "agreed",
+    "bad",
+    "base",
+    "clock",
+    "deleted",
+    "here",
+    "last",
+    "owner",
+    "quiet",
+    "syncs",
+    "target",
+    "there"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "agreed": {
+        "#bigint": "0"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "clock": {
+        "#bigint": "0"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "0"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "init",
+        "side": {
+          "tag": "Side_Remote",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "0"
+      },
+      "target": {
+        "tag": "Side_Remote",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "agreed": {
+        "#bigint": "0"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "clock": {
+        "#bigint": "1"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "0"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "edit_there",
+        "side": {
+          "tag": "Side_Remote",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "0"
+      },
+      "target": {
+        "tag": "Side_Remote",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "agreed": {
+        "#bigint": "2"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      },
+      "clock": {
+        "#bigint": "1"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "2"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Keep",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "sync",
+        "side": {
+          "tag": "Side_Local",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "1"
+      },
+      "target": {
+        "tag": "Side_Local",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "agreed": {
+        "#bigint": "2"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      },
+      "clock": {
+        "#bigint": "1"
+      },
+      "deleted": false,
+      "here": {
+        "#bigint": "1"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "edit_here",
+        "side": {
+          "tag": "Side_Remote",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "1"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "1"
+      },
+      "target": {
+        "tag": "Side_Local",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "agreed": {
+        "#bigint": "0"
+      },
+      "bad": {
+        "#set": []
+      },
+      "base": {
+        "id": {
+          "#bigint": "0"
+        },
+        "rev": {
+          "#bigint": "0"
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "clock": {
+        "#bigint": "1"
+      },
+      "deleted": true,
+      "here": {
+        "#bigint": "0"
+      },
+      "last": {
+        "by": {
+          "tag": "Resolution_Delete_Local",
+          "value": {
+            "#tup": []
+          }
+        },
+        "key_out": false,
+        "mode": {
+          "tag": "Delete_Mode_Auto",
+          "value": {
+            "#tup": []
+          }
+        },
+        "op": "sync",
+        "side": {
+          "tag": "Side_Local",
+          "value": {
+            "#tup": []
+          }
+        },
+        "v": {
+          "#bigint": "0"
+        }
+      },
+      "owner": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      },
+      "quiet": false,
+      "syncs": {
+        "#bigint": "2"
+      },
+      "target": {
+        "tag": "Side_Local",
+        "value": {
+          "#tup": []
+        }
+      },
+      "there": {
+        "id": {
+          "#bigint": "1"
+        },
+        "rev": {
+          "#bigint": "1"
+        },
+        "v": {
+          "#bigint": "2"
+        }
+      }
+    }
+  ]
+}

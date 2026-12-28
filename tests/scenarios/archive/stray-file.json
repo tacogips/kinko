@@ -1,0 +1,21 @@
+{
+  "name": "archive-stray-file-warning",
+  "secrets": ["archive-fixture-pw"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "archive-fixture-pw\narchive-fixture-pw\n", "exit": 0},
+    {"write": {"data/notes.txt": "a note\n", "data/vault/old.bin": "old\n"}},
+    {
+      "by": "a", "args": ["backup", "--current-stdin", "{root}/backups"],
+      "stdin": "archive-fixture-pw\n", "exit": 0,
+      "save": {"archive": {"path": "backups/kinko-backup-*.zip"}},
+      "archives": {"backups/{archive}": "archive-fixture-pw"},
+      "differs": [{
+        "reason": "folder-archive V7",
+        "stderr": "warning: this backup cannot be restored until these files are removed from the data directory: notes.txt, vault/old.bin\n"
+      }]
+    },
+    {"by": "b", "at": "copy", "args": ["restore", "--current-stdin", "{root}/backups/{archive}"],
+      "stdin": "archive-fixture-pw\n", "exit": 11}
+  ]
+}

@@ -1,0 +1,1144 @@
+[
+  {
+    "name": "sync-push-unchanged-10",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-push-unchanged-1000",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 999,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-push-unchanged-10000",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9999,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20,
+    "timeout": 1800
+  },
+  {
+    "name": "sync-pull-unchanged-10",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "pull",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-pull-unchanged-1000",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 999,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "pull",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-pull-unchanged-10000",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9999,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "pull",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20,
+    "timeout": 1800
+  },
+  {
+    "name": "sync-status-online-10",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "status",
+        "--provider=bws",
+        "--json",
+        "--online"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-status-online-1000",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 999,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "status",
+        "--provider=bws",
+        "--json",
+        "--online"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-status-online-10000",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9999,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "pull",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--progress=none"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "status",
+        "--provider=bws",
+        "--json",
+        "--online"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20,
+    "timeout": 1800
+  },
+  {
+    "name": "sync-pull-new-10",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "pull",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-pull-new-1000",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 999,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "pull",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-push-new-10",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 9,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "bootstrap",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--from-machine-id=fedcba9876543210",
+          "--yes"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none",
+        "--bws-transport=cli-legacy",
+        "--allow-secret-argv"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      }
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "sync-push-new-100",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "secrets": [
+      "sync-bench-fixture-password",
+      "fixture-kinko-token",
+      "fixture-benchmark-value"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "KINKO_BWS_SERVER_URL": "https://example.invalid",
+      "KINKO_BWS_PROJECT_ID": "fixture-project"
+    },
+    "links": {
+      "bin/stub-remote": "fake_bws",
+      "bin/stub-stateful": "fake_bws"
+    },
+    "files": {
+      "bin/remote.json": [
+        "[\n",
+        "{\"id\":\"record-BENCH_LAST\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_BENCH_LAST\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_LAST\\\"}\",\"revisionDate\":\"fixture-revision\"}",
+        {
+          "count": 99,
+          "as": "i",
+          "parts": [
+            ",\n{\"id\":\"record-BENCH_{i}\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_BENCH_{i}\",\"value\":\"fixture-benchmark-value\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BENCH_{i}\\\"}\",\"revisionDate\":\"fixture-revision\"}"
+          ]
+        },
+        "\n]"
+      ],
+      "bin/mode": "remote_format=lines\n"
+    },
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "sync-bench-fixture-password\nsync-bench-fixture-password\n",
+        "exit": 0
+      },
+      {
+        "machine_id": "0123456789abcdef"
+      },
+      {
+        "args": [
+          "sync",
+          "bootstrap",
+          "--provider=bws",
+          "--json",
+          "--project-id=fixture-project",
+          "--from-machine-id=fedcba9876543210",
+          "--yes"
+        ],
+        "stdin": "sync-bench-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--json",
+        "--project-id=fixture-project",
+        "--progress=none",
+        "--bws-transport=cli-legacy",
+        "--allow-secret-argv"
+      ],
+      "stdin": "sync-bench-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      }
+    },
+    "reset": [
+      "data/vault/vault.v1.bin",
+      "data/vault/config.v1.bin",
+      "bin/calls.log",
+      "bin/mutations.log",
+      "bin/state.json"
+    ],
+    "lines": [
+      "bin/calls.log",
+      "bin/mutations.log"
+    ],
+    "warmup": 1,
+    "runs": 20
+  },
+  {
+    "name": "fake-bws-startup",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "startup": "fake_bws",
+    "warmup": 1,
+    "runs": 20
+  }
+]

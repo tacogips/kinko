@@ -1,0 +1,48 @@
+{
+  "id": "contract",
+  "description": "Opus 5.6 reconciles the areas and cuts implementation packages.",
+  "executionBackend": "claude-code-agent",
+  "model": "claude-opus-5-6",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/contract.md",
+  "variables": {},
+  "output": {
+    "description": "Opus 5.6 reconciles the areas and cuts implementation packages.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "package_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "addressed_findings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "package_ids",
+        "decisions",
+        "addressed_findings"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

@@ -1,0 +1,145 @@
+{
+  "id": "sync-plan",
+  "check": [
+    "src/sync/kernel",
+    "src/sync/model",
+    "src/sync",
+    "src/bws/format",
+    "replay/sync_plan",
+    "tests/fixture/sync_plan",
+    "tests/bench/sync-plan",
+    "tests/parity/sync-plan"
+  ],
+  "programs": [
+    {
+      "package": "tests/bench/sync-plan",
+      "name": "bench_sync_plan"
+    },
+    {
+      "package": "replay/sync_plan",
+      "name": "sync_plan_replay"
+    }
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/sync-plan",
+      "threads": 1,
+      "sanitize": [
+        "address",
+        "thread"
+      ]
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/sync/kernel",
+      "extracted": "proofs/extracted/SyncKernel.lean",
+      "proof": "proofs/SyncKernelProofs.lean",
+      "mutants": [
+        {
+          "find": "m.reserved || m.key_out ||",
+          "replace": "m.reserved || (m.key_out && !m.shared) ||",
+          "theorem": "exclusion_wins"
+        },
+        {
+          "find": "} else if s.same_revision {",
+          "replace": "} else if true {",
+          "theorem": "push_is_safe"
+        },
+        {
+          "find": "if kind == .Ignore || kind == .Conflict { return .Keep }",
+          "replace": "if kind == .Ignore { return .Record }\n\tif kind == .Conflict { return .Keep }",
+          "theorem": "ignored_keeps_baseline"
+        },
+        {
+          "find": "if by == .Remote || (by != .Local && target == .Local)",
+          "replace": "if by != .Local && target == .Local",
+          "theorem": "rule_names_the_side"
+        },
+        {
+          "find": "d.refused = e == .Delete_Remote && !proof",
+          "replace": "d.refused = false",
+          "theorem": "remote_delete_needs_proof"
+        }
+      ]
+    }
+  ],
+  "quint": [
+    {
+      "spec": "specs/sync_plan.qnt",
+      "main": "sync_plan",
+      "invariant": "safe",
+      "step": "step",
+      "extracted": [
+        {
+          "kernel": "src/sync/kernel",
+          "file": "specs/extracted/sync_kernel.qnt"
+        }
+      ],
+      "tests": [
+        "sync_plan_regression"
+      ],
+      "witnesses": [
+        "never_conflict",
+        "never_deleted",
+        "never_owner_only"
+      ],
+      "mutants": [
+        {
+          "kernel": "src/sync/kernel",
+          "find": "m.reserved || m.key_out ||",
+          "replace": "m.reserved || (m.key_out && !m.shared) ||",
+          "breaks": "fence"
+        },
+        {
+          "kernel": "src/sync/kernel",
+          "find": "} else if s.same_revision {",
+          "replace": "} else if true {",
+          "breaks": "lost_edit"
+        },
+        {
+          "kernel": "src/sync/kernel",
+          "find": "if kind == .Ignore || kind == .Conflict { return .Keep }",
+          "replace": "if kind == .Ignore { return .Record }\n\tif kind == .Conflict { return .Keep }",
+          "breaks": "false_baseline"
+        },
+        {
+          "kernel": "src/sync/kernel",
+          "find": "if by == .Remote || (by != .Local && target == .Local)",
+          "replace": "if by != .Local && target == .Local",
+          "breaks": "rule_side"
+        }
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "spec": "specs/sync_plan.qnt",
+      "main": "sync_plan",
+      "invariant": "safe",
+      "step": "step",
+      "adapter": "replay/sync_plan",
+      "coverage": "sharded",
+      "samples": 512,
+      "traces": 512,
+      "steps": 20,
+      "seed": 42,
+      "fixed": [
+        "tests/regression/sync_plan.itf.json",
+        "tests/fixture/sync_plan/empty_push.itf.json"
+      ],
+      "mutants": [
+        {
+          "file": "src/sync/plan.odin",
+          "find": "if !includes(in_.selector, row.id) do continue",
+          "replace": "if !includes(in_.selector, row.id) && row.id.scope != model.SCOPE_SHARED do continue"
+        },
+        {
+          "file": "src/sync/kernel/kernel.odin",
+          "find": "if by == .Remote || (by != .Local && target == .Local)",
+          "replace": "if by != .Local && target == .Local"
+        }
+      ]
+    }
+  ]
+}

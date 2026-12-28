@@ -1,0 +1,499 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "specs/vault_lock.qnt",
+    "status": "ok",
+    "description": "Vault lock regression trace",
+    "timestamp": 1798370220245
+  },
+  "vars": [
+    "last",
+    "state"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "last": {
+        "tag": "Init",
+        "value": {
+          "#bigint": "1"
+        }
+      },
+      "state": {
+        "attempts": {
+          "#map": [
+            [
+              {
+                "#bigint": "0"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "1"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "2"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ]
+          ]
+        },
+        "intentFile": {
+          "#bigint": "0"
+        },
+        "lockFile": {
+          "#bigint": "4"
+        },
+        "taken": false
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "last": {
+        "tag": "Step",
+        "value": {
+          "#bigint": "2"
+        }
+      },
+      "state": {
+        "attempts": {
+          "#map": [
+            [
+              {
+                "#bigint": "0"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "1"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "2"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Read",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ]
+          ]
+        },
+        "intentFile": {
+          "#bigint": "0"
+        },
+        "lockFile": {
+          "#bigint": "4"
+        },
+        "taken": false
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "last": {
+        "tag": "Step",
+        "value": {
+          "#bigint": "1"
+        }
+      },
+      "state": {
+        "attempts": {
+          "#map": [
+            [
+              {
+                "#bigint": "0"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "1"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Read",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "2"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Read",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ]
+          ]
+        },
+        "intentFile": {
+          "#bigint": "0"
+        },
+        "lockFile": {
+          "#bigint": "4"
+        },
+        "taken": false
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "last": {
+        "tag": "Step",
+        "value": {
+          "#bigint": "2"
+        }
+      },
+      "state": {
+        "attempts": {
+          "#map": [
+            [
+              {
+                "#bigint": "0"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "1"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Read",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "2"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Intent",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "4"
+                }
+              }
+            ]
+          ]
+        },
+        "intentFile": {
+          "#bigint": "0"
+        },
+        "lockFile": {
+          "#bigint": "4"
+        },
+        "taken": false
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "last": {
+        "tag": "Step",
+        "value": {
+          "#bigint": "2"
+        }
+      },
+      "state": {
+        "attempts": {
+          "#map": [
+            [
+              {
+                "#bigint": "0"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "1"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Read",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "2"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Recheck",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "4"
+                }
+              }
+            ]
+          ]
+        },
+        "intentFile": {
+          "#bigint": "3"
+        },
+        "lockFile": {
+          "#bigint": "4"
+        },
+        "taken": false
+      }
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "last": {
+        "tag": "Fault",
+        "value": {
+          "#bigint": "2"
+        }
+      },
+      "state": {
+        "attempts": {
+          "#map": [
+            [
+              {
+                "#bigint": "0"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "1"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Read",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "2"
+              },
+              {
+                "afterDrop": "Failed",
+                "phase": "Drop",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "4"
+                }
+              }
+            ]
+          ]
+        },
+        "intentFile": {
+          "#bigint": "3"
+        },
+        "lockFile": {
+          "#bigint": "4"
+        },
+        "taken": false
+      }
+    },
+    {
+      "#meta": {
+        "index": 6
+      },
+      "last": {
+        "tag": "Step",
+        "value": {
+          "#bigint": "2"
+        }
+      },
+      "state": {
+        "attempts": {
+          "#map": [
+            [
+              {
+                "#bigint": "0"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Try",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "1"
+              },
+              {
+                "afterDrop": "Try",
+                "phase": "Read",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "0"
+                }
+              }
+            ],
+            [
+              {
+                "#bigint": "2"
+              },
+              {
+                "afterDrop": "Failed",
+                "phase": "Failed",
+                "retry": {
+                  "#bigint": "0"
+                },
+                "stale": {
+                  "#bigint": "4"
+                }
+              }
+            ]
+          ]
+        },
+        "intentFile": {
+          "#bigint": "0"
+        },
+        "lockFile": {
+          "#bigint": "4"
+        },
+        "taken": false
+      }
+    }
+  ]
+}

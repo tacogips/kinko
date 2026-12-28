@@ -1,0 +1,138 @@
+[
+  {
+    "name": "doctor-offline",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "links": {
+      "bin/stub-success": "fake_bws"
+    },
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-success",
+      "KINKO_BWS_CONFIG_FILE": "{root}/bin/config",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "PARENT_ONLY_MARKER": "fixture-parent-only"
+    },
+    "secrets": [
+      "bws-fixture-password",
+      "fixture-kinko-token",
+      "fixture-parent-token"
+    ],
+    "files": {
+      "bin/config": "[default]\nserver_base=https://vault.example.invalid/\n",
+      "bin/mode": "empty_token=version\n"
+    },
+    "warmup": 1,
+    "runs": 20,
+    "lines": [
+      "bin/calls.log"
+    ],
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "bws-fixture-password\nbws-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "doctor",
+        "--provider=bws"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 0
+    }
+  },
+  {
+    "name": "doctor-online",
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "keychain": false,
+    "links": {
+      "bin/stub-success": "fake_bws"
+    },
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off",
+      "KINKO_BWS_BIN": "{root}/bin/stub-success",
+      "KINKO_BWS_CONFIG_FILE": "{root}/bin/config",
+      "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+      "PARENT_ONLY_MARKER": "fixture-parent-only"
+    },
+    "secrets": [
+      "bws-fixture-password",
+      "fixture-kinko-token",
+      "fixture-parent-token"
+    ],
+    "files": {
+      "bin/config": "[default]\nserver_base=https://vault.example.invalid/\n",
+      "bin/mode": "empty_token=version\n"
+    },
+    "warmup": 1,
+    "runs": 20,
+    "lines": [
+      "bin/calls.log"
+    ],
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "bws-fixture-password\nbws-fixture-password\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "doctor",
+        "--provider=bws",
+        "--online"
+      ],
+      "stdin": "bws-fixture-password\n",
+      "exit": 0
+    }
+  },
+  {
+    "name": "bws-decode-memory",
+    "program": "bench_bws",
+    "go_ns": {
+      "decode-20000": 27000000
+    },
+    "warmup": 1,
+    "runs": 20,
+    "env": {
+      "KINKO_BENCH_BWS_DECODE_ONLY": "1"
+    },
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  {
+    "name": "bws-in-process",
+    "program": "bench_bws",
+    "go_ns": {
+      "decode-20000": 27000000,
+      "capture-1000": 18805087833,
+      "identity-10000": 13665000
+    },
+    "warmup": 1,
+    "runs": 20,
+    "links": {
+      "bin/stub-success": "fake_bws"
+    },
+    "env": {
+      "KINKO_TEST_FAKE_BWS": "{root}/bin/stub-success"
+    },
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  }
+]

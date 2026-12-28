@@ -1,0 +1,7 @@
+{
+  "spec": "specs/vault_replace.qnt",
+  "module": "vault_replace",
+  "package": "main",
+  "prefix": "vault_replace",
+  "action": {"var": "last"}
+}

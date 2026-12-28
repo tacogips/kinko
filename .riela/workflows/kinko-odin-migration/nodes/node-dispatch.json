@@ -1,0 +1,94 @@
+{
+  "id": "dispatch",
+  "description": "Select the packages whose dependencies are accepted.",
+  "nodeType": "command",
+  "command": {
+    "scriptPath": "scripts/dispatch.py"
+  },
+  "variables": {},
+  "output": {
+    "description": "Select the packages whose dependencies are accepted.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "dispatch_ready": {
+          "type": "boolean"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "depends_on": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "write_paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "design_paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "brief": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "depends_on",
+              "write_paths",
+              "design_paths",
+              "brief",
+              "checks",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "accepted_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "wave": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "dispatch_ready",
+        "packages",
+        "accepted_ids",
+        "wave"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

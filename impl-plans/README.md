@@ -40,7 +40,7 @@ Large features are split into multiple related plans with cross-references.
 
 | Plan | Status | Design Reference | Last Updated |
 |------|--------|------------------|--------------|
-| _None_ | - | - | - |
+| [Go to Odin migration](active/odin-migration.md) · [Parity matrix](active/odin-migration-parity.md) | Iteration 1 designed, [18 packages](active/odin-migration.md#implementation-packages) ready | [Migration contract](../design-docs/specs/design-odin-migration.md) and [eight areas](active/odin-migration.md#deliverables-and-module-status) | 2026-12-27 |
 
 ## Completed Plans
 
@@ -100,6 +100,7 @@ Only plans from eligible phases should be read to minimize context loading.
 | 5 | COMPLETED | Phase 4 |
 | 6 | COMPLETED | Phase 5 |
 | 7 | COMPLETED | Phase 6 |
+| 8 | READY | Phase 7 |
 
 ### Phase to Plans Mapping
 
@@ -111,7 +112,8 @@ PHASE_TO_PLANS = {
   4: [],
   5: [],
   6: [],
-  7: []
+  7: [],
+  8: ["odin-migration.md"]
 }
 ```
 
@@ -133,9 +135,10 @@ PHASE_TO_PLANS = {
 4. Update task status and progress log
 5. Mark completion criteria as done
 
-For every Go implementation task, invoke the repository's `go-coding` agent;
-after any Go file modification, invoke `check-and-test-after-modify` before
-updating the plan progress log.
+For the Odin migration, follow [the workflow constraints](../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md)
+and [AGENTS.md](../AGENTS.md). Keep the parity matrix alongside the plan and
+record verification evidence at serial integration and audit. The contract step assigns
+packages after parallel design review. Only the audit step commits.
 
 ### Completing a Plan
 

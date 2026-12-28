@@ -1,0 +1,69 @@
+[
+  {
+    "name": "vault-startup-metadata",
+    "secrets": [
+      "vault-parity-fixture"
+    ],
+    "setup": [
+      {
+        "args": [
+          "--keychain-preflight",
+          "off",
+          "init"
+        ],
+        "stdin": "vault-parity-fixture\nvault-parity-fixture\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "migration"
+      ],
+      "exit": 0
+    }
+  },
+  {
+    "name": "vault-one-kdf",
+    "secrets": [
+      "vault-parity-fixture"
+    ],
+    "setup": [
+      {
+        "args": [
+          "--keychain-preflight",
+          "off",
+          "init"
+        ],
+        "stdin": "vault-parity-fixture\nvault-parity-fixture\n",
+        "exit": 0
+      }
+    ],
+    "reset": [
+      "work"
+    ],
+    "run": {
+      "args": [
+        "backup",
+        "--current-stdin",
+        "."
+      ],
+      "stdin": "vault-parity-fixture\n",
+      "exit": 0
+    }
+  },
+  {
+    "name": "vault-codec-and-replace",
+    "program": "bench_vault",
+    "go_ns": {
+      "decode-100000": 28121000,
+      "load-10": 83396,
+      "load-1000": 265708,
+      "load-100000": 19903125,
+      "replace-1024": 8810145,
+      "replace-10485760": 19171208,
+      "save-10": 10272000,
+      "save-1000": 11611895,
+      "save-100000": 41645395
+    }
+  }
+]

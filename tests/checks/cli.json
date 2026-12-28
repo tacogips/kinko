@@ -1,0 +1,31 @@
+{
+  "id": "cli",
+  "check": [
+    "src",
+    "tests/parity/cli"
+  ],
+  "programs": [
+    {
+      "package": "src",
+      "name": "kinko"
+    }
+  ],
+  "uses": ["fake_bws"],
+  "tests": [
+    {
+      "package": "tests/parity/cli",
+      "sanitize": [
+        "address",
+        "thread"
+      ],
+      "threads": 1
+    }
+  ],
+  "scripts": [
+    [
+      "python",
+      "-B",
+      "tests/parity/cli/differential_gate.py"
+    ]
+  ]
+}

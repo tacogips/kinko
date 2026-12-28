@@ -1,0 +1,1040 @@
+{
+  "applied": true,
+  "summary": "All four review branches completed. Consolidated 34 reports into 32 actionable findings across 11 manifest packages, including 11 high, 20 mid and one low. Reproduced the high and mid issues against the current checkout using isolated Odin tests, mutation checks, Quint traces and optimized benchmarks. Verified package ownership and compared the benchmark sources with Go main at 0e4fdef808ce58b7e00465ebe05493baca3dd712. Complete verification logs are under .raven/kinko-consolidate.20u1KGBO/ in external Raven storage. Log names below are relative to that directory. Expected failing regression probes exited 1. Benchmark, mutation-probe and source-validation harnesses exited 0. Performance targets are proposed acceptance thresholds based on these measurements. Measurements were taken on Darwin arm64. Native Linux and Windows execution, the full suite, live providers, real keychain operations and real mounts were outside this review. No repository source files were changed or committed.",
+  "rejected": [
+    "The duplicate mounted-folder purge reports from logic-storage and logic-commands are consolidated into CR-02 and CR-03. Both independently reproduced the same missing coordination.",
+    "The two checkpoint memory reports are consolidated into CR-11. The optimized RSS measurements and identical-state comparison establish the same allocation-lifetime cause and justify high severity.",
+    "The separate JSON parser and writer reports are consolidated into CR-16 under foundation because the ordinary ASCII traversal and shared codec ownership improvements belong together.",
+    "Centralizing JSON field matching and diagnostic kind names is deferred. The duplication is real, but inspection found no current behavioral disagreement. Changing several independently owned readers would add compatibility risk and review work without a demonstrated correctness benefit.",
+    "Removing the allocator and error result from finish_plan is deferred. The procedure currently returns success unconditionally, but changing its signature across sync-plan and sync-run provides limited benefit without a demonstrated defect.",
+    "The claim that the secret-command arena independently causes a repeatable latency regression is unsupported by the rerun. CR-20 retains the reproducible peak-memory regression.",
+    "A general claim that Odin sync-state decoding is slower than Go is unsupported. The isolated Odin typed decode was faster. CR-24 and CR-25 retain the independently reproduced duplicate decoding.",
+    "No separate finding is warranted for KDF speed, fsync frequency or excessive child-process counts. The supplied measurements did not establish a regression attributable to those operations, and weakening durability or credential protections would be inappropriate."
+  ],
+  "_rielaInput": {
+    "workflowExecutionId": "kinko-odin-checkpoint-review-session-3",
+    "latest": {
+      "routingScope": "workflow",
+      "communicationId": "comm-000139",
+      "workflowExecutionId": "kinko-odin-checkpoint-review-session-3",
+      "sourceStepExecutionId": "consolidate-attempt-1-exec-144",
+      "createdOrder": 6,
+      "lifecycleStatus": "delivered",
+      "toStepId": "publish",
+      "payload": {
+        "rejected": [
+          "The duplicate mounted-folder purge reports from logic-storage and logic-commands are consolidated into CR-02 and CR-03. Both independently reproduced the same missing coordination.",
+          "The two checkpoint memory reports are consolidated into CR-11. The optimized RSS measurements and identical-state comparison establish the same allocation-lifetime cause and justify high severity.",
+          "The separate JSON parser and writer reports are consolidated into CR-16 under foundation because the ordinary ASCII traversal and shared codec ownership improvements belong together.",
+          "Centralizing JSON field matching and diagnostic kind names is deferred. The duplication is real, but inspection found no current behavioral disagreement. Changing several independently owned readers would add compatibility risk and review work without a demonstrated correctness benefit.",
+          "Removing the allocator and error result from finish_plan is deferred. The procedure currently returns success unconditionally, but changing its signature across sync-plan and sync-run provides limited benefit without a demonstrated defect.",
+          "The claim that the secret-command arena independently causes a repeatable latency regression is unsupported by the rerun. CR-20 retains the reproducible peak-memory regression.",
+          "A general claim that Odin sync-state decoding is slower than Go is unsupported. The isolated Odin typed decode was faster. CR-24 and CR-25 retain the independently reproduced duplicate decoding.",
+          "No separate finding is warranted for KDF speed, fsync frequency or excessive child-process counts. The supplied measurements did not establish a regression attributable to those operations, and weakening durability or credential protections would be inappropriate."
+        ],
+        "findings": [
+          {
+            "category": "logic",
+            "package": "admin",
+            "location": "src/admin/lifecycle.odin:36-54",
+            "problem": "Initialization checks for existing vault artifacts before collecting the password and then initializes without a mutation lock. Another initializer can finish during the prompt and have its vault overwritten.",
+            "severity": "high",
+            "id": "CR-01",
+            "evidence": "The init_while_waiting_for_input probe initialized a competing vault through the input hook. The outer init succeeded and replaced its metadata. Go main has the same ordering. storage.log exit 1.",
+            "fix": "After collecting the password, acquire the mutation lock and inspect all four vault artifacts again using error-reporting filesystem operations. Refuse existing artifacts and inspection failures before writing. Hold the lock through initialization and bootstrap publication. Preserve preflight and prompt ordering. Add the competing-initializer regression and verify that every existing vault file remains unchanged."
+          },
+          {
+            "category": "logic",
+            "package": "admin",
+            "location": "src/admin/explosion.odin:23-105",
+            "problem": "Explosion and reinitialization authenticate a vault and check its mounts before confirmation. After acquiring the mutation lock they validate only the path and layout. They can delete a replacement vault or the backing storage of a newly mounted folder.",
+            "evidence": "Replacing the vault immediately before lock acquisition with one using a different password resulted in successful deletion. Two independent mount probes recorded one guard call and successful purge after the simulated mount became active. storage.log and admin.log both exited 1.",
+            "id": "CR-02",
+            "severity": "high",
+            "fix": "Retain the identity and authorization material of the authenticated metadata. Under the mutation lock, reload and compare it, reload encrypted folder configuration and repeat the mount guard before deleting wrap keys or files. Abort on any discrepancy or inspection failure. Coordinate with CR-03. Test replacement, password change and mounting during confirmation through both explosion and reinitialization. Preserve cancellation behavior and existing prompt order."
+          },
+          {
+            "category": "logic",
+            "package": "folder",
+            "location": "src/folder/hold.odin:20-72 and src/folder/lifecycle.odin:87-99",
+            "problem": "Folder attachment uses only the per-folder lifecycle lock. A mount can begin after the final purge guard check while another operation holds the vault mutation lock.",
+            "severity": "high",
+            "id": "CR-03",
+            "evidence": "A new probe acquired the vault mutation lock and successfully opened a folder through the fake backend while retaining that lock. races.log exit 1. The independent purge probes in storage.log and admin.log also exited 1.",
+            "fix": "Coordinate attachment with the mutation lock using the established mutation-before-lifecycle lock order. Load and validate current folder state within that protected interval and retain protection through attachment. Release both locks before waiting for the foreground owner to exit. Test attempted attachment during purge and completed attachment during confirmation alongside CR-02."
+          },
+          {
+            "category": "logic",
+            "package": "archive",
+            "location": "src/archive/restore.odin:44-65,136-160",
+            "problem": "Restore checks the four vault files but accepts a residual lock/session.token. Restoring the associated backup can immediately reactivate an existing session despite reporting that the restored vault is locked.",
+            "severity": "high",
+            "id": "CR-04",
+            "evidence": "The restore_with_residual_token probe retained the session token and fake wrap-key store while removing the vault directory. Restore printed LOCKED and session.status returned active=true. storage.log exit 1.",
+            "fix": "Extend the locked target inspection to reject an existing session token, including a symlink or other unexpected object at that path. Propagate inspection failures before committing files. Preserve the existing target checks and locked-state guarantee. Add a backup and restore regression with residual session state and verify that rejection leaves the target unchanged."
+          },
+          {
+            "category": "logic",
+            "package": "archive",
+            "location": "src/archive/zip_write.odin:56-80, src/archive/zip.odin:94-106 and src/archive/backup.odin:42-65",
+            "problem": "Backup accepts entries larger than the restore reader's 64 MiB maximum. It can publish an archive, report success and issue no warning even though restore will always reject it.",
+            "severity": "high",
+            "id": "CR-05",
+            "evidence": "A 67,108,865-byte bootstrap file produced a successful backup with empty stderr. Reading the resulting archive failed with the maximum-entry-size error. storage.log exit 1.",
+            "fix": "Enforce MAX_ENTRY_SIZE on every collected entry before publishing the archive. Name the offending entry in the diagnostic and leave no successful-looking output file. Keep the reader limit, encryption, ZIP32 checks and ordinary backup compatibility. Test exact-limit and limit-plus-one bootstrap and vault entries, including successful round trips at the limit."
+          },
+          {
+            "category": "logic",
+            "package": "folder",
+            "location": "src/folder/hold.odin:39-78,104-116 and src/folder/lifecycle.odin:133-157",
+            "problem": "A folder hold remembers only whether it created the mountpoint. Cleanup removes whatever subsequently occupies that pathname, including an unrelated regular file.",
+            "severity": "high",
+            "evidence": "The retired_mountpoint probe opened a folder, detached it separately, replaced its mountpoint with a regular file and closed the original hold. Cleanup deleted the replacement. storage.log exit 1.",
+            "id": "CR-06",
+            "fix": "Record the created directory's filesystem identity in the hold and failed-open cleanup state. Remove only the same empty directory using the directory-only operation from CR-07. Preserve replacement files, symlinks, foreign directories and pre-existing mountpoints. Test each replacement after independent detach and during failed attachment."
+          },
+          {
+            "category": "logic",
+            "package": "vault",
+            "location": "src/storage/tree.odin:244 and src/storage/sys_posix.odin:143-155, src/storage/sys_windows.odin:180-200",
+            "problem": "The storage removal primitive used for mountpoint cleanup attempts regular-file deletion before directory removal. A pathname check in the caller alone cannot prevent a replacement file from being unlinked between validation and removal.",
+            "severity": "high",
+            "id": "CR-07",
+            "evidence": "The current POSIX implementation calls unlink before rmdir. The Windows implementation calls DeleteFileW before RemoveDirectoryW. The POSIX replacement-file regression deleted the unrelated file. storage.log exit 1.",
+            "fix": "Provide a directory-only removal operation for CR-06 using the appropriate native directory operation on each platform. Preserve the existing general removal API for other callers. Reject regular files, symlinks, reparse points and nonempty directories, and support identity verification or conservative refusal where identity cannot be established safely. Exercise the existing fault-injection mechanism and replacement boundary."
+          },
+          {
+            "category": "logic",
+            "package": "folder",
+            "location": "src/folder/gitignore.odin:109-145",
+            "problem": "Gitignore rollback validates the file and subsequently truncates or removes it. Another writer can append data after validation and lose that data during rollback, violating the documented V12 guarantee.",
+            "evidence": "A concurrent append injected at Truncate was discarded and the original five-byte file remained. A second probe appended to a newly created file at Remove and the entire file disappeared. storage.log and races.log both exited 1.",
+            "id": "CR-08",
+            "severity": "high",
+            "fix": "Make rollback preserve unrelated bytes even when another writer changes the file at the final destructive operation. Where exclusive ownership cannot be guaranteed, retain the file and report that cleanup is needed. Preserve successful append behavior and existing concurrent-edit diagnostics. Add deterministic regressions at both Truncate and Remove, including partial-write failures."
+          },
+          {
+            "category": "logic",
+            "package": "sync-plan",
+            "location": "src/sync/plan.odin:30-88 and src/sync/local.odin:11-52",
+            "problem": "Planning distinguishes logical and local path identities even when they materialize into the same vault profile, scope, path and key. A pull can classify an overwrite as a creation and bypass conflict handling.",
+            "severity": "high",
+            "id": "CR-09",
+            "evidence": "MappedPull persisted local X at /work/demo, configured work=/work and supplied a different remote X identified by local:/work/demo. Execution reported zero conflicts, created=1 and updated=0. Reloading confirmed replacement of the local value. check.log exit 1.",
+            "fix": "Index materialized local destinations during planning and detect collisions across local entries, observed remote identities and relevant stored identities. Reject ambiguous mappings or classify against the actual existing entry before preview and execution. Preserve valid logical mappings, selection and persisted BWS identities. Test the reproduced case, two remote identities targeting one destination and independent profiles."
+          },
+          {
+            "category": "logic",
+            "package": "sync-run",
+            "location": "src/sync/run/prune.odin:37-60,145-169 and src/sync/run/baseline.odin:11-22",
+            "problem": "A completed checkpoint can supply automatic deletion proof for an ignored remote-only record. Merely observing a record during push can make it eligible for a later prune without explicit acknowledgement.",
+            "severity": "high",
+            "id": "CR-10",
+            "evidence": "IgnoredPrune completed a push containing one matched and one ignored remote record. Reloaded state had only one baseline and owner, yet automatic prune selected the ignored record using the completed-checkpoint reason. The probe stopped before deletion. check.log exit 1.",
+            "fix": "Accept checkpoint-derived proof only for actions that establish legitimate synchronization or ownership of that specific record. Exclude ignored, skipped and retained actions. Preserve independently valid baseline and ownership proofs, revision checks and explicit immutable-ID acknowledgement. Test mixed matched and ignored pushes, keep-policy actions and positive automatic-prune cases."
+          },
+          {
+            "category": "performance",
+            "package": "sync-run",
+            "location": "src/sync/run/executor.odin:143-145,174-180, src/sync/run/resume.odin:104-126 and src/sync/run/snapshot.odin:89-105",
+            "problem": "Each confirmed mutation serializes the cumulative checkpoint into the command-lifetime arena. Temporary maps, encoded actions and previous checkpoint strings accumulate quadratically and can exhaust memory during large pushes.",
+            "severity": "high",
+            "id": "CR-11",
+            "evidence": "At 40, 80 and 160 creates, optimized Odin peak RSS was 15.95, 42.77 and 148.50 MiB. Go used 13.09, 14.80 and 14.20 MiB. Resetting independent Odin serialization scratch after each write reduced RSS to 7.02, 7.48 and 8.53 MiB. All variants had identical final hashes and cumulative byte counts. The 160-action state was 260,257 bytes. perf.log and last.log exited 0. A separate allocation probe measured 96,166,905 retained bytes at 128 actions in check.log, which exited 1 from unrelated logic assertions.",
+            "fix": "Give each save_edit invocation independent short-lived scratch storage for formatting, temporary maps and save preparation. Copy escaping errors or retained values to their proper owner before releasing scratch. Preserve every checkpoint write, atomic replacement, fsync and resume boundary. Benchmark 40, 80 and 160 mutations with identical hashes. Target at most 16 MiB peak RSS at 160 and approximately linear retained-memory growth."
+          },
+          {
+            "category": "logic",
+            "package": "session",
+            "location": "src/session/token.odin:60-103,267-275,300-319",
+            "problem": "Expiry cleanup observes an expired token and subsequently performs unconditional session removal. A concurrent refresh can publish a new session between those operations and have its token and wrap key revoked.",
+            "severity": "mid",
+            "id": "CR-12",
+            "evidence": "The expired_status_versus_refresh probe installed a fresh session immediately before token removal and verified that it was active. After the original expired status call completed, the fresh session was locked. storage.log exit 1.",
+            "fix": "Coordinate token publication and expiry cleanup with session-specific synchronization. Revalidate the observed token under that protection before removing it or its wrap key. Preserve normal unlock independence from the vault mutation lock, legacy migration locking and expired-session cleanup before a wrong password. Add refresh-during-cleanup and unchanged-expired-token regressions."
+          },
+          {
+            "category": "logic",
+            "package": "cli-parser",
+            "location": "src/cli/canonical.odin:14-39,65-98",
+            "problem": "Canonical argument construction copies plaintext secret operands into the ordinary command arena. Removing the synthetic prefix by slicing leaves the plaintext in memory that the command does not wipe.",
+            "evidence": "The bounded-arena probe found plaintext pointers for set, set-key --value and config set inside the ordinary arena at offsets 699, 1480 and 2623. This contradicts design-odin-cli-delivery.md:99. cli.log exit 1.",
+            "id": "CR-13",
+            "severity": "mid",
+            "fix": "Keep sensitive values borrowed from the original invocation through canonical parsing or place copies in explicitly wiped storage. Restore the correct selected operand after parsing without allocating plaintext in ordinary arenas. Preserve slap parsing, repeated-flag precedence, positional syntax, empty values and diagnostics. Test all three forms, repeated sensitive flags and parse failures with allocator inspection."
+          },
+          {
+            "category": "logic",
+            "package": "bws",
+            "location": "src/provider/contract.odin:10-32 and src/bws/adapter.odin:30",
+            "problem": "The provider contract describes remote operations but cannot express a transfer policy forbidding local deletion. A stateless additions-and-updates-only provider cannot communicate that restriction to the shared executor.",
+            "severity": "mid",
+            "id": "CR-14",
+            "evidence": "A synthetic peer with only Read capability, no state key and no reread callback successfully executed delete-local and removed a persisted key. check.log exit 1. The migration constraints require peer transfers to prohibit deletions. No live iroh implementation was exercised.",
+            "fix": "Expose a provider-neutral transfer policy that can prohibit local and remote deletions independently of transport capabilities. Keep BWS behavior and serialized Go capability names unchanged. Give the executor in CR-15 an explicit way to identify permitted effects. Test BWS and an additions-and-updates-only fixture through the public contract."
+          },
+          {
+            "category": "logic",
+            "package": "sync-run",
+            "location": "src/sync/run/direction.odin:79-103, src/sync/run/preflight.odin:15-25,188-195 and src/sync/run/executor.odin:192-201",
+            "problem": "Resolved actions are checked only against remote capabilities. An explicit delete-local resolution needs Read and can delete a local key during a stateless transfer.",
+            "evidence": "StatelessDelete resolved a divergent peer pull with delete-local under the default deletion policy. Execution succeeded and reloading confirmed removal. The resulting action required only Read. check.log exit 1.",
+            "id": "CR-15",
+            "severity": "mid",
+            "fix": "Apply the transfer policy from CR-14 after conflict resolution and deletion policy processing, before preview, and again at executor preflight. Reject forbidden effects before any local or remote mutation. Cover delete-local, delete-remote, dry-run and direct executor entry, while retaining BWS deletion semantics and permitted peer additions and updates."
+          },
+          {
+            "category": "performance",
+            "package": "foundation",
+            "location": "src/gostd/json_parse.odin:85-99,161-230,322-338 and src/gostd/json_write.odin:21-45",
+            "problem": "The shared JSON codec decodes strings twice, processes ordinary ASCII one rune at a time, allocates bookkeeping and payload separately for each decoded string and copies completed container contents. The writer also processes safe ASCII individually during sizing and output. These costs affect vaults and Bitwarden responses.",
+            "severity": "mid",
+            "id": "CR-16",
+            "evidence": "For 20,000 Bitwarden records totaling 22,777,781 bytes, Odin decoded in 235.06 ms before cleanup and 259.87 ms including cleanup, versus Go 40.95 ms. Peak RSS was 137.72 versus 55.14 MiB. Odin JSON parsing alone took 184.57 ms before cleanup and 134.48 MiB. Parsing the 3.45 MB vault envelope took 22.69 versus 4.86 ms. Quoting its ciphertext took 38.89 versus 3.49 ms. perf.log exit 0.",
+            "fix": "Scan and copy safe ASCII spans in bulk during decoding and writing. Reduce per-string bookkeeping and redundant frame copies with document-owned allocation blocks or an equivalent ownership-safe design. Preserve wiping, allocation-failure behavior, Go-compatible escaping, malformed UTF-8 handling, error offsets and sink semantics. Benchmark all three workloads. Target at most twice Go's median for envelope parsing and quoting, and at most three times Go's decode time with peak RSS below 100 MiB for the direct Bitwarden case."
+          },
+          {
+            "category": "performance",
+            "package": "foundation",
+            "location": "src/gostd/base64.odin:11-66",
+            "problem": "Base64 decoding performs a complete branch-heavy decode to calculate size and repeats it to fill the destination. Large encrypted vaults pay this cost on every load.",
+            "evidence": "Decoding 3,451,928 ciphertext characters into 2,588,945 bytes took 43.35 ms in Odin and 2.42 ms in Go over seven alternating optimized samples. perf.log exit 0.",
+            "id": "CR-17",
+            "severity": "mid",
+            "fix": "Calculate the exact destination size for canonical padded input and decode it once using efficient alphabet classification. Preserve Go-compatible CR/LF handling, padding acceptance, malformed-input offsets and allocation cleanup through a compatible fallback. Benchmark canonical and irregular inputs. Target a canonical median within three times Go, approximately 7.3 ms on the measured fixture."
+          },
+          {
+            "category": "performance",
+            "package": "vault",
+            "location": "src/vault/data.odin:40-51,115-143 and src/vault/scopes.odin:65-85,97-108",
+            "problem": "Vault decoding retains a complete generic JSON document while cloning keys and values into growing destination maps. The overlapping representations contribute substantial memory and conversion overhead beyond the shared parser.",
+            "severity": "mid",
+            "evidence": "For 100,000 entries, plaintext decoding took 64.08 ms and 61.36 MiB in Odin versus 28.12 ms and 17.19 MiB in Go. The generic Odin document alone reached 45.09 MiB. Full encrypted loading took 125.15 versus 35.63 ms and 65.98 versus 19.28 MiB. Ten-entry loading remained competitive at 0.088 versus 0.141 ms. perf.log exit 0.",
+            "id": "CR-18",
+            "fix": "Reserve map capacity from known member counts and avoid duplicate key and value ownership using a typed decoding path or explicit transfer of decoded storage. Coordinate with CR-16 and CR-17. Retain duplicate-key and null semantics, deterministic diagnostics, allocation-failure handling and wiping. Target plaintext loading within 1.5 times Go's median and twice its peak RSS, with full encrypted loading within twice Go after shared codec fixes. Retain the small-vault benchmark."
+          },
+          {
+            "category": "performance",
+            "package": "vault",
+            "location": "src/vault/data.odin:149-201,232-240,266-274",
+            "problem": "Vault and configuration serialization extract and sort map keys during the sizing pass and repeat the work during output. Key order does not affect the required encoded byte count.",
+            "severity": "mid",
+            "id": "CR-19",
+            "evidence": "Saving 100,000 entries took 121.16 ms in Odin and 58.53 ms in Go. Odin sizing alone took 35.16 ms, with one large-scope extraction and sort taking 10.81 ms. Ten-entry saves were 8.23 versus 8.12 ms. perf.log exit 0.",
+            "fix": "Count encoded bytes without sorting or reuse one ordered traversal across both passes. Preserve exact allocation sizes, deterministic Go-compatible bytes, wiping and file and directory synchronization. Add a sizing regression that detects repeated sorting and compare end-to-end saves after CR-16. Target at most 1.5 times Go's large-vault median with no material small-vault regression."
+          },
+          {
+            "category": "performance",
+            "package": "secrets-shell",
+            "location": "src/secrets/scope.odin:109-125",
+            "problem": "Secret command handlers pass a non-reclaiming arena to the entire vault codec. Temporary documents, ciphertext buffers, map growth allocations and intermediate representations survive until close_vault.",
+            "severity": "mid",
+            "id": "CR-20",
+            "evidence": "For the same 100,000-entry encrypted fixture, Odin's handler allocator reached 122.53 MiB median peak RSS versus 66.02 MiB with the reclaiming backing allocator. Go load reached 19.28 MiB. The repeated timing comparison was noisy and did not independently establish a handler latency regression. perf.log and last.log exited 0.",
+            "fix": "Use reclaimable storage for codec temporaries where explicit wiping is guaranteed, or separate temporary codec storage from retained command secret data. Keep the command arena for consumers requiring it. Test success and failure with wiping instrumentation. Benchmark the actual handler allocator configuration and target peak RSS within 15 percent of the reclaiming Odin codec path, approximately 76 MiB before CR-18."
+          },
+          {
+            "category": "performance",
+            "package": "process",
+            "location": "src/process/env.odin:57-62,77-98",
+            "problem": "Child environment construction repeatedly scans previously accepted assignments and every remaining suffix for duplicate keys. Unique selected environments incur quadratic comparisons.",
+            "evidence": "At 1,000, 2,500, 5,000 and 10,000 unique selected keys, Odin took 0.76, 3.56, 13.30 and 60.74 ms. Go construction and environment deduplication took 0.11, 0.24, 0.46 and 1.00 ms. The 10,000-key suffix scan alone performs 49,995,000 comparisons. perf.log exit 0.",
+            "id": "CR-21",
+            "severity": "mid",
+            "fix": "Index assigned names while preserving first inherited assignment, last selected assignment, stable deterministic ordering, Windows case folding, SYSTEMROOT handling and NUL rejection. Avoid redundant sorting where ordering is already guaranteed. Benchmark unique keys, inherited overrides and case-folded duplicates. Target below 5 ms at 10,000 keys and less than threefold growth when doubling from 5,000."
+          },
+          {
+            "category": "performance",
+            "package": "process",
+            "location": "src/process/capture.odin:26-36,57-86 and src/process/capture_unix.odin:154-155,209",
+            "problem": "Subprocess capture grows secret buffers in a non-reclaiming arena and then clones the completed output. Superseded buffers and the final copy remain resident alongside subsequent decoding.",
+            "evidence": "Capturing 22,777,781 bytes from the same local child reached 92.20 MiB in Odin and 71.23 MiB in Go, with comparable elapsed time. Capture plus Bitwarden decoding reached 201.91 versus 86.92 MiB. Direct Odin decoding reached 137.72 MiB. perf.log exit 0.",
+            "id": "CR-22",
+            "severity": "mid",
+            "fix": "Separate explicitly wiped, reclaimable capture scratch from returned output ownership, or transfer a capacity-aware buffer without a final clone. Preserve output limits, truncation, timeout behavior, child reaping, error ownership and wiping across platform implementations. Target capture-only peak RSS no higher than Go's measured 72 MiB and combined capture-plus-decode overhead within 35 MiB of direct Odin decoding after CR-16."
+          },
+          {
+            "category": "performance",
+            "package": "sync-run",
+            "location": "src/sync/run/prune.odin:17-21,37-60,68-85,145-164",
+            "problem": "Prune proof construction scans the baseline slice for every owner and checkpoint confirmation. Empty-scope selection and candidate revision checks also perform repeated owner searches.",
+            "evidence": "For 5,000, 10,000 and 20,000 matching owners and baselines, Odin proof construction took 12.38, 43.29 and 129.54 ms. Go took 2.33, 5.12 and 11.36 ms. Proof counts matched. The additional nested searches were confirmed in source. perf.log exit 0.",
+            "severity": "mid",
+            "id": "CR-23",
+            "fix": "Build reusable baseline and ownership indexes once per plan, preserving stored-key versus computed-identity handling, revision checks and the corrected proof eligibility from CR-10. Benchmark owners, completed confirmations and empty path scopes. Target at most 25 ms for 20,000 matching records and less than threefold growth when doubling input."
+          },
+          {
+            "category": "performance",
+            "package": "sync-plan",
+            "location": "src/sync/plan.odin:30-55,106-109 and src/sync/status.odin:45-81",
+            "problem": "Online status reconstructs typed sync state and then calls a planner that reconstructs the same state again. The planner lacks an entry point for a previously decoded, context-compatible state.",
+            "severity": "mid",
+            "id": "CR-24",
+            "evidence": "A counting format callback recorded two read_state calls for one online status request. reads.log exit 1. On an already opened 8,171,777-byte document with 5,000 entries, owners and actions, Odin's first and second typed reads took 17.16 and 21.55 ms. Go's single typed decode took 51.47 ms. perf.log exit 0. The defect is duplicate work despite the competitive individual decoder.",
+            "fix": "Add a planning entry point accepting already decoded state while retaining the stored-input API. Reuse the decoded state in online status and expose the same path to CR-25. Preserve context validation, legacy conversion, ownership checks, notices and borrowed lifetimes. Require exactly one typed decode per request and eliminate the measured second-read cost without changing plans or status output."
+          },
+          {
+            "category": "performance",
+            "package": "sync-run",
+            "location": "src/sync/run/direction.odin:65-76",
+            "problem": "Push and pull decode stored state for notices and checkpoint handling, then cause the planner to decode the same document again.",
+            "evidence": "Instrumented dry-run handlers recorded two read_state calls for both push and pull. direction.log exit 1. On 5,000 entries the repeated Odin read consumed another 21.55 ms after a 17.16 ms first read. Go's single typed decode took 51.47 ms. perf.log exit 0.",
+            "id": "CR-25",
+            "severity": "mid",
+            "fix": "Pass the already decoded state to the planning API introduced by CR-24. Preserve notice ordering, checkpoint selection, conflict handling, legacy state behavior and stateless providers. Require one typed decode for each push and pull, including dry-run, and identical plans and persisted state. Eliminate the second-read time and allocations."
+          },
+          {
+            "category": "maintainability",
+            "package": "admin",
+            "location": "replay/session_admin/observe.odin:88-146",
+            "problem": "The session replay adapter reports fixture setup errors, trace decoding errors and actual state divergence with the same exit status. A failed test setup can therefore satisfy a required mutant check.",
+            "severity": "mid",
+            "evidence": "The unchanged adapter replayed the fixed regression successfully with exit 0. With an unavailable temporary directory it failed before transitions, printed a replay mismatch and exited 1. The real package_checks.run(expect=\"replay\") accepted that result. native.log harness exit 0.",
+            "id": "CR-26",
+            "fix": "Distinguish setup, decoding and coverage failures from observed state mismatches. Reserve exit 1 for genuine divergence and use a separate nonzero status such as 2 for infrastructure failures. Add regressions for unavailable storage and malformed traces, plus a real state mutant. Verify the existing runner rejects infrastructure failures and still accepts the genuine mismatch."
+          },
+          {
+            "category": "maintainability",
+            "package": "vault",
+            "location": "replay/vault_replace/main.odin:129-175 and tests/checks/vault.json",
+            "problem": "Replacement replay derives the successful durability outcome from the Done phase instead of observing the production outcome. A completed operation reporting incorrect durability can pass verification.",
+            "severity": "mid",
+            "evidence": "Changing the isolated production implementation to return Replaced_Unsynced with Done passed all 128 generated Quint traces, including 24 reaching Done. Original and mutant replay both exited 0. vault.log harness exit 0.",
+            "id": "CR-27",
+            "fix": "Translate the actual replacement outcome independently of the terminal phase. Preserve the model's pending representation for unfinished operations and separate crash and power-loss handling. Register the outcome-only mutant and require a trace reaching Done to reject it while the unchanged adapter passes."
+          },
+          {
+            "category": "maintainability",
+            "package": "sync-run",
+            "location": "replay/sync_run/main.odin:295-311 and tests/checks/sync-run.json",
+            "problem": "Sync replay verifies stored state and intermediate transitions but can accept an executor returning failure after a modeled successful finish.",
+            "severity": "mid",
+            "id": "CR-28",
+            "evidence": "An isolated mutant returned Failed.Run and an explicit error after successfully saving the completed checkpoint. It passed all four fixed traces, including local-vault-before-finish ending in Do_Finish. Original and mutant replay both exited 0. sync_fixed.log harness exit 0.",
+            "fix": "When a consumed transition represents a successful Do_Finish, require a successful returned Outcome and empty error. Retain distinct handling for modeled crashes, refusals, injected failures and truncated traces. Register the completion-error mutant and verify that it fails the existing successful-finish regression."
+          },
+          {
+            "category": "maintainability",
+            "package": "sync-plan",
+            "location": "specs/sync_plan.qnt:78-102,126 and tests/checks/sync-plan.json:81-85",
+            "problem": "The deletion witness is satisfied by an empty final state even when the entry disappeared before synchronization. It does not establish that a sync transition actually performed a deletion.",
+            "severity": "mid",
+            "id": "CR-29",
+            "evidence": "A private Quint regression executed init, edit_there(1), edit_there(0), then a plain push. Both sides and the baseline were already empty before sync. The resulting state satisfied safe and violated never_deleted. Both Quint tests passed. witness.log exit 0.",
+            "fix": "Track whether a sync transition applied Delete_Local or Delete_Remote to a previously present entry and define the witness from that event. Keep the reproduced no-op sequence as a negative regression. Require a positive witness containing an actual deletion and replay it through the production planner."
+          },
+          {
+            "category": "maintainability",
+            "package": "admin",
+            "location": "tests/parity/admin/wiping_test.odin:13-34",
+            "problem": "The wiping test aggregates allocator activity across unlock, configuration writes, configuration reads and password change. Successful releases from one handler can hide another handler bypassing the inspected allocator.",
+            "severity": "mid",
+            "id": "CR-30",
+            "evidence": "Replacing all three h.backing uses in the isolated config implementation with context.allocator left TestAdminWipesPasswordsAndConfigOnHostBacking passing. Both original and mutant tests exited 0 with memory tracking enabled. native.log harness exit 0.",
+            "fix": "Measure allocation and release activity independently around each handler. Require the expected sensitive allocations to use the inspected backing and to be wiped before release, including failure paths. Add the demonstrated allocator-bypass mutant and require the corresponding configuration check to fail."
+          },
+          {
+            "category": "maintainability",
+            "package": "admin",
+            "location": "tests/parity/admin/app_test.odin:50-109",
+            "problem": "Three distinct Go initialization scenarios execute the identical Odin helper with an explicit data directory, disabled preflight and failing store. This loses successful default preflight, implicit-directory behavior and the precise no-NOTICE assertion.",
+            "severity": "mid",
+            "id": "CR-31",
+            "evidence": "Compared the three wrappers with Go main app_test.go:243,328,462. A private mutant refusing every implicit directory or default or required preflight still passed all three Odin tests. source.log and init.log exited 0.",
+            "fix": "Parameterize the admin fixture locally with directory explicitness, preflight mode and store availability. Restore the original working-store implicit-directory case, working-store explicit-directory bootstrap case and failing-store preflight-off case. Assert absence of NOTICE when creating a new bootstrap configuration. Require the demonstrated mutant to fail."
+          },
+          {
+            "category": "maintainability",
+            "package": "foundation",
+            "location": "scripts/package_checks.py:595-603,647-674 and tests/test_package_checks.py",
+            "problem": "Replay-only scheduling builds unrelated programs and recompiles registered adapters. This unnecessarily expands focused verification and allows unrelated benchmark or helper compilation failures to block replay.",
+            "severity": "low",
+            "id": "CR-32",
+            "evidence": "The current scheduler dry run intercepted 29 normal build requests for eight replay adapters. Four adapters were requested twice and 17 requests were for non-adapter programs. source.log exit 0.",
+            "fix": "Cache normal adapter binaries by package and supply them to verify_replay. Restrict replay-only scheduling to adapters and explicitly required helpers. Keep private mutant builds separate and preserve full-suite behavior. Add a scheduler regression requiring each normal adapter to build once and unrelated benchmark programs to remain unbuilt."
+          }
+        ],
+        "summary": "All four review branches completed. Consolidated 34 reports into 32 actionable findings across 11 manifest packages, including 11 high, 20 mid and one low. Reproduced the high and mid issues against the current checkout using isolated Odin tests, mutation checks, Quint traces and optimized benchmarks. Verified package ownership and compared the benchmark sources with Go main at 0e4fdef808ce58b7e00465ebe05493baca3dd712. Complete verification logs are under .raven/kinko-consolidate.20u1KGBO/ in external Raven storage. Log names below are relative to that directory. Expected failing regression probes exited 1. Benchmark, mutation-probe and source-validation harnesses exited 0. Performance targets are proposed acceptance thresholds based on these measurements. Measurements were taken on Darwin arm64. Native Linux and Windows execution, the full suite, live providers, real keychain operations and real mounts were outside this review. No repository source files were changed or committed."
+      },
+      "deliveryKind": "direct",
+      "fromStepId": "consolidate"
+    },
+    "sourceStepIds": [
+      "consolidate"
+    ],
+    "stepId": "publish",
+    "communicationIds": [
+      "comm-000139"
+    ],
+    "messages": [
+      {
+        "routingScope": "workflow",
+        "communicationId": "comm-000139",
+        "workflowExecutionId": "kinko-odin-checkpoint-review-session-3",
+        "createdOrder": 6,
+        "sourceStepExecutionId": "consolidate-attempt-1-exec-144",
+        "lifecycleStatus": "delivered",
+        "toStepId": "publish",
+        "payload": {
+          "rejected": [
+            "The duplicate mounted-folder purge reports from logic-storage and logic-commands are consolidated into CR-02 and CR-03. Both independently reproduced the same missing coordination.",
+            "The two checkpoint memory reports are consolidated into CR-11. The optimized RSS measurements and identical-state comparison establish the same allocation-lifetime cause and justify high severity.",
+            "The separate JSON parser and writer reports are consolidated into CR-16 under foundation because the ordinary ASCII traversal and shared codec ownership improvements belong together.",
+            "Centralizing JSON field matching and diagnostic kind names is deferred. The duplication is real, but inspection found no current behavioral disagreement. Changing several independently owned readers would add compatibility risk and review work without a demonstrated correctness benefit.",
+            "Removing the allocator and error result from finish_plan is deferred. The procedure currently returns success unconditionally, but changing its signature across sync-plan and sync-run provides limited benefit without a demonstrated defect.",
+            "The claim that the secret-command arena independently causes a repeatable latency regression is unsupported by the rerun. CR-20 retains the reproducible peak-memory regression.",
+            "A general claim that Odin sync-state decoding is slower than Go is unsupported. The isolated Odin typed decode was faster. CR-24 and CR-25 retain the independently reproduced duplicate decoding.",
+            "No separate finding is warranted for KDF speed, fsync frequency or excessive child-process counts. The supplied measurements did not establish a regression attributable to those operations, and weakening durability or credential protections would be inappropriate."
+          ],
+          "findings": [
+            {
+              "category": "logic",
+              "package": "admin",
+              "location": "src/admin/lifecycle.odin:36-54",
+              "problem": "Initialization checks for existing vault artifacts before collecting the password and then initializes without a mutation lock. Another initializer can finish during the prompt and have its vault overwritten.",
+              "severity": "high",
+              "id": "CR-01",
+              "evidence": "The init_while_waiting_for_input probe initialized a competing vault through the input hook. The outer init succeeded and replaced its metadata. Go main has the same ordering. storage.log exit 1.",
+              "fix": "After collecting the password, acquire the mutation lock and inspect all four vault artifacts again using error-reporting filesystem operations. Refuse existing artifacts and inspection failures before writing. Hold the lock through initialization and bootstrap publication. Preserve preflight and prompt ordering. Add the competing-initializer regression and verify that every existing vault file remains unchanged."
+            },
+            {
+              "category": "logic",
+              "package": "admin",
+              "location": "src/admin/explosion.odin:23-105",
+              "problem": "Explosion and reinitialization authenticate a vault and check its mounts before confirmation. After acquiring the mutation lock they validate only the path and layout. They can delete a replacement vault or the backing storage of a newly mounted folder.",
+              "evidence": "Replacing the vault immediately before lock acquisition with one using a different password resulted in successful deletion. Two independent mount probes recorded one guard call and successful purge after the simulated mount became active. storage.log and admin.log both exited 1.",
+              "id": "CR-02",
+              "severity": "high",
+              "fix": "Retain the identity and authorization material of the authenticated metadata. Under the mutation lock, reload and compare it, reload encrypted folder configuration and repeat the mount guard before deleting wrap keys or files. Abort on any discrepancy or inspection failure. Coordinate with CR-03. Test replacement, password change and mounting during confirmation through both explosion and reinitialization. Preserve cancellation behavior and existing prompt order."
+            },
+            {
+              "category": "logic",
+              "package": "folder",
+              "location": "src/folder/hold.odin:20-72 and src/folder/lifecycle.odin:87-99",
+              "problem": "Folder attachment uses only the per-folder lifecycle lock. A mount can begin after the final purge guard check while another operation holds the vault mutation lock.",
+              "severity": "high",
+              "id": "CR-03",
+              "evidence": "A new probe acquired the vault mutation lock and successfully opened a folder through the fake backend while retaining that lock. races.log exit 1. The independent purge probes in storage.log and admin.log also exited 1.",
+              "fix": "Coordinate attachment with the mutation lock using the established mutation-before-lifecycle lock order. Load and validate current folder state within that protected interval and retain protection through attachment. Release both locks before waiting for the foreground owner to exit. Test attempted attachment during purge and completed attachment during confirmation alongside CR-02."
+            },
+            {
+              "category": "logic",
+              "package": "archive",
+              "location": "src/archive/restore.odin:44-65,136-160",
+              "problem": "Restore checks the four vault files but accepts a residual lock/session.token. Restoring the associated backup can immediately reactivate an existing session despite reporting that the restored vault is locked.",
+              "severity": "high",
+              "id": "CR-04",
+              "evidence": "The restore_with_residual_token probe retained the session token and fake wrap-key store while removing the vault directory. Restore printed LOCKED and session.status returned active=true. storage.log exit 1.",
+              "fix": "Extend the locked target inspection to reject an existing session token, including a symlink or other unexpected object at that path. Propagate inspection failures before committing files. Preserve the existing target checks and locked-state guarantee. Add a backup and restore regression with residual session state and verify that rejection leaves the target unchanged."
+            },
+            {
+              "category": "logic",
+              "package": "archive",
+              "location": "src/archive/zip_write.odin:56-80, src/archive/zip.odin:94-106 and src/archive/backup.odin:42-65",
+              "problem": "Backup accepts entries larger than the restore reader's 64 MiB maximum. It can publish an archive, report success and issue no warning even though restore will always reject it.",
+              "severity": "high",
+              "id": "CR-05",
+              "evidence": "A 67,108,865-byte bootstrap file produced a successful backup with empty stderr. Reading the resulting archive failed with the maximum-entry-size error. storage.log exit 1.",
+              "fix": "Enforce MAX_ENTRY_SIZE on every collected entry before publishing the archive. Name the offending entry in the diagnostic and leave no successful-looking output file. Keep the reader limit, encryption, ZIP32 checks and ordinary backup compatibility. Test exact-limit and limit-plus-one bootstrap and vault entries, including successful round trips at the limit."
+            },
+            {
+              "category": "logic",
+              "package": "folder",
+              "location": "src/folder/hold.odin:39-78,104-116 and src/folder/lifecycle.odin:133-157",
+              "problem": "A folder hold remembers only whether it created the mountpoint. Cleanup removes whatever subsequently occupies that pathname, including an unrelated regular file.",
+              "severity": "high",
+              "evidence": "The retired_mountpoint probe opened a folder, detached it separately, replaced its mountpoint with a regular file and closed the original hold. Cleanup deleted the replacement. storage.log exit 1.",
+              "id": "CR-06",
+              "fix": "Record the created directory's filesystem identity in the hold and failed-open cleanup state. Remove only the same empty directory using the directory-only operation from CR-07. Preserve replacement files, symlinks, foreign directories and pre-existing mountpoints. Test each replacement after independent detach and during failed attachment."
+            },
+            {
+              "category": "logic",
+              "package": "vault",
+              "location": "src/storage/tree.odin:244 and src/storage/sys_posix.odin:143-155, src/storage/sys_windows.odin:180-200",
+              "problem": "The storage removal primitive used for mountpoint cleanup attempts regular-file deletion before directory removal. A pathname check in the caller alone cannot prevent a replacement file from being unlinked between validation and removal.",
+              "severity": "high",
+              "id": "CR-07",
+              "evidence": "The current POSIX implementation calls unlink before rmdir. The Windows implementation calls DeleteFileW before RemoveDirectoryW. The POSIX replacement-file regression deleted the unrelated file. storage.log exit 1.",
+              "fix": "Provide a directory-only removal operation for CR-06 using the appropriate native directory operation on each platform. Preserve the existing general removal API for other callers. Reject regular files, symlinks, reparse points and nonempty directories, and support identity verification or conservative refusal where identity cannot be established safely. Exercise the existing fault-injection mechanism and replacement boundary."
+            },
+            {
+              "category": "logic",
+              "package": "folder",
+              "location": "src/folder/gitignore.odin:109-145",
+              "problem": "Gitignore rollback validates the file and subsequently truncates or removes it. Another writer can append data after validation and lose that data during rollback, violating the documented V12 guarantee.",
+              "evidence": "A concurrent append injected at Truncate was discarded and the original five-byte file remained. A second probe appended to a newly created file at Remove and the entire file disappeared. storage.log and races.log both exited 1.",
+              "id": "CR-08",
+              "severity": "high",
+              "fix": "Make rollback preserve unrelated bytes even when another writer changes the file at the final destructive operation. Where exclusive ownership cannot be guaranteed, retain the file and report that cleanup is needed. Preserve successful append behavior and existing concurrent-edit diagnostics. Add deterministic regressions at both Truncate and Remove, including partial-write failures."
+            },
+            {
+              "category": "logic",
+              "package": "sync-plan",
+              "location": "src/sync/plan.odin:30-88 and src/sync/local.odin:11-52",
+              "problem": "Planning distinguishes logical and local path identities even when they materialize into the same vault profile, scope, path and key. A pull can classify an overwrite as a creation and bypass conflict handling.",
+              "severity": "high",
+              "id": "CR-09",
+              "evidence": "MappedPull persisted local X at /work/demo, configured work=/work and supplied a different remote X identified by local:/work/demo. Execution reported zero conflicts, created=1 and updated=0. Reloading confirmed replacement of the local value. check.log exit 1.",
+              "fix": "Index materialized local destinations during planning and detect collisions across local entries, observed remote identities and relevant stored identities. Reject ambiguous mappings or classify against the actual existing entry before preview and execution. Preserve valid logical mappings, selection and persisted BWS identities. Test the reproduced case, two remote identities targeting one destination and independent profiles."
+            },
+            {
+              "category": "logic",
+              "package": "sync-run",
+              "location": "src/sync/run/prune.odin:37-60,145-169 and src/sync/run/baseline.odin:11-22",
+              "problem": "A completed checkpoint can supply automatic deletion proof for an ignored remote-only record. Merely observing a record during push can make it eligible for a later prune without explicit acknowledgement.",
+              "severity": "high",
+              "id": "CR-10",
+              "evidence": "IgnoredPrune completed a push containing one matched and one ignored remote record. Reloaded state had only one baseline and owner, yet automatic prune selected the ignored record using the completed-checkpoint reason. The probe stopped before deletion. check.log exit 1.",
+              "fix": "Accept checkpoint-derived proof only for actions that establish legitimate synchronization or ownership of that specific record. Exclude ignored, skipped and retained actions. Preserve independently valid baseline and ownership proofs, revision checks and explicit immutable-ID acknowledgement. Test mixed matched and ignored pushes, keep-policy actions and positive automatic-prune cases."
+            },
+            {
+              "category": "performance",
+              "package": "sync-run",
+              "location": "src/sync/run/executor.odin:143-145,174-180, src/sync/run/resume.odin:104-126 and src/sync/run/snapshot.odin:89-105",
+              "problem": "Each confirmed mutation serializes the cumulative checkpoint into the command-lifetime arena. Temporary maps, encoded actions and previous checkpoint strings accumulate quadratically and can exhaust memory during large pushes.",
+              "severity": "high",
+              "id": "CR-11",
+              "evidence": "At 40, 80 and 160 creates, optimized Odin peak RSS was 15.95, 42.77 and 148.50 MiB. Go used 13.09, 14.80 and 14.20 MiB. Resetting independent Odin serialization scratch after each write reduced RSS to 7.02, 7.48 and 8.53 MiB. All variants had identical final hashes and cumulative byte counts. The 160-action state was 260,257 bytes. perf.log and last.log exited 0. A separate allocation probe measured 96,166,905 retained bytes at 128 actions in check.log, which exited 1 from unrelated logic assertions.",
+              "fix": "Give each save_edit invocation independent short-lived scratch storage for formatting, temporary maps and save preparation. Copy escaping errors or retained values to their proper owner before releasing scratch. Preserve every checkpoint write, atomic replacement, fsync and resume boundary. Benchmark 40, 80 and 160 mutations with identical hashes. Target at most 16 MiB peak RSS at 160 and approximately linear retained-memory growth."
+            },
+            {
+              "category": "logic",
+              "package": "session",
+              "location": "src/session/token.odin:60-103,267-275,300-319",
+              "problem": "Expiry cleanup observes an expired token and subsequently performs unconditional session removal. A concurrent refresh can publish a new session between those operations and have its token and wrap key revoked.",
+              "severity": "mid",
+              "id": "CR-12",
+              "evidence": "The expired_status_versus_refresh probe installed a fresh session immediately before token removal and verified that it was active. After the original expired status call completed, the fresh session was locked. storage.log exit 1.",
+              "fix": "Coordinate token publication and expiry cleanup with session-specific synchronization. Revalidate the observed token under that protection before removing it or its wrap key. Preserve normal unlock independence from the vault mutation lock, legacy migration locking and expired-session cleanup before a wrong password. Add refresh-during-cleanup and unchanged-expired-token regressions."
+            },
+            {
+              "category": "logic",
+              "package": "cli-parser",
+              "location": "src/cli/canonical.odin:14-39,65-98",
+              "problem": "Canonical argument construction copies plaintext secret operands into the ordinary command arena. Removing the synthetic prefix by slicing leaves the plaintext in memory that the command does not wipe.",
+              "evidence": "The bounded-arena probe found plaintext pointers for set, set-key --value and config set inside the ordinary arena at offsets 699, 1480 and 2623. This contradicts design-odin-cli-delivery.md:99. cli.log exit 1.",
+              "id": "CR-13",
+              "severity": "mid",
+              "fix": "Keep sensitive values borrowed from the original invocation through canonical parsing or place copies in explicitly wiped storage. Restore the correct selected operand after parsing without allocating plaintext in ordinary arenas. Preserve slap parsing, repeated-flag precedence, positional syntax, empty values and diagnostics. Test all three forms, repeated sensitive flags and parse failures with allocator inspection."
+            },
+            {
+              "category": "logic",
+              "package": "bws",
+              "location": "src/provider/contract.odin:10-32 and src/bws/adapter.odin:30",
+              "problem": "The provider contract describes remote operations but cannot express a transfer policy forbidding local deletion. A stateless additions-and-updates-only provider cannot communicate that restriction to the shared executor.",
+              "severity": "mid",
+              "id": "CR-14",
+              "evidence": "A synthetic peer with only Read capability, no state key and no reread callback successfully executed delete-local and removed a persisted key. check.log exit 1. The migration constraints require peer transfers to prohibit deletions. No live iroh implementation was exercised.",
+              "fix": "Expose a provider-neutral transfer policy that can prohibit local and remote deletions independently of transport capabilities. Keep BWS behavior and serialized Go capability names unchanged. Give the executor in CR-15 an explicit way to identify permitted effects. Test BWS and an additions-and-updates-only fixture through the public contract."
+            },
+            {
+              "category": "logic",
+              "package": "sync-run",
+              "location": "src/sync/run/direction.odin:79-103, src/sync/run/preflight.odin:15-25,188-195 and src/sync/run/executor.odin:192-201",
+              "problem": "Resolved actions are checked only against remote capabilities. An explicit delete-local resolution needs Read and can delete a local key during a stateless transfer.",
+              "evidence": "StatelessDelete resolved a divergent peer pull with delete-local under the default deletion policy. Execution succeeded and reloading confirmed removal. The resulting action required only Read. check.log exit 1.",
+              "id": "CR-15",
+              "severity": "mid",
+              "fix": "Apply the transfer policy from CR-14 after conflict resolution and deletion policy processing, before preview, and again at executor preflight. Reject forbidden effects before any local or remote mutation. Cover delete-local, delete-remote, dry-run and direct executor entry, while retaining BWS deletion semantics and permitted peer additions and updates."
+            },
+            {
+              "category": "performance",
+              "package": "foundation",
+              "location": "src/gostd/json_parse.odin:85-99,161-230,322-338 and src/gostd/json_write.odin:21-45",
+              "problem": "The shared JSON codec decodes strings twice, processes ordinary ASCII one rune at a time, allocates bookkeeping and payload separately for each decoded string and copies completed container contents. The writer also processes safe ASCII individually during sizing and output. These costs affect vaults and Bitwarden responses.",
+              "severity": "mid",
+              "id": "CR-16",
+              "evidence": "For 20,000 Bitwarden records totaling 22,777,781 bytes, Odin decoded in 235.06 ms before cleanup and 259.87 ms including cleanup, versus Go 40.95 ms. Peak RSS was 137.72 versus 55.14 MiB. Odin JSON parsing alone took 184.57 ms before cleanup and 134.48 MiB. Parsing the 3.45 MB vault envelope took 22.69 versus 4.86 ms. Quoting its ciphertext took 38.89 versus 3.49 ms. perf.log exit 0.",
+              "fix": "Scan and copy safe ASCII spans in bulk during decoding and writing. Reduce per-string bookkeeping and redundant frame copies with document-owned allocation blocks or an equivalent ownership-safe design. Preserve wiping, allocation-failure behavior, Go-compatible escaping, malformed UTF-8 handling, error offsets and sink semantics. Benchmark all three workloads. Target at most twice Go's median for envelope parsing and quoting, and at most three times Go's decode time with peak RSS below 100 MiB for the direct Bitwarden case."
+            },
+            {
+              "category": "performance",
+              "package": "foundation",
+              "location": "src/gostd/base64.odin:11-66",
+              "problem": "Base64 decoding performs a complete branch-heavy decode to calculate size and repeats it to fill the destination. Large encrypted vaults pay this cost on every load.",
+              "evidence": "Decoding 3,451,928 ciphertext characters into 2,588,945 bytes took 43.35 ms in Odin and 2.42 ms in Go over seven alternating optimized samples. perf.log exit 0.",
+              "id": "CR-17",
+              "severity": "mid",
+              "fix": "Calculate the exact destination size for canonical padded input and decode it once using efficient alphabet classification. Preserve Go-compatible CR/LF handling, padding acceptance, malformed-input offsets and allocation cleanup through a compatible fallback. Benchmark canonical and irregular inputs. Target a canonical median within three times Go, approximately 7.3 ms on the measured fixture."
+            },
+            {
+              "category": "performance",
+              "package": "vault",
+              "location": "src/vault/data.odin:40-51,115-143 and src/vault/scopes.odin:65-85,97-108",
+              "problem": "Vault decoding retains a complete generic JSON document while cloning keys and values into growing destination maps. The overlapping representations contribute substantial memory and conversion overhead beyond the shared parser.",
+              "severity": "mid",
+              "evidence": "For 100,000 entries, plaintext decoding took 64.08 ms and 61.36 MiB in Odin versus 28.12 ms and 17.19 MiB in Go. The generic Odin document alone reached 45.09 MiB. Full encrypted loading took 125.15 versus 35.63 ms and 65.98 versus 19.28 MiB. Ten-entry loading remained competitive at 0.088 versus 0.141 ms. perf.log exit 0.",
+              "id": "CR-18",
+              "fix": "Reserve map capacity from known member counts and avoid duplicate key and value ownership using a typed decoding path or explicit transfer of decoded storage. Coordinate with CR-16 and CR-17. Retain duplicate-key and null semantics, deterministic diagnostics, allocation-failure handling and wiping. Target plaintext loading within 1.5 times Go's median and twice its peak RSS, with full encrypted loading within twice Go after shared codec fixes. Retain the small-vault benchmark."
+            },
+            {
+              "category": "performance",
+              "package": "vault",
+              "location": "src/vault/data.odin:149-201,232-240,266-274",
+              "problem": "Vault and configuration serialization extract and sort map keys during the sizing pass and repeat the work during output. Key order does not affect the required encoded byte count.",
+              "severity": "mid",
+              "id": "CR-19",
+              "evidence": "Saving 100,000 entries took 121.16 ms in Odin and 58.53 ms in Go. Odin sizing alone took 35.16 ms, with one large-scope extraction and sort taking 10.81 ms. Ten-entry saves were 8.23 versus 8.12 ms. perf.log exit 0.",
+              "fix": "Count encoded bytes without sorting or reuse one ordered traversal across both passes. Preserve exact allocation sizes, deterministic Go-compatible bytes, wiping and file and directory synchronization. Add a sizing regression that detects repeated sorting and compare end-to-end saves after CR-16. Target at most 1.5 times Go's large-vault median with no material small-vault regression."
+            },
+            {
+              "category": "performance",
+              "package": "secrets-shell",
+              "location": "src/secrets/scope.odin:109-125",
+              "problem": "Secret command handlers pass a non-reclaiming arena to the entire vault codec. Temporary documents, ciphertext buffers, map growth allocations and intermediate representations survive until close_vault.",
+              "severity": "mid",
+              "id": "CR-20",
+              "evidence": "For the same 100,000-entry encrypted fixture, Odin's handler allocator reached 122.53 MiB median peak RSS versus 66.02 MiB with the reclaiming backing allocator. Go load reached 19.28 MiB. The repeated timing comparison was noisy and did not independently establish a handler latency regression. perf.log and last.log exited 0.",
+              "fix": "Use reclaimable storage for codec temporaries where explicit wiping is guaranteed, or separate temporary codec storage from retained command secret data. Keep the command arena for consumers requiring it. Test success and failure with wiping instrumentation. Benchmark the actual handler allocator configuration and target peak RSS within 15 percent of the reclaiming Odin codec path, approximately 76 MiB before CR-18."
+            },
+            {
+              "category": "performance",
+              "package": "process",
+              "location": "src/process/env.odin:57-62,77-98",
+              "problem": "Child environment construction repeatedly scans previously accepted assignments and every remaining suffix for duplicate keys. Unique selected environments incur quadratic comparisons.",
+              "evidence": "At 1,000, 2,500, 5,000 and 10,000 unique selected keys, Odin took 0.76, 3.56, 13.30 and 60.74 ms. Go construction and environment deduplication took 0.11, 0.24, 0.46 and 1.00 ms. The 10,000-key suffix scan alone performs 49,995,000 comparisons. perf.log exit 0.",
+              "id": "CR-21",
+              "severity": "mid",
+              "fix": "Index assigned names while preserving first inherited assignment, last selected assignment, stable deterministic ordering, Windows case folding, SYSTEMROOT handling and NUL rejection. Avoid redundant sorting where ordering is already guaranteed. Benchmark unique keys, inherited overrides and case-folded duplicates. Target below 5 ms at 10,000 keys and less than threefold growth when doubling from 5,000."
+            },
+            {
+              "category": "performance",
+              "package": "process",
+              "location": "src/process/capture.odin:26-36,57-86 and src/process/capture_unix.odin:154-155,209",
+              "problem": "Subprocess capture grows secret buffers in a non-reclaiming arena and then clones the completed output. Superseded buffers and the final copy remain resident alongside subsequent decoding.",
+              "evidence": "Capturing 22,777,781 bytes from the same local child reached 92.20 MiB in Odin and 71.23 MiB in Go, with comparable elapsed time. Capture plus Bitwarden decoding reached 201.91 versus 86.92 MiB. Direct Odin decoding reached 137.72 MiB. perf.log exit 0.",
+              "id": "CR-22",
+              "severity": "mid",
+              "fix": "Separate explicitly wiped, reclaimable capture scratch from returned output ownership, or transfer a capacity-aware buffer without a final clone. Preserve output limits, truncation, timeout behavior, child reaping, error ownership and wiping across platform implementations. Target capture-only peak RSS no higher than Go's measured 72 MiB and combined capture-plus-decode overhead within 35 MiB of direct Odin decoding after CR-16."
+            },
+            {
+              "category": "performance",
+              "package": "sync-run",
+              "location": "src/sync/run/prune.odin:17-21,37-60,68-85,145-164",
+              "problem": "Prune proof construction scans the baseline slice for every owner and checkpoint confirmation. Empty-scope selection and candidate revision checks also perform repeated owner searches.",
+              "evidence": "For 5,000, 10,000 and 20,000 matching owners and baselines, Odin proof construction took 12.38, 43.29 and 129.54 ms. Go took 2.33, 5.12 and 11.36 ms. Proof counts matched. The additional nested searches were confirmed in source. perf.log exit 0.",
+              "severity": "mid",
+              "id": "CR-23",
+              "fix": "Build reusable baseline and ownership indexes once per plan, preserving stored-key versus computed-identity handling, revision checks and the corrected proof eligibility from CR-10. Benchmark owners, completed confirmations and empty path scopes. Target at most 25 ms for 20,000 matching records and less than threefold growth when doubling input."
+            },
+            {
+              "category": "performance",
+              "package": "sync-plan",
+              "location": "src/sync/plan.odin:30-55,106-109 and src/sync/status.odin:45-81",
+              "problem": "Online status reconstructs typed sync state and then calls a planner that reconstructs the same state again. The planner lacks an entry point for a previously decoded, context-compatible state.",
+              "severity": "mid",
+              "id": "CR-24",
+              "evidence": "A counting format callback recorded two read_state calls for one online status request. reads.log exit 1. On an already opened 8,171,777-byte document with 5,000 entries, owners and actions, Odin's first and second typed reads took 17.16 and 21.55 ms. Go's single typed decode took 51.47 ms. perf.log exit 0. The defect is duplicate work despite the competitive individual decoder.",
+              "fix": "Add a planning entry point accepting already decoded state while retaining the stored-input API. Reuse the decoded state in online status and expose the same path to CR-25. Preserve context validation, legacy conversion, ownership checks, notices and borrowed lifetimes. Require exactly one typed decode per request and eliminate the measured second-read cost without changing plans or status output."
+            },
+            {
+              "category": "performance",
+              "package": "sync-run",
+              "location": "src/sync/run/direction.odin:65-76",
+              "problem": "Push and pull decode stored state for notices and checkpoint handling, then cause the planner to decode the same document again.",
+              "evidence": "Instrumented dry-run handlers recorded two read_state calls for both push and pull. direction.log exit 1. On 5,000 entries the repeated Odin read consumed another 21.55 ms after a 17.16 ms first read. Go's single typed decode took 51.47 ms. perf.log exit 0.",
+              "id": "CR-25",
+              "severity": "mid",
+              "fix": "Pass the already decoded state to the planning API introduced by CR-24. Preserve notice ordering, checkpoint selection, conflict handling, legacy state behavior and stateless providers. Require one typed decode for each push and pull, including dry-run, and identical plans and persisted state. Eliminate the second-read time and allocations."
+            },
+            {
+              "category": "maintainability",
+              "package": "admin",
+              "location": "replay/session_admin/observe.odin:88-146",
+              "problem": "The session replay adapter reports fixture setup errors, trace decoding errors and actual state divergence with the same exit status. A failed test setup can therefore satisfy a required mutant check.",
+              "severity": "mid",
+              "evidence": "The unchanged adapter replayed the fixed regression successfully with exit 0. With an unavailable temporary directory it failed before transitions, printed a replay mismatch and exited 1. The real package_checks.run(expect=\"replay\") accepted that result. native.log harness exit 0.",
+              "id": "CR-26",
+              "fix": "Distinguish setup, decoding and coverage failures from observed state mismatches. Reserve exit 1 for genuine divergence and use a separate nonzero status such as 2 for infrastructure failures. Add regressions for unavailable storage and malformed traces, plus a real state mutant. Verify the existing runner rejects infrastructure failures and still accepts the genuine mismatch."
+            },
+            {
+              "category": "maintainability",
+              "package": "vault",
+              "location": "replay/vault_replace/main.odin:129-175 and tests/checks/vault.json",
+              "problem": "Replacement replay derives the successful durability outcome from the Done phase instead of observing the production outcome. A completed operation reporting incorrect durability can pass verification.",
+              "severity": "mid",
+              "evidence": "Changing the isolated production implementation to return Replaced_Unsynced with Done passed all 128 generated Quint traces, including 24 reaching Done. Original and mutant replay both exited 0. vault.log harness exit 0.",
+              "id": "CR-27",
+              "fix": "Translate the actual replacement outcome independently of the terminal phase. Preserve the model's pending representation for unfinished operations and separate crash and power-loss handling. Register the outcome-only mutant and require a trace reaching Done to reject it while the unchanged adapter passes."
+            },
+            {
+              "category": "maintainability",
+              "package": "sync-run",
+              "location": "replay/sync_run/main.odin:295-311 and tests/checks/sync-run.json",
+              "problem": "Sync replay verifies stored state and intermediate transitions but can accept an executor returning failure after a modeled successful finish.",
+              "severity": "mid",
+              "id": "CR-28",
+              "evidence": "An isolated mutant returned Failed.Run and an explicit error after successfully saving the completed checkpoint. It passed all four fixed traces, including local-vault-before-finish ending in Do_Finish. Original and mutant replay both exited 0. sync_fixed.log harness exit 0.",
+              "fix": "When a consumed transition represents a successful Do_Finish, require a successful returned Outcome and empty error. Retain distinct handling for modeled crashes, refusals, injected failures and truncated traces. Register the completion-error mutant and verify that it fails the existing successful-finish regression."
+            },
+            {
+              "category": "maintainability",
+              "package": "sync-plan",
+              "location": "specs/sync_plan.qnt:78-102,126 and tests/checks/sync-plan.json:81-85",
+              "problem": "The deletion witness is satisfied by an empty final state even when the entry disappeared before synchronization. It does not establish that a sync transition actually performed a deletion.",
+              "severity": "mid",
+              "id": "CR-29",
+              "evidence": "A private Quint regression executed init, edit_there(1), edit_there(0), then a plain push. Both sides and the baseline were already empty before sync. The resulting state satisfied safe and violated never_deleted. Both Quint tests passed. witness.log exit 0.",
+              "fix": "Track whether a sync transition applied Delete_Local or Delete_Remote to a previously present entry and define the witness from that event. Keep the reproduced no-op sequence as a negative regression. Require a positive witness containing an actual deletion and replay it through the production planner."
+            },
+            {
+              "category": "maintainability",
+              "package": "admin",
+              "location": "tests/parity/admin/wiping_test.odin:13-34",
+              "problem": "The wiping test aggregates allocator activity across unlock, configuration writes, configuration reads and password change. Successful releases from one handler can hide another handler bypassing the inspected allocator.",
+              "severity": "mid",
+              "id": "CR-30",
+              "evidence": "Replacing all three h.backing uses in the isolated config implementation with context.allocator left TestAdminWipesPasswordsAndConfigOnHostBacking passing. Both original and mutant tests exited 0 with memory tracking enabled. native.log harness exit 0.",
+              "fix": "Measure allocation and release activity independently around each handler. Require the expected sensitive allocations to use the inspected backing and to be wiped before release, including failure paths. Add the demonstrated allocator-bypass mutant and require the corresponding configuration check to fail."
+            },
+            {
+              "category": "maintainability",
+              "package": "admin",
+              "location": "tests/parity/admin/app_test.odin:50-109",
+              "problem": "Three distinct Go initialization scenarios execute the identical Odin helper with an explicit data directory, disabled preflight and failing store. This loses successful default preflight, implicit-directory behavior and the precise no-NOTICE assertion.",
+              "severity": "mid",
+              "id": "CR-31",
+              "evidence": "Compared the three wrappers with Go main app_test.go:243,328,462. A private mutant refusing every implicit directory or default or required preflight still passed all three Odin tests. source.log and init.log exited 0.",
+              "fix": "Parameterize the admin fixture locally with directory explicitness, preflight mode and store availability. Restore the original working-store implicit-directory case, working-store explicit-directory bootstrap case and failing-store preflight-off case. Assert absence of NOTICE when creating a new bootstrap configuration. Require the demonstrated mutant to fail."
+            },
+            {
+              "category": "maintainability",
+              "package": "foundation",
+              "location": "scripts/package_checks.py:595-603,647-674 and tests/test_package_checks.py",
+              "problem": "Replay-only scheduling builds unrelated programs and recompiles registered adapters. This unnecessarily expands focused verification and allows unrelated benchmark or helper compilation failures to block replay.",
+              "severity": "low",
+              "id": "CR-32",
+              "evidence": "The current scheduler dry run intercepted 29 normal build requests for eight replay adapters. Four adapters were requested twice and 17 requests were for non-adapter programs. source.log exit 0.",
+              "fix": "Cache normal adapter binaries by package and supply them to verify_replay. Restrict replay-only scheduling to adapters and explicitly required helpers. Keep private mutant builds separate and preserve full-suite behavior. Add a scheduler regression requiring each normal adapter to build once and unrelated benchmark programs to remain unbuilt."
+            }
+          ],
+          "summary": "All four review branches completed. Consolidated 34 reports into 32 actionable findings across 11 manifest packages, including 11 high, 20 mid and one low. Reproduced the high and mid issues against the current checkout using isolated Odin tests, mutation checks, Quint traces and optimized benchmarks. Verified package ownership and compared the benchmark sources with Go main at 0e4fdef808ce58b7e00465ebe05493baca3dd712. Complete verification logs are under .raven/kinko-consolidate.20u1KGBO/ in external Raven storage. Log names below are relative to that directory. Expected failing regression probes exited 1. Benchmark, mutation-probe and source-validation harnesses exited 0. Performance targets are proposed acceptance thresholds based on these measurements. Measurements were taken on Darwin arm64. Native Linux and Windows execution, the full suite, live providers, real keychain operations and real mounts were outside this review. No repository source files were changed or committed."
+        },
+        "deliveryKind": "direct",
+        "fromStepId": "consolidate"
+      }
+    ]
+  },
+  "findings": [
+    {
+      "category": "logic",
+      "package": "admin",
+      "location": "src/admin/lifecycle.odin:36-54",
+      "problem": "Initialization checks for existing vault artifacts before collecting the password and then initializes without a mutation lock. Another initializer can finish during the prompt and have its vault overwritten.",
+      "severity": "high",
+      "id": "CR-01",
+      "evidence": "The init_while_waiting_for_input probe initialized a competing vault through the input hook. The outer init succeeded and replaced its metadata. Go main has the same ordering. storage.log exit 1.",
+      "fix": "After collecting the password, acquire the mutation lock and inspect all four vault artifacts again using error-reporting filesystem operations. Refuse existing artifacts and inspection failures before writing. Hold the lock through initialization and bootstrap publication. Preserve preflight and prompt ordering. Add the competing-initializer regression and verify that every existing vault file remains unchanged."
+    },
+    {
+      "category": "logic",
+      "package": "admin",
+      "location": "src/admin/explosion.odin:23-105",
+      "problem": "Explosion and reinitialization authenticate a vault and check its mounts before confirmation. After acquiring the mutation lock they validate only the path and layout. They can delete a replacement vault or the backing storage of a newly mounted folder.",
+      "evidence": "Replacing the vault immediately before lock acquisition with one using a different password resulted in successful deletion. Two independent mount probes recorded one guard call and successful purge after the simulated mount became active. storage.log and admin.log both exited 1.",
+      "id": "CR-02",
+      "severity": "high",
+      "fix": "Retain the identity and authorization material of the authenticated metadata. Under the mutation lock, reload and compare it, reload encrypted folder configuration and repeat the mount guard before deleting wrap keys or files. Abort on any discrepancy or inspection failure. Coordinate with CR-03. Test replacement, password change and mounting during confirmation through both explosion and reinitialization. Preserve cancellation behavior and existing prompt order."
+    },
+    {
+      "category": "logic",
+      "package": "folder",
+      "location": "src/folder/hold.odin:20-72 and src/folder/lifecycle.odin:87-99",
+      "problem": "Folder attachment uses only the per-folder lifecycle lock. A mount can begin after the final purge guard check while another operation holds the vault mutation lock.",
+      "evidence": "A new probe acquired the vault mutation lock and successfully opened a folder through the fake backend while retaining that lock. races.log exit 1. The independent purge probes in storage.log and admin.log also exited 1.",
+      "id": "CR-03",
+      "severity": "high",
+      "fix": "Coordinate attachment with the mutation lock using the established mutation-before-lifecycle lock order. Load and validate current folder state within that protected interval and retain protection through attachment. Release both locks before waiting for the foreground owner to exit. Test attempted attachment during purge and completed attachment during confirmation alongside CR-02."
+    },
+    {
+      "category": "logic",
+      "package": "archive",
+      "location": "src/archive/restore.odin:44-65,136-160",
+      "problem": "Restore checks the four vault files but accepts a residual lock/session.token. Restoring the associated backup can immediately reactivate an existing session despite reporting that the restored vault is locked.",
+      "severity": "high",
+      "id": "CR-04",
+      "evidence": "The restore_with_residual_token probe retained the session token and fake wrap-key store while removing the vault directory. Restore printed LOCKED and session.status returned active=true. storage.log exit 1.",
+      "fix": "Extend the locked target inspection to reject an existing session token, including a symlink or other unexpected object at that path. Propagate inspection failures before committing files. Preserve the existing target checks and locked-state guarantee. Add a backup and restore regression with residual session state and verify that rejection leaves the target unchanged."
+    },
+    {
+      "category": "logic",
+      "package": "archive",
+      "location": "src/archive/zip_write.odin:56-80, src/archive/zip.odin:94-106 and src/archive/backup.odin:42-65",
+      "problem": "Backup accepts entries larger than the restore reader's 64 MiB maximum. It can publish an archive, report success and issue no warning even though restore will always reject it.",
+      "evidence": "A 67,108,865-byte bootstrap file produced a successful backup with empty stderr. Reading the resulting archive failed with the maximum-entry-size error. storage.log exit 1.",
+      "severity": "high",
+      "id": "CR-05",
+      "fix": "Enforce MAX_ENTRY_SIZE on every collected entry before publishing the archive. Name the offending entry in the diagnostic and leave no successful-looking output file. Keep the reader limit, encryption, ZIP32 checks and ordinary backup compatibility. Test exact-limit and limit-plus-one bootstrap and vault entries, including successful round trips at the limit."
+    },
+    {
+      "category": "logic",
+      "package": "folder",
+      "location": "src/folder/hold.odin:39-78,104-116 and src/folder/lifecycle.odin:133-157",
+      "problem": "A folder hold remembers only whether it created the mountpoint. Cleanup removes whatever subsequently occupies that pathname, including an unrelated regular file.",
+      "evidence": "The retired_mountpoint probe opened a folder, detached it separately, replaced its mountpoint with a regular file and closed the original hold. Cleanup deleted the replacement. storage.log exit 1.",
+      "severity": "high",
+      "id": "CR-06",
+      "fix": "Record the created directory's filesystem identity in the hold and failed-open cleanup state. Remove only the same empty directory using the directory-only operation from CR-07. Preserve replacement files, symlinks, foreign directories and pre-existing mountpoints. Test each replacement after independent detach and during failed attachment."
+    },
+    {
+      "category": "logic",
+      "package": "vault",
+      "location": "src/storage/tree.odin:244 and src/storage/sys_posix.odin:143-155, src/storage/sys_windows.odin:180-200",
+      "problem": "The storage removal primitive used for mountpoint cleanup attempts regular-file deletion before directory removal. A pathname check in the caller alone cannot prevent a replacement file from being unlinked between validation and removal.",
+      "evidence": "The current POSIX implementation calls unlink before rmdir. The Windows implementation calls DeleteFileW before RemoveDirectoryW. The POSIX replacement-file regression deleted the unrelated file. storage.log exit 1.",
+      "severity": "high",
+      "id": "CR-07",
+      "fix": "Provide a directory-only removal operation for CR-06 using the appropriate native directory operation on each platform. Preserve the existing general removal API for other callers. Reject regular files, symlinks, reparse points and nonempty directories, and support identity verification or conservative refusal where identity cannot be established safely. Exercise the existing fault-injection mechanism and replacement boundary."
+    },
+    {
+      "category": "logic",
+      "package": "folder",
+      "location": "src/folder/gitignore.odin:109-145",
+      "problem": "Gitignore rollback validates the file and subsequently truncates or removes it. Another writer can append data after validation and lose that data during rollback, violating the documented V12 guarantee.",
+      "evidence": "A concurrent append injected at Truncate was discarded and the original five-byte file remained. A second probe appended to a newly created file at Remove and the entire file disappeared. storage.log and races.log both exited 1.",
+      "id": "CR-08",
+      "severity": "high",
+      "fix": "Make rollback preserve unrelated bytes even when another writer changes the file at the final destructive operation. Where exclusive ownership cannot be guaranteed, retain the file and report that cleanup is needed. Preserve successful append behavior and existing concurrent-edit diagnostics. Add deterministic regressions at both Truncate and Remove, including partial-write failures."
+    },
+    {
+      "category": "logic",
+      "package": "sync-plan",
+      "location": "src/sync/plan.odin:30-88 and src/sync/local.odin:11-52",
+      "problem": "Planning distinguishes logical and local path identities even when they materialize into the same vault profile, scope, path and key. A pull can classify an overwrite as a creation and bypass conflict handling.",
+      "evidence": "MappedPull persisted local X at /work/demo, configured work=/work and supplied a different remote X identified by local:/work/demo. Execution reported zero conflicts, created=1 and updated=0. Reloading confirmed replacement of the local value. check.log exit 1.",
+      "id": "CR-09",
+      "severity": "high",
+      "fix": "Index materialized local destinations during planning and detect collisions across local entries, observed remote identities and relevant stored identities. Reject ambiguous mappings or classify against the actual existing entry before preview and execution. Preserve valid logical mappings, selection and persisted BWS identities. Test the reproduced case, two remote identities targeting one destination and independent profiles."
+    },
+    {
+      "category": "logic",
+      "package": "sync-run",
+      "location": "src/sync/run/prune.odin:37-60,145-169 and src/sync/run/baseline.odin:11-22",
+      "problem": "A completed checkpoint can supply automatic deletion proof for an ignored remote-only record. Merely observing a record during push can make it eligible for a later prune without explicit acknowledgement.",
+      "evidence": "IgnoredPrune completed a push containing one matched and one ignored remote record. Reloaded state had only one baseline and owner, yet automatic prune selected the ignored record using the completed-checkpoint reason. The probe stopped before deletion. check.log exit 1.",
+      "severity": "high",
+      "id": "CR-10",
+      "fix": "Accept checkpoint-derived proof only for actions that establish legitimate synchronization or ownership of that specific record. Exclude ignored, skipped and retained actions. Preserve independently valid baseline and ownership proofs, revision checks and explicit immutable-ID acknowledgement. Test mixed matched and ignored pushes, keep-policy actions and positive automatic-prune cases."
+    },
+    {
+      "category": "performance",
+      "package": "sync-run",
+      "location": "src/sync/run/executor.odin:143-145,174-180, src/sync/run/resume.odin:104-126 and src/sync/run/snapshot.odin:89-105",
+      "problem": "Each confirmed mutation serializes the cumulative checkpoint into the command-lifetime arena. Temporary maps, encoded actions and previous checkpoint strings accumulate quadratically and can exhaust memory during large pushes.",
+      "evidence": "At 40, 80 and 160 creates, optimized Odin peak RSS was 15.95, 42.77 and 148.50 MiB. Go used 13.09, 14.80 and 14.20 MiB. Resetting independent Odin serialization scratch after each write reduced RSS to 7.02, 7.48 and 8.53 MiB. All variants had identical final hashes and cumulative byte counts. The 160-action state was 260,257 bytes. perf.log and last.log exited 0. A separate allocation probe measured 96,166,905 retained bytes at 128 actions in check.log, which exited 1 from unrelated logic assertions.",
+      "id": "CR-11",
+      "severity": "high",
+      "fix": "Give each save_edit invocation independent short-lived scratch storage for formatting, temporary maps and save preparation. Copy escaping errors or retained values to their proper owner before releasing scratch. Preserve every checkpoint write, atomic replacement, fsync and resume boundary. Benchmark 40, 80 and 160 mutations with identical hashes. Target at most 16 MiB peak RSS at 160 and approximately linear retained-memory growth."
+    },
+    {
+      "category": "logic",
+      "package": "session",
+      "location": "src/session/token.odin:60-103,267-275,300-319",
+      "problem": "Expiry cleanup observes an expired token and subsequently performs unconditional session removal. A concurrent refresh can publish a new session between those operations and have its token and wrap key revoked.",
+      "severity": "mid",
+      "id": "CR-12",
+      "evidence": "The expired_status_versus_refresh probe installed a fresh session immediately before token removal and verified that it was active. After the original expired status call completed, the fresh session was locked. storage.log exit 1.",
+      "fix": "Coordinate token publication and expiry cleanup with session-specific synchronization. Revalidate the observed token under that protection before removing it or its wrap key. Preserve normal unlock independence from the vault mutation lock, legacy migration locking and expired-session cleanup before a wrong password. Add refresh-during-cleanup and unchanged-expired-token regressions."
+    },
+    {
+      "category": "logic",
+      "package": "cli-parser",
+      "location": "src/cli/canonical.odin:14-39,65-98",
+      "problem": "Canonical argument construction copies plaintext secret operands into the ordinary command arena. Removing the synthetic prefix by slicing leaves the plaintext in memory that the command does not wipe.",
+      "evidence": "The bounded-arena probe found plaintext pointers for set, set-key --value and config set inside the ordinary arena at offsets 699, 1480 and 2623. This contradicts design-odin-cli-delivery.md:99. cli.log exit 1.",
+      "id": "CR-13",
+      "severity": "mid",
+      "fix": "Keep sensitive values borrowed from the original invocation through canonical parsing or place copies in explicitly wiped storage. Restore the correct selected operand after parsing without allocating plaintext in ordinary arenas. Preserve slap parsing, repeated-flag precedence, positional syntax, empty values and diagnostics. Test all three forms, repeated sensitive flags and parse failures with allocator inspection."
+    },
+    {
+      "category": "logic",
+      "package": "bws",
+      "location": "src/provider/contract.odin:10-32 and src/bws/adapter.odin:30",
+      "problem": "The provider contract describes remote operations but cannot express a transfer policy forbidding local deletion. A stateless additions-and-updates-only provider cannot communicate that restriction to the shared executor.",
+      "severity": "mid",
+      "id": "CR-14",
+      "evidence": "A synthetic peer with only Read capability, no state key and no reread callback successfully executed delete-local and removed a persisted key. check.log exit 1. The migration constraints require peer transfers to prohibit deletions. No live iroh implementation was exercised.",
+      "fix": "Expose a provider-neutral transfer policy that can prohibit local and remote deletions independently of transport capabilities. Keep BWS behavior and serialized Go capability names unchanged. Give the executor in CR-15 an explicit way to identify permitted effects. Test BWS and an additions-and-updates-only fixture through the public contract."
+    },
+    {
+      "category": "logic",
+      "package": "sync-run",
+      "location": "src/sync/run/direction.odin:79-103, src/sync/run/preflight.odin:15-25,188-195 and src/sync/run/executor.odin:192-201",
+      "problem": "Resolved actions are checked only against remote capabilities. An explicit delete-local resolution needs Read and can delete a local key during a stateless transfer.",
+      "evidence": "StatelessDelete resolved a divergent peer pull with delete-local under the default deletion policy. Execution succeeded and reloading confirmed removal. The resulting action required only Read. check.log exit 1.",
+      "id": "CR-15",
+      "severity": "mid",
+      "fix": "Apply the transfer policy from CR-14 after conflict resolution and deletion policy processing, before preview, and again at executor preflight. Reject forbidden effects before any local or remote mutation. Cover delete-local, delete-remote, dry-run and direct executor entry, while retaining BWS deletion semantics and permitted peer additions and updates."
+    },
+    {
+      "category": "performance",
+      "package": "foundation",
+      "location": "src/gostd/json_parse.odin:85-99,161-230,322-338 and src/gostd/json_write.odin:21-45",
+      "problem": "The shared JSON codec decodes strings twice, processes ordinary ASCII one rune at a time, allocates bookkeeping and payload separately for each decoded string and copies completed container contents. The writer also processes safe ASCII individually during sizing and output. These costs affect vaults and Bitwarden responses.",
+      "severity": "mid",
+      "id": "CR-16",
+      "evidence": "For 20,000 Bitwarden records totaling 22,777,781 bytes, Odin decoded in 235.06 ms before cleanup and 259.87 ms including cleanup, versus Go 40.95 ms. Peak RSS was 137.72 versus 55.14 MiB. Odin JSON parsing alone took 184.57 ms before cleanup and 134.48 MiB. Parsing the 3.45 MB vault envelope took 22.69 versus 4.86 ms. Quoting its ciphertext took 38.89 versus 3.49 ms. perf.log exit 0.",
+      "fix": "Scan and copy safe ASCII spans in bulk during decoding and writing. Reduce per-string bookkeeping and redundant frame copies with document-owned allocation blocks or an equivalent ownership-safe design. Preserve wiping, allocation-failure behavior, Go-compatible escaping, malformed UTF-8 handling, error offsets and sink semantics. Benchmark all three workloads. Target at most twice Go's median for envelope parsing and quoting, and at most three times Go's decode time with peak RSS below 100 MiB for the direct Bitwarden case."
+    },
+    {
+      "category": "performance",
+      "package": "foundation",
+      "location": "src/gostd/base64.odin:11-66",
+      "problem": "Base64 decoding performs a complete branch-heavy decode to calculate size and repeats it to fill the destination. Large encrypted vaults pay this cost on every load.",
+      "evidence": "Decoding 3,451,928 ciphertext characters into 2,588,945 bytes took 43.35 ms in Odin and 2.42 ms in Go over seven alternating optimized samples. perf.log exit 0.",
+      "id": "CR-17",
+      "severity": "mid",
+      "fix": "Calculate the exact destination size for canonical padded input and decode it once using efficient alphabet classification. Preserve Go-compatible CR/LF handling, padding acceptance, malformed-input offsets and allocation cleanup through a compatible fallback. Benchmark canonical and irregular inputs. Target a canonical median within three times Go, approximately 7.3 ms on the measured fixture."
+    },
+    {
+      "category": "performance",
+      "package": "vault",
+      "location": "src/vault/data.odin:40-51,115-143 and src/vault/scopes.odin:65-85,97-108",
+      "problem": "Vault decoding retains a complete generic JSON document while cloning keys and values into growing destination maps. The overlapping representations contribute substantial memory and conversion overhead beyond the shared parser.",
+      "evidence": "For 100,000 entries, plaintext decoding took 64.08 ms and 61.36 MiB in Odin versus 28.12 ms and 17.19 MiB in Go. The generic Odin document alone reached 45.09 MiB. Full encrypted loading took 125.15 versus 35.63 ms and 65.98 versus 19.28 MiB. Ten-entry loading remained competitive at 0.088 versus 0.141 ms. perf.log exit 0.",
+      "severity": "mid",
+      "id": "CR-18",
+      "fix": "Reserve map capacity from known member counts and avoid duplicate key and value ownership using a typed decoding path or explicit transfer of decoded storage. Coordinate with CR-16 and CR-17. Retain duplicate-key and null semantics, deterministic diagnostics, allocation-failure handling and wiping. Target plaintext loading within 1.5 times Go's median and twice its peak RSS, with full encrypted loading within twice Go after shared codec fixes. Retain the small-vault benchmark."
+    },
+    {
+      "category": "performance",
+      "package": "vault",
+      "location": "src/vault/data.odin:149-201,232-240,266-274",
+      "problem": "Vault and configuration serialization extract and sort map keys during the sizing pass and repeat the work during output. Key order does not affect the required encoded byte count.",
+      "evidence": "Saving 100,000 entries took 121.16 ms in Odin and 58.53 ms in Go. Odin sizing alone took 35.16 ms, with one large-scope extraction and sort taking 10.81 ms. Ten-entry saves were 8.23 versus 8.12 ms. perf.log exit 0.",
+      "id": "CR-19",
+      "severity": "mid",
+      "fix": "Count encoded bytes without sorting or reuse one ordered traversal across both passes. Preserve exact allocation sizes, deterministic Go-compatible bytes, wiping and file and directory synchronization. Add a sizing regression that detects repeated sorting and compare end-to-end saves after CR-16. Target at most 1.5 times Go's large-vault median with no material small-vault regression."
+    },
+    {
+      "category": "performance",
+      "package": "secrets-shell",
+      "location": "src/secrets/scope.odin:109-125",
+      "problem": "Secret command handlers pass a non-reclaiming arena to the entire vault codec. Temporary documents, ciphertext buffers, map growth allocations and intermediate representations survive until close_vault.",
+      "evidence": "For the same 100,000-entry encrypted fixture, Odin's handler allocator reached 122.53 MiB median peak RSS versus 66.02 MiB with the reclaiming backing allocator. Go load reached 19.28 MiB. The repeated timing comparison was noisy and did not independently establish a handler latency regression. perf.log and last.log exited 0.",
+      "id": "CR-20",
+      "severity": "mid",
+      "fix": "Use reclaimable storage for codec temporaries where explicit wiping is guaranteed, or separate temporary codec storage from retained command secret data. Keep the command arena for consumers requiring it. Test success and failure with wiping instrumentation. Benchmark the actual handler allocator configuration and target peak RSS within 15 percent of the reclaiming Odin codec path, approximately 76 MiB before CR-18."
+    },
+    {
+      "category": "performance",
+      "package": "process",
+      "location": "src/process/env.odin:57-62,77-98",
+      "problem": "Child environment construction repeatedly scans previously accepted assignments and every remaining suffix for duplicate keys. Unique selected environments incur quadratic comparisons.",
+      "evidence": "At 1,000, 2,500, 5,000 and 10,000 unique selected keys, Odin took 0.76, 3.56, 13.30 and 60.74 ms. Go construction and environment deduplication took 0.11, 0.24, 0.46 and 1.00 ms. The 10,000-key suffix scan alone performs 49,995,000 comparisons. perf.log exit 0.",
+      "id": "CR-21",
+      "severity": "mid",
+      "fix": "Index assigned names while preserving first inherited assignment, last selected assignment, stable deterministic ordering, Windows case folding, SYSTEMROOT handling and NUL rejection. Avoid redundant sorting where ordering is already guaranteed. Benchmark unique keys, inherited overrides and case-folded duplicates. Target below 5 ms at 10,000 keys and less than threefold growth when doubling from 5,000."
+    },
+    {
+      "category": "performance",
+      "package": "process",
+      "location": "src/process/capture.odin:26-36,57-86 and src/process/capture_unix.odin:154-155,209",
+      "problem": "Subprocess capture grows secret buffers in a non-reclaiming arena and then clones the completed output. Superseded buffers and the final copy remain resident alongside subsequent decoding.",
+      "evidence": "Capturing 22,777,781 bytes from the same local child reached 92.20 MiB in Odin and 71.23 MiB in Go, with comparable elapsed time. Capture plus Bitwarden decoding reached 201.91 versus 86.92 MiB. Direct Odin decoding reached 137.72 MiB. perf.log exit 0.",
+      "id": "CR-22",
+      "severity": "mid",
+      "fix": "Separate explicitly wiped, reclaimable capture scratch from returned output ownership, or transfer a capacity-aware buffer without a final clone. Preserve output limits, truncation, timeout behavior, child reaping, error ownership and wiping across platform implementations. Target capture-only peak RSS no higher than Go's measured 72 MiB and combined capture-plus-decode overhead within 35 MiB of direct Odin decoding after CR-16."
+    },
+    {
+      "category": "performance",
+      "package": "sync-run",
+      "location": "src/sync/run/prune.odin:17-21,37-60,68-85,145-164",
+      "problem": "Prune proof construction scans the baseline slice for every owner and checkpoint confirmation. Empty-scope selection and candidate revision checks also perform repeated owner searches.",
+      "evidence": "For 5,000, 10,000 and 20,000 matching owners and baselines, Odin proof construction took 12.38, 43.29 and 129.54 ms. Go took 2.33, 5.12 and 11.36 ms. Proof counts matched. The additional nested searches were confirmed in source. perf.log exit 0.",
+      "severity": "mid",
+      "id": "CR-23",
+      "fix": "Build reusable baseline and ownership indexes once per plan, preserving stored-key versus computed-identity handling, revision checks and the corrected proof eligibility from CR-10. Benchmark owners, completed confirmations and empty path scopes. Target at most 25 ms for 20,000 matching records and less than threefold growth when doubling input."
+    },
+    {
+      "category": "performance",
+      "package": "sync-plan",
+      "location": "src/sync/plan.odin:30-55,106-109 and src/sync/status.odin:45-81",
+      "problem": "Online status reconstructs typed sync state and then calls a planner that reconstructs the same state again. The planner lacks an entry point for a previously decoded, context-compatible state.",
+      "severity": "mid",
+      "id": "CR-24",
+      "evidence": "A counting format callback recorded two read_state calls for one online status request. reads.log exit 1. On an already opened 8,171,777-byte document with 5,000 entries, owners and actions, Odin's first and second typed reads took 17.16 and 21.55 ms. Go's single typed decode took 51.47 ms. perf.log exit 0. The defect is duplicate work despite the competitive individual decoder.",
+      "fix": "Add a planning entry point accepting already decoded state while retaining the stored-input API. Reuse the decoded state in online status and expose the same path to CR-25. Preserve context validation, legacy conversion, ownership checks, notices and borrowed lifetimes. Require exactly one typed decode per request and eliminate the measured second-read cost without changing plans or status output."
+    },
+    {
+      "category": "performance",
+      "package": "sync-run",
+      "location": "src/sync/run/direction.odin:65-76",
+      "problem": "Push and pull decode stored state for notices and checkpoint handling, then cause the planner to decode the same document again.",
+      "evidence": "Instrumented dry-run handlers recorded two read_state calls for both push and pull. direction.log exit 1. On 5,000 entries the repeated Odin read consumed another 21.55 ms after a 17.16 ms first read. Go's single typed decode took 51.47 ms. perf.log exit 0.",
+      "id": "CR-25",
+      "severity": "mid",
+      "fix": "Pass the already decoded state to the planning API introduced by CR-24. Preserve notice ordering, checkpoint selection, conflict handling, legacy state behavior and stateless providers. Require one typed decode for each push and pull, including dry-run, and identical plans and persisted state. Eliminate the second-read time and allocations."
+    },
+    {
+      "category": "maintainability",
+      "package": "admin",
+      "location": "replay/session_admin/observe.odin:88-146",
+      "problem": "The session replay adapter reports fixture setup errors, trace decoding errors and actual state divergence with the same exit status. A failed test setup can therefore satisfy a required mutant check.",
+      "evidence": "The unchanged adapter replayed the fixed regression successfully with exit 0. With an unavailable temporary directory it failed before transitions, printed a replay mismatch and exited 1. The real package_checks.run(expect=\"replay\") accepted that result. native.log harness exit 0.",
+      "severity": "mid",
+      "id": "CR-26",
+      "fix": "Distinguish setup, decoding and coverage failures from observed state mismatches. Reserve exit 1 for genuine divergence and use a separate nonzero status such as 2 for infrastructure failures. Add regressions for unavailable storage and malformed traces, plus a real state mutant. Verify the existing runner rejects infrastructure failures and still accepts the genuine mismatch."
+    },
+    {
+      "category": "maintainability",
+      "package": "vault",
+      "location": "replay/vault_replace/main.odin:129-175 and tests/checks/vault.json",
+      "problem": "Replacement replay derives the successful durability outcome from the Done phase instead of observing the production outcome. A completed operation reporting incorrect durability can pass verification.",
+      "severity": "mid",
+      "evidence": "Changing the isolated production implementation to return Replaced_Unsynced with Done passed all 128 generated Quint traces, including 24 reaching Done. Original and mutant replay both exited 0. vault.log harness exit 0.",
+      "id": "CR-27",
+      "fix": "Translate the actual replacement outcome independently of the terminal phase. Preserve the model's pending representation for unfinished operations and separate crash and power-loss handling. Register the outcome-only mutant and require a trace reaching Done to reject it while the unchanged adapter passes."
+    },
+    {
+      "category": "maintainability",
+      "package": "sync-run",
+      "location": "replay/sync_run/main.odin:295-311 and tests/checks/sync-run.json",
+      "problem": "Sync replay verifies stored state and intermediate transitions but can accept an executor returning failure after a modeled successful finish.",
+      "evidence": "An isolated mutant returned Failed.Run and an explicit error after successfully saving the completed checkpoint. It passed all four fixed traces, including local-vault-before-finish ending in Do_Finish. Original and mutant replay both exited 0. sync_fixed.log harness exit 0.",
+      "id": "CR-28",
+      "severity": "mid",
+      "fix": "When a consumed transition represents a successful Do_Finish, require a successful returned Outcome and empty error. Retain distinct handling for modeled crashes, refusals, injected failures and truncated traces. Register the completion-error mutant and verify that it fails the existing successful-finish regression."
+    },
+    {
+      "category": "maintainability",
+      "package": "sync-plan",
+      "location": "specs/sync_plan.qnt:78-102,126 and tests/checks/sync-plan.json:81-85",
+      "problem": "The deletion witness is satisfied by an empty final state even when the entry disappeared before synchronization. It does not establish that a sync transition actually performed a deletion.",
+      "evidence": "A private Quint regression executed init, edit_there(1), edit_there(0), then a plain push. Both sides and the baseline were already empty before sync. The resulting state satisfied safe and violated never_deleted. Both Quint tests passed. witness.log exit 0.",
+      "id": "CR-29",
+      "severity": "mid",
+      "fix": "Track whether a sync transition applied Delete_Local or Delete_Remote to a previously present entry and define the witness from that event. Keep the reproduced no-op sequence as a negative regression. Require a positive witness containing an actual deletion and replay it through the production planner."
+    },
+    {
+      "category": "maintainability",
+      "package": "admin",
+      "location": "tests/parity/admin/wiping_test.odin:13-34",
+      "problem": "The wiping test aggregates allocator activity across unlock, configuration writes, configuration reads and password change. Successful releases from one handler can hide another handler bypassing the inspected allocator.",
+      "severity": "mid",
+      "id": "CR-30",
+      "evidence": "Replacing all three h.backing uses in the isolated config implementation with context.allocator left TestAdminWipesPasswordsAndConfigOnHostBacking passing. Both original and mutant tests exited 0 with memory tracking enabled. native.log harness exit 0.",
+      "fix": "Measure allocation and release activity independently around each handler. Require the expected sensitive allocations to use the inspected backing and to be wiped before release, including failure paths. Add the demonstrated allocator-bypass mutant and require the corresponding configuration check to fail."
+    },
+    {
+      "category": "maintainability",
+      "package": "admin",
+      "location": "tests/parity/admin/app_test.odin:50-109",
+      "problem": "Three distinct Go initialization scenarios execute the identical Odin helper with an explicit data directory, disabled preflight and failing store. This loses successful default preflight, implicit-directory behavior and the precise no-NOTICE assertion.",
+      "severity": "mid",
+      "id": "CR-31",
+      "evidence": "Compared the three wrappers with Go main app_test.go:243,328,462. A private mutant refusing every implicit directory or default or required preflight still passed all three Odin tests. source.log and init.log exited 0.",
+      "fix": "Parameterize the admin fixture locally with directory explicitness, preflight mode and store availability. Restore the original working-store implicit-directory case, working-store explicit-directory bootstrap case and failing-store preflight-off case. Assert absence of NOTICE when creating a new bootstrap configuration. Require the demonstrated mutant to fail."
+    },
+    {
+      "category": "maintainability",
+      "package": "foundation",
+      "location": "scripts/package_checks.py:595-603,647-674 and tests/test_package_checks.py",
+      "problem": "Replay-only scheduling builds unrelated programs and recompiles registered adapters. This unnecessarily expands focused verification and allows unrelated benchmark or helper compilation failures to block replay.",
+      "severity": "low",
+      "id": "CR-32",
+      "evidence": "The current scheduler dry run intercepted 29 normal build requests for eight replay adapters. Four adapters were requested twice and 17 requests were for non-adapter programs. source.log exit 0.",
+      "fix": "Cache normal adapter binaries by package and supply them to verify_replay. Restrict replay-only scheduling to adapters and explicitly required helpers. Keep private mutant builds separate and preserve full-suite behavior. Add a scheduler regression requiring each normal adapter to build once and unrelated benchmark programs to remain unbuilt."
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+[
+  {
+    "name": "admin-status-locked",
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "secrets": [
+      "admin-bench-fixture"
+    ],
+    "warmup": 5,
+    "runs": 50,
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "admin-bench-fixture\nadmin-bench-fixture\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "status"
+      ],
+      "exit": 0
+    }
+  },
+  {
+    "name": "admin-doctor-no-token",
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "secrets": [
+      "admin-bench-fixture"
+    ],
+    "warmup": 5,
+    "runs": 50,
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "admin-bench-fixture\nadmin-bench-fixture\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "doctor"
+      ],
+      "exit": 0
+    }
+  },
+  {
+    "name": "admin-migration-wrong-password",
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "secrets": [
+      "admin-bench-fixture",
+      "admin-wrong-fixture"
+    ],
+    "files": {
+      "data/vault/meta.v1.json": "{\n  \"version\": 1,\n  \"salt_password_b64\": \"v2FXG2udRjN9TWGKD5O8OA==\",\n  \"wrapped_dek_pass_b64\": \"{\\\"nonce_b64\\\":\\\"E8jTWEENPIA7EGlG\\\",\\\"ciphertext_b64\\\":\\\"2/Y4WEcbv/nekS+TxuWSES2r9dVqWev+ixCACQNVwxryauRI6UfxcMXYlzjdlSkG\\\",\\\"aad_b64\\\":\\\"a2lua28ud3JhcHBlZF9kZWtfcGFzcy52MQ==\\\"}\",\n  \"session_pub_key_b64\": \"/mZpA2G9XbbiX/d3+aT92CiDVFBsvUrquOVU5uQjrSk=\",\n  \"enc_session_priv_key_b64\": \"{\\\"nonce_b64\\\":\\\"nQUzvXlosSqWoVk5\\\",\\\"ciphertext_b64\\\":\\\"PGG3uGIpTDXxHEbQ86AuYpxy99ZVRUgkRNbAMX4x9vaQaF0bmlqpTsQJE7tOLRshd8lXVuEcqZd2+tsGSSTbfwqcpdl3VPXN5WL4tuW/mYY=\\\",\\\"aad_b64\\\":\\\"a2lua28uc2Vzc2lvbl9wcml2X2tleS52MQ==\\\"}\",\n  \"session_key_source\": \"random\",\n  \"kdf_params_password\": {\n    \"algorithm\": \"argon2id\",\n    \"time\": 3,\n    \"memory\": 65536,\n    \"threads\": 1,\n    \"key_len\": 32\n  },\n  \"updated_at\": \"2026-01-01T00:00:00Z\"\n}"
+    },
+    "warmup": 5,
+    "runs": 50,
+    "run": {
+      "args": [
+        "migration",
+        "--yes"
+      ],
+      "stdin": "admin-wrong-fixture\n",
+      "exit": 10
+    }
+  },
+  {
+    "name": "admin-status-unlocked",
+    "platforms": [
+      "darwin"
+    ],
+    "keychain": true,
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "secrets": [
+      "admin-bench-fixture"
+    ],
+    "warmup": 5,
+    "runs": 50,
+    "setup": [
+      {
+        "args": [
+          "init"
+        ],
+        "stdin": "admin-bench-fixture\nadmin-bench-fixture\n",
+        "exit": 0
+      },
+      {
+        "args": [
+          "unlock",
+          "--permanent"
+        ],
+        "stdin": "admin-bench-fixture\n",
+        "exit": 0
+      }
+    ],
+    "run": {
+      "args": [
+        "status"
+      ],
+      "exit": 0
+    }
+  }
+]

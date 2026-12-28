@@ -1,0 +1,163 @@
+{
+  "name": "interrupted-push",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": false,
+  "secrets": [
+    "sync-fixture-password",
+    "fixture-kinko-token",
+    "fixture-planner-secret",
+    "fixture-updated-secret",
+    "fixture-other-secret"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off",
+    "KINKO_BWS_BIN": "{root}/bin/stub-remote",
+    "KINKO_BWS_ACCESS_TOKEN": "fixture-kinko-token",
+    "KINKO_BWS_SERVER_URL": "https://example.invalid",
+    "KINKO_BWS_PROJECT_ID": "fixture-project"
+  },
+  "links": {
+    "bin/stub-remote": "fake_bws",
+    "bin/stub-stateful": "fake_bws",
+    "bin/stub-partial": "fake_bws",
+    "bin/stub-garbage": "fake_bws"
+  },
+  "files": {
+    "bin/remote.json": "[{\"id\":\"record-ALPHA\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_ALPHA\",\"value\":\"fixture-planner-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"ALPHA\\\"}\",\"revisionDate\":\"revision-1\"},{\"id\":\"record-BRAVO\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"fedcba9876543210_402883a7_BRAVO\",\"value\":\"fixture-other-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"fedcba9876543210\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BRAVO\\\"}\",\"revisionDate\":\"revision-1\"}]"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "stdin": "sync-fixture-password\nsync-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "machine_id": "0123456789abcdef"
+    },
+    {
+      "by": "a",
+      "args": [
+        "sync",
+        "bootstrap",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--from-machine-id=fedcba9876543210",
+        "--yes"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--bws-transport=cli-legacy",
+        "--allow-secret-argv",
+        "--progress=none"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 16,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-partial"
+      },
+      "differs": [
+        {
+          "reason": "sync-run 4",
+          "runs": [
+            2,
+            4
+          ],
+          "files": {
+            "bin/calls.log": "other"
+          }
+        }
+      ]
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "status",
+        "--provider=bws",
+        "--json",
+        "--online"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 0,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      }
+    },
+    {
+      "by": "b",
+      "args": [
+        "sync",
+        "push",
+        "--provider=bws",
+        "--project-id=fixture-project",
+        "--json",
+        "--bws-transport=cli-legacy",
+        "--allow-secret-argv",
+        "--progress=none"
+      ],
+      "stdin": "sync-fixture-password\n",
+      "exit": 16,
+      "env": {
+        "KINKO_BWS_BIN": "{root}/bin/stub-stateful"
+      },
+      "differs": [
+        {
+          "reason": "sync-run 1 R1",
+          "runs": [
+            2
+          ],
+          "exit": 0,
+          "stdout": "{\"created\":1,\"updated\":0,\"deleted\":0,\"unchanged\":1,\"adopted\":0,\"conflicts\":[],\"actions\":[{\"action\":\"unchanged\",\"scope\":\"shared\",\"key\":\"ALPHA\"},{\"action\":\"create\",\"scope\":\"shared\",\"key\":\"BRAVO\"}],\"partial\":false}\n",
+          "stderr": "Re-enter password: WARNING: legacy BWS CLI mutation exposes secret values in the child process argument list.\n",
+          "files": {
+            "bin/state.json": {
+              "text": "[{\"id\":\"id-0123456789abcdef_402883a7_ALPHA\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_ALPHA\",\"value\":\"fixture-planner-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"ALPHA\\\"}\",\"revisionDate\":\"revision-create\"},{\"id\":\"id-0123456789abcdef_402883a7_BRAVO\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BRAVO\",\"value\":\"fixture-other-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BRAVO\\\"}\",\"revisionDate\":\"revision-create\"}]"
+            },
+            "bin/mutations.log": {
+              "text": "create 0123456789abcdef_402883a7_ALPHA\ncreate 0123456789abcdef_402883a7_BRAVO\n"
+            },
+            "bin/calls.log": {
+              "text": "call\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\n"
+            }
+          }
+        },
+        {
+          "reason": "sync-run 1 R1",
+          "runs": [
+            3
+          ],
+          "exit": 0,
+          "stdout": "{\"created\":1,\"updated\":0,\"deleted\":0,\"unchanged\":0,\"adopted\":1,\"conflicts\":[],\"actions\":[{\"action\":\"adopt\",\"scope\":\"shared\",\"key\":\"ALPHA\"},{\"action\":\"create\",\"scope\":\"shared\",\"key\":\"BRAVO\"}],\"partial\":false}\n",
+          "stderr": "Re-enter password: WARNING: legacy BWS CLI mutation exposes secret values in the child process argument list.\n",
+          "files": {
+            "bin/state.json": {
+              "text": "[{\"id\":\"id-0123456789abcdef_402883a7_ALPHA\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_ALPHA\",\"value\":\"fixture-planner-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"ALPHA\\\"}\",\"revisionDate\":\"revision-create\"},{\"id\":\"id-0123456789abcdef_402883a7_BRAVO\",\"organizationId\":\"\",\"projectId\":\"fixture-project\",\"key\":\"0123456789abcdef_402883a7_BRAVO\",\"value\":\"fixture-other-secret\",\"note\":\"{\\\"kinko_sync_format\\\":1,\\\"machine_id\\\":\\\"0123456789abcdef\\\",\\\"scope\\\":\\\"shared\\\",\\\"key\\\":\\\"BRAVO\\\"}\",\"revisionDate\":\"revision-create\"}]"
+            },
+            "bin/mutations.log": {
+              "text": "create 0123456789abcdef_402883a7_ALPHA\ncreate 0123456789abcdef_402883a7_BRAVO\n"
+            },
+            "bin/calls.log": {
+              "text": "call\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\ncall\n"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

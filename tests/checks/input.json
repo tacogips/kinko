@@ -1,0 +1,10 @@
+{
+  "id": "input",
+  "check": ["src/input", "tests/fixture/pty", "tests/parity/input/probe"],
+  "programs": [{"package": "tests/parity/input/probe", "name": "input_probe"}],
+  "tests": [{"package": "tests/parity/input", "sanitize": ["address", "thread"]}],
+  "scripts": [
+    ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/input", "tests/fixture/pty", "tests/parity/input"],
+    ["python", "-B", "tests/parity/input/test_input.py"]
+  ]
+}

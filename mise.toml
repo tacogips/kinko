@@ -20,6 +20,8 @@ pre-commit = "latest"
 python = "3.13.18"
 odin = "dev-2026-12"
 java = "temurin-21.0.13.1+2.0.LTS"
+zig = "0.17.0"
+shellcheck = "0.12.0"
 
 [tools."github:quint-co/quint"]
 version = "0.35.0"
@@ -31,7 +33,6 @@ macos-x64 = { asset_pattern = "quint-macos-amd64" }
 macos-arm64 = { asset_pattern = "quint-macos-arm64" }
 linux-x64 = { asset_pattern = "quint-linux-amd64" }
 linux-arm64 = { asset_pattern = "quint-linux-arm64" }
-windows-x64 = { asset_pattern = "quint-pc-amd64.exe", bin = "quint.exe" }
 [tools."github:leanprover/lean4"]
 version = "4.36.0"
 strip_components = 1
@@ -43,37 +44,65 @@ macos-x64 = { asset_pattern = "lean-*-darwin.tar.zst" }
 macos-arm64 = { asset_pattern = "lean-*-darwin_aarch64.tar.zst" }
 linux-x64 = { asset_pattern = "lean-*-linux.tar.zst" }
 linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
-windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
 _.path = ["./bin"]
 # Select only the Lean executable while Raven is pinned to the initial revision.
-RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% if os() == "windows" %}.exe{% endif %}{% endif %}""", tools = true }
+RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% endif %}""", tools = true }
 
 [tasks.odin]
 description = "Build, run, or test an Odin package with output outside the checkout"
 raw_args = true
 run = "python scripts/odin-build.py"
 
+[tasks.default]
+description = "Show available tasks"
+run = "mise tasks ls"
+
 [tasks.build]
-depends = ["build:cli"]
-run = "bin/raven-lean build"
+description = "Build the kinko command"
+run = "python -B scripts/package_checks.py program kinko"
 
 [tasks.run]
-depends = ["build:cli"]
-run = "bin/raven-lean run"
+description = "Run the checkout with isolated development paths"
+run = "mise run dev-run-args"
+
+[tasks.run-args]
+description = "Run the checkout with isolated development paths and explicit arguments"
+run = 'mise run dev-run-args -- "$@"'
+
+[tasks.init]
+description = "Initialize the isolated development vault"
+run = 'mise run dev-run-args -- init "$@"'
 
 [tasks.verify]
-depends = ["build:cli"]
-run = "bin/raven verify"
+depends = ["verify:safety", "verify:packages", "build:cli"]
+run = [
+  "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
+  "bin/raven-quint check",
+  "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe",
+  "bin/raven-quint test",
+  "bin/raven-lean run proofs/Verified.lean examples/lean_exports",
+]
+
+[tasks.lint]
+depends = ["verify:safety", "verify:packages", "vet"]
+run = [
+  "python -B tests/repository_policy.py",
+  "shellcheck scripts/*.sh",
+]
 
 [tasks.test]
-depends = ["verify:packages", "verify:safety", "build:cli"]
+depends = ["lint", "test:slap", "build:cli"]
 run = [
-  "bin/raven verify",
-  "python tests/build_paths.py",
-  "python tests/test_harness_timeout.py",
-  "python tests/negative.py",
+  "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
+  "python -B tests/build_paths.py",
+  "python -B tests/test_harness_timeout.py",
+  "python -B tests/negative.py",
+  "bin/raven-quint check",
+  "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe",
+  "bin/raven-quint test",
+  "bin/raven-lean run proofs/Verified.lean examples/lean_exports",
   "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
   "bin/raven-quint check .raven/gate.qnt",
   "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
@@ -83,6 +112,28 @@ run = [
   "bin/raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
   "bin/raven-lean olean .raven/Grid.lean",
 ]
+
+[tasks."test:slap"]
+depends = ["builds:prepare"]
+run = """
+odin check slap -vet -no-entry-point
+python -B scripts/odin-build.py test slap -vet -o:none -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+ASAN_OPTIONS=detect_stack_use_after_return=1 python -B scripts/odin-build.py test slap -vet -o:none -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -debug -sanitize:address
+"""
+
+[tasks."test:parity"]
+depends = ["builds:prepare"]
+run = "python -B scripts/package_checks.py run --all --only tests"
+
+[tasks."test:differential"]
+run = 'python -B tests/differential.py "$@"'
+
+[tasks.bench]
+run = 'python -B scripts/bench.py "$@"'
+
+[tasks.vet]
+depends = ["builds:prepare"]
+run = "python -B scripts/package_checks.py run --all --only check"
 
 [tasks."test:itf"]
 depends = ["build:cli"]
@@ -96,15 +147,15 @@ run = "python tests/stage3_quint_connect.py"
 
 [tasks.prove]
 depends = ["build:cli"]
-run = "bin/raven-lean prove"
+run = "python -B scripts/package_checks.py run --all --only lean"
 
 [tasks.replay]
 depends = ["build:cli"]
-run = "bin/raven-quint test"
+run = "python -B scripts/package_checks.py run --all --only replay"
 
 [tasks.model]
 depends = ["build:cli"]
-run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+run = "python -B scripts/package_checks.py run --all --only quint"
 
 [tasks."verify:lean"]
 depends = ["build:cli"]
@@ -143,20 +194,33 @@ run = "bin/raven ir build-worker"
 
 [tasks."verify:safety"]
 description = "Find unsafe thread, defer and memory patterns and test the safe examples"
-depends = ["builds:prepare"]
+# Share the compiler checks with lint, which also depends on vet.
+depends = ["vet"]
 run = '''
 set -eu
 safety=.agents/odin-safety
 python -B "$safety/check.py"
 python -B "$safety/test_check.py"
-odin check src -vet-nil-deref -vet-uninitialized -vet-atomic-access
-python -B scripts/odin-build.py test "$safety/examples" -vet -vet-nil-deref -vet-uninitialized -vet-atomic-access -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+flags="-vet -vet-nil-deref -vet-uninitialized -vet-atomic-access -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
+if [ "${ODIN_CHECK_RELEASE:-0}" = 1 ]; then
+  release_root=$(python -B -c 'import sys; sys.path.insert(0, "scripts"); from odin_paths import _root; print(_root() / "release")')
+  echo "Safety examples at -o:speed"
+  ODIN_BUILD_ROOT="$release_root" python -B scripts/odin-build.py test "$safety/examples" $flags -o:speed
+  echo "slap tests at -o:speed"
+  ODIN_BUILD_ROOT="$release_root" python -B scripts/odin-build.py test slap -vet -o:speed -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+  echo "Release package checks at -o:speed"
+  python -B scripts/package_checks.py run --all --release
+else
+  echo "Safety examples at -o:none"
+  python -B scripts/odin-build.py test "$safety/examples" $flags -o:none
+fi
 '''
 
 [tasks."verify:packages"]
 depends = ["builds:prepare"]
 run = '''
 set -eu
+python -B scripts/package_checks.py run --all --only imports
 deps=.agents/skills/odin-package-design/scripts/deps.py
 python -B .agents/skills/odin-package-design/scripts/darwin_imports.py .
 python "$deps" ir/kernel --forbid vendor/raven/cli --forbid quint-odin
@@ -183,3 +247,167 @@ else
   echo "Using existing custom Git hooks path: $hooks_path"
 fi
 '''
+
+[tasks.dev-prepare]
+description = "Create isolated development directories"
+run = '''
+dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
+python -B - "$dev_root" <<'PYDEV'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+protected = (".local/kinko", ".local/kinko-backups", ".config/kinko")
+for part in ("data", "config", "config/bootstrap.toml"):
+    target = (root / part).resolve()
+    for value in protected:
+        path = Path(value)
+        live = (Path.home() / path.parent).resolve() / path.name
+        if target.is_relative_to(live) or live.is_relative_to(target):
+            raise SystemExit("Development root overlaps a live kinko path")
+(root / "data").mkdir(mode=0o700, parents=True, exist_ok=True)
+(root / "config").mkdir(mode=0o700, parents=True, exist_ok=True)
+PYDEV
+'''
+
+[tasks.dev-run-args]
+description = "Run kinko with isolated development paths and explicit arguments"
+depends = ["dev-prepare"]
+run = '''
+dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
+set -eu
+for argument in "$@"; do
+  case "$argument" in
+    --) break ;;
+    --kinko-dir|--kinko-dir=*|--config|--config=*)
+      echo "Development tasks manage the data and config paths" >&2
+      exit 1 ;;
+  esac
+done
+binary=$(python -B scripts/package_checks.py program kinko)
+export KINKO_DATA_DIR="$dev_root/data" KINKO_CONFIG="$dev_root/config/bootstrap.toml"
+exec "$binary" --kinko-dir "$KINKO_DATA_DIR" --config "$KINKO_CONFIG" "$@"
+'''
+
+[tasks.dev-run]
+description = "Run kinko without arguments using isolated development paths"
+run = "mise run dev-run-args"
+
+[tasks.dev-init]
+description = "Initialize kinko interactively using isolated development paths"
+run = 'mise run dev-run-args -- init "$@"'
+
+[tasks.dev-clean]
+description = "Remove isolated development data and config paths"
+run = '''
+dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
+python -B - "$dev_root" <<'PYDEV'
+from pathlib import Path
+import shutil
+import sys
+
+root = Path(sys.argv[1]).resolve()
+for value in (".local/kinko", ".local/kinko-backups", ".config/kinko"):
+    path = Path(value)
+    live = (Path.home() / path.parent).resolve() / path.name
+    if root.is_relative_to(live) or live.is_relative_to(root):
+        raise SystemExit("Development root overlaps a live kinko path")
+if root.exists():
+    shutil.rmtree(root)
+PYDEV
+'''
+
+[tasks.dev-info]
+description = "Show isolated development path configuration"
+run = '''
+dev_root="${KINKO_DEV_ROOT:-${TMPDIR:-/tmp}/kinko-dev}"
+echo "DEV_ROOT=$dev_root"
+echo "DEV_KINKO_DIR=$dev_root/data"
+echo "DEV_CONFIG_PATH=$dev_root/config/bootstrap.toml"
+'''
+
+[tasks.dev-version]
+description = "Run kinko version using isolated development paths"
+run = "mise run dev-run-args -- version"
+
+[tasks.dev-status]
+description = "Run kinko status using isolated development paths"
+run = "mise run dev-run-args -- status"
+
+[tasks.dev-unlock]
+description = "Run kinko unlock interactively using isolated development paths"
+run = 'mise run dev-run-args -- unlock "$@"'
+
+[tasks.dev-lock]
+description = "Run kinko lock using isolated development paths"
+run = "mise run dev-run-args -- lock"
+
+[tasks.dev-set]
+description = "Run kinko set using isolated development paths"
+run = 'mise run dev-run-args -- set "$@"'
+
+[tasks.dev-set-key]
+description = "Run kinko set-key using isolated development paths"
+run = 'mise run dev-run-args -- set-key "$@"'
+
+[tasks.dev-get]
+description = "Run kinko get --reveal using isolated development paths"
+run = 'mise run dev-run-args -- --force --confirm=false get --reveal "$@"'
+
+[tasks.dev-show]
+description = "Run kinko show --reveal using isolated development paths"
+run = "mise run dev-run-args -- --force --confirm=false show --reveal"
+
+[tasks.dev-delete]
+description = "Run kinko delete using isolated development paths"
+run = 'mise run dev-run-args -- delete "$@"'
+
+[tasks.dev-delete-all]
+description = "Run kinko delete --all --yes using isolated development paths"
+run = "mise run dev-run-args -- delete --all --yes"
+
+[tasks.dev-explosion]
+description = "Run kinko explosion using isolated development paths"
+run = "mise run dev-run-args -- explosion"
+
+[tasks.dev-export]
+description = "Run kinko export using isolated development paths"
+run = '''
+shell_name="${1:-posix}"
+mise run dev-run-args -- --force --confirm=false export "$shell_name"
+'''
+
+[tasks.dev-exec]
+description = "Run kinko exec using isolated development paths"
+run = 'mise run dev-run-args -- exec "$@"'
+
+[tasks.dev-config-show]
+description = "Run kinko config show using isolated development paths"
+run = "mise run dev-run-args -- config show"
+
+[tasks.dev-config-set]
+description = "Run kinko config set using isolated development paths"
+run = 'mise run dev-run-args -- config set "$@"'
+
+[tasks.dev-e2e]
+description = "Run automated end-to-end checks on isolated development paths"
+run = "./scripts/dev-e2e.sh"
+
+[tasks.smoke]
+run = '''
+set -eu
+mise run dev-run-args -- version | grep -E '^([0-9]+\.[0-9]+\.[0-9]+|dev)$'
+'''
+
+[tasks.clean]
+description = "Remove the checkout CLI binaries from both Odin output directories"
+run = """python -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "scripts"); from odin_paths import build_dir; p=build_dir("src"); names=("src", "src.exe"); paths=(p, p.parent/"release"/p.name); [ (d/n).unlink(missing_ok=True) for d in paths for n in names ]'"""
+
+[tasks."build:homebrew"]
+run = './scripts/build-homebrew-release.sh "$@"'
+
+[tasks."homebrew:formula"]
+run = './scripts/render-homebrew-formula.sh "$@"'
+
+[tasks."homebrew:tap-formula"]
+run = './scripts/render-homebrew-formula.sh "${1:?version is required}" "${2:-../homebrew-tap/Formula/kinko.rb}"'

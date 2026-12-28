@@ -1,0 +1,25 @@
+{
+  "id": "archive",
+  "check": ["src/archive", "src/archive/kernel", "tests/parity/archive/peer", "tests/bench/archive"],
+  "programs": [
+    {"name": "archive_peer", "package": "tests/parity/archive/peer"},
+    {"name": "bench_archive", "package": "tests/bench/archive"}
+  ],
+  "tests": [{"package": "tests/parity/archive", "sanitize": ["address", "thread"]}],
+  "lean": [{
+    "kernel": "src/archive/kernel",
+    "extracted": "proofs/extracted/ArchiveKernel.lean",
+    "proof": "proofs/ArchiveKernelProofs.lean",
+    "mutants": [
+      {"find": "start <= limit - length", "replace": "start + length <= limit", "theorem": "fits_iff"},
+      {"find": "intact != count", "replace": "intact == 0", "theorem": "intact_iff"},
+      {"find": "checked == 0", "replace": "intact == 0", "theorem": "wrong_password_iff"}
+    ]
+  }],
+  "scripts": [
+    ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/archive", "tests/parity/archive", "tests/bench/archive"],
+    ["python", "-B", "tests/parity/archive/test_exchange.py"],
+    ["python", "-B", "tests/parity/archive/test_commit_mutants.py"],
+    ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/archive", "--reference-only"]
+  ]
+}

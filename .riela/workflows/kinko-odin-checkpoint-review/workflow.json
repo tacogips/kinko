@@ -1,0 +1,80 @@
+{
+  "workflowId": "kinko-odin-checkpoint-review",
+  "description": "Astra 6.3 reviews the Odin migration so far for logic bugs, performance and maintainability, read-only and in parallel. Confirmed findings reopen their packages in kinko-odin-migration, where Sol 6.2 fixes and Neon reviews.",
+  "defaults": {
+    "nodeTimeoutMs": 21600000,
+    "maxLoopIterations": 3
+  },
+  "entryStepId": "areas",
+  "nodes": [
+    {
+      "id": "areas",
+      "nodeFile": "nodes/node-areas.json"
+    },
+    {
+      "id": "review",
+      "nodeFile": "nodes/node-review.json"
+    },
+    {
+      "id": "consolidate",
+      "nodeFile": "nodes/node-consolidate.json"
+    },
+    {
+      "id": "publish",
+      "nodeFile": "nodes/node-publish.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "areas",
+      "nodeId": "areas",
+      "role": "worker",
+      "description": "List the review angles.",
+      "transitions": [
+        {
+          "toStepId": "review",
+          "fanout": {
+            "groupId": "angles",
+            "itemsFrom": "/areas",
+            "itemVariable": "area",
+            "concurrency": 4,
+            "joinStepId": "consolidate",
+            "failurePolicy": "collect-partial",
+            "resultOrder": "input",
+            "writeOwnership": {
+              "mode": "shared-workspace"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "nodeId": "review",
+      "role": "worker",
+      "description": "Astra 6.3 reviews one angle.",
+      "transitions": [
+        {
+          "toStepId": "consolidate"
+        }
+      ]
+    },
+    {
+      "id": "consolidate",
+      "nodeId": "consolidate",
+      "role": "worker",
+      "description": "Astra 6.3 verifies and merges the findings.",
+      "transitions": [
+        {
+          "toStepId": "publish"
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "nodeId": "publish",
+      "role": "worker",
+      "description": "Hand the confirmed findings to the migration workflow."
+    }
+  ]
+}

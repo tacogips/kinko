@@ -1,0 +1,196 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "specs/vault_replace.qnt",
+    "status": "ok",
+    "description": "Vault replace successful durability outcome",
+    "timestamp": 1798370219525
+  },
+  "vars": [
+    "last",
+    "state"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "last": {
+        "tag": "Init",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": false,
+        "outcome": "pending",
+        "phase": "create",
+        "staged": "absent",
+        "stopped": false,
+        "target": "old"
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": false,
+        "outcome": "pending",
+        "phase": "half",
+        "staged": "empty",
+        "stopped": false,
+        "target": "old"
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": false,
+        "outcome": "pending",
+        "phase": "write",
+        "staged": "half",
+        "stopped": false,
+        "target": "old"
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": false,
+        "outcome": "pending",
+        "phase": "sync",
+        "staged": "new",
+        "stopped": false,
+        "target": "old"
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": true,
+        "outcome": "pending",
+        "phase": "close",
+        "staged": "new",
+        "stopped": false,
+        "target": "old"
+      }
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": true,
+        "outcome": "pending",
+        "phase": "rename",
+        "staged": "new",
+        "stopped": false,
+        "target": "old"
+      }
+    },
+    {
+      "#meta": {
+        "index": 6
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": true,
+        "outcome": "pending",
+        "phase": "openDir",
+        "staged": "absent",
+        "stopped": false,
+        "target": "new"
+      }
+    },
+    {
+      "#meta": {
+        "index": 7
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": false,
+        "fileSynced": true,
+        "outcome": "pending",
+        "phase": "syncDir",
+        "staged": "absent",
+        "stopped": false,
+        "target": "new"
+      }
+    },
+    {
+      "#meta": {
+        "index": 8
+      },
+      "last": {
+        "tag": "Next",
+        "value": {
+          "#tup": []
+        }
+      },
+      "state": {
+        "dirSynced": true,
+        "fileSynced": true,
+        "outcome": "replaced",
+        "phase": "done",
+        "staged": "absent",
+        "stopped": false,
+        "target": "new"
+      }
+    }
+  ]
+}

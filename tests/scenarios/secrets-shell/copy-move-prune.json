@@ -1,0 +1,169 @@
+{
+  "name": "copy-move-prune",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": true,
+  "secrets": [
+    "secret-shell-fixture-password",
+    "fixture-shell-value",
+    "fixture-shell-second-value"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off"
+  },
+  "files": {
+    "kept/marker": "present\n"
+  },
+  "steps": [
+    {
+      "by": "a",
+      "args": [
+        "init"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\nsecret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "unlock",
+        "--permanent"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "set",
+        "--path",
+        "{root}/source",
+        "A=fixture-shell-value",
+        "B=fixture-shell-second-value"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "copy",
+        "local-to-local",
+        "*",
+        "--from-path",
+        "{root}/source",
+        "--path",
+        "{root}/target"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "copy",
+        "local-to-shared",
+        "A",
+        "--path",
+        "{root}/target"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "b",
+      "args": [
+        "copy",
+        "shared-to-local",
+        "A",
+        "--path",
+        "{root}/target"
+      ],
+      "exit": 1
+    },
+    {
+      "by": "b",
+      "args": [
+        "copy",
+        "shared-to-local",
+        "A",
+        "--path",
+        "{root}/target",
+        "--overwrite"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "move",
+        "local-to-shared",
+        "B",
+        "--path",
+        "{root}/target"
+      ],
+      "exit": 0,
+      "stdin": "no\n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "move",
+        "local-to-shared",
+        "B",
+        "--path",
+        "{root}/target",
+        "-y"
+      ],
+      "exit": 0
+    },
+    {
+      "by": "a",
+      "args": [
+        "move",
+        "shared-to-local",
+        "B",
+        "--path",
+        "{root}/kept"
+      ],
+      "exit": 0,
+      "stdin": "yes\n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "path",
+        "prune-missing",
+        "--all-profiles",
+        "--json"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "a",
+      "args": [
+        "path",
+        "prune-missing",
+        "--yes"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "show",
+        "--all-scopes"
+      ],
+      "exit": 0,
+      "stdin": "secret-shell-fixture-password\n"
+    },
+    {
+      "by": "b",
+      "args": [
+        "lock"
+      ],
+      "exit": 0
+    }
+  ]
+}

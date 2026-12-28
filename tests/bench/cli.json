@@ -1,0 +1,4 @@
+[
+  {"name": "cli-version", "warmup": 5, "runs": 60, "run": {"args": ["version"], "exit": 0}},
+  {"name": "cli-get-help", "warmup": 5, "runs": 60, "run": {"args": ["get", "--help"], "exit": 0}}
+]

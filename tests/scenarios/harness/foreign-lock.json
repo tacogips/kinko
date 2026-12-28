@@ -1,0 +1,12 @@
+{
+  "name": "foreign-lock",
+  "platforms": ["darwin", "linux"],
+  "keychain": false,
+  "secrets": ["harness-fixture-pw"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "harness-fixture-pw\nharness-fixture-pw\n", "exit": 0},
+    {"write": {"data/vault/.mutation.lock": "{\n  \"pid\": 2147483647,\n  \"hostname\": \"{hostname}x\",\n  \"created_at\": \"2026-01-02T03:04:05Z\"\n}\n"}},
+    {"by": "b", "args": ["backup", "--current-stdin", "{root}/backups"], "stdin": "harness-fixture-pw\n", "exit": 12}
+  ]
+}

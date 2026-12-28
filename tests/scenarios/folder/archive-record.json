@@ -1,0 +1,25 @@
+{
+  "name": "folder-registration-survives-archive-without-storage",
+  "platforms": ["darwin"],
+  "keychain": true,
+  "secrets": ["folder-archive-scenario-password"],
+  "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "folder-archive-scenario-password\nfolder-archive-scenario-password\n", "exit": 0},
+    {"by": "a", "args": ["unlock", "--permanent"], "stdin": "folder-archive-scenario-password\n", "exit": 0},
+    {"by": "a", "args": ["folder", "add", "private"], "exit": 0, "save": {"folder_id": {"path": "data/folders/*"}}},
+    {"by": "a", "args": ["lock"], "exit": 0},
+    {
+      "by": "a", "args": ["backup", "--current-stdin", "{root}/backups"],
+      "stdin": "folder-archive-scenario-password\n", "exit": 0,
+      "save": {"archive": {"path": "backups/kinko-backup-*.zip"}},
+      "archives": {"backups/{archive}": "folder-archive-scenario-password"}
+    },
+    {"by": "b", "at": "copy", "args": ["restore", "--current-stdin", "{root}/backups/{archive}"],
+      "stdin": "folder-archive-scenario-password\n", "exit": 0},
+    {"by": "b", "at": "copy", "args": ["unlock", "--permanent"], "stdin": "folder-archive-scenario-password\n", "exit": 0},
+    {"by": "b", "at": "copy", "args": ["--path", "{root}/work", "folder", "status", "private"], "exit": 0},
+    {"by": "b", "at": "copy", "args": ["--path", "{root}/work", "folder", "unlock", "private"], "exit": 13},
+    {"by": "b", "at": "copy", "args": ["lock"], "exit": 0}
+  ]
+}

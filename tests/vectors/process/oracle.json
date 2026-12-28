@@ -1,0 +1,13 @@
+{
+  "source": "kinko Go oracle at main, Go 1.27.3, doctor --provider=bws --json, fake POSIX executable",
+  "cases": [
+    {"name": "missing", "kind": "missing", "diagnostic": "no such file or directory"},
+    {"name": "directory", "kind": "directory", "diagnostic": "is a directory"},
+    {"name": "not executable", "kind": "file", "mode": 384, "contents": "#!/bin/sh\nexit 0\n", "diagnostic": "permission denied"},
+    {"name": "invalid format", "kind": "file", "mode": 448, "contents": "not a valid executable\n", "diagnostic": "exec format error"},
+    {"name": "exit status", "kind": "file", "mode": 448, "contents": "#!/bin/sh\nexit 7\n", "diagnostic": "exit status 7"},
+    {"name": "signal", "kind": "file", "mode": 448, "contents": "#!/bin/sh\nkill -TERM $$\n", "diagnostic": "signal: terminated"},
+    {"name": "version", "kind": "file", "mode": 448, "contents": "#!/bin/sh\nprintf 'bws 2.0.0\\n'\n", "version": "2.0.0"},
+    {"name": "relative PATH", "kind": "relative", "mode": 448, "contents": "#!/bin/sh\nexit 0\n", "diagnostic": "cannot run executable found relative to current directory"}
+  ]
+}

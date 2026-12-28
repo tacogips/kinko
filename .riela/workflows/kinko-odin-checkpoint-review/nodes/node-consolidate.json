@@ -1,0 +1,88 @@
+{
+  "id": "consolidate",
+  "description": "Astra 6.3 verifies and merges the findings.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.3-astra",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/consolidate.md",
+  "variables": {},
+  "output": {
+    "description": "Astra 6.3 verifies and merges the findings.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "mid",
+                  "low"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "logic",
+                  "performance",
+                  "maintainability"
+                ]
+              },
+              "package": {
+                "type": "string"
+              },
+              "location": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "severity",
+              "category",
+              "package",
+              "location",
+              "problem",
+              "evidence",
+              "fix"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "findings",
+        "rejected"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}
