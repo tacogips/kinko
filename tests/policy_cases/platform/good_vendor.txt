@@ -1,0 +1,2 @@
+vendor/example/x_windows.odin
+when ODIN_OS == .Windows {}

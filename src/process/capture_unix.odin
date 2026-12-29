@@ -205,6 +205,6 @@ run_captured_unix :: proc(ops: ^Unix_Ops, r: Request, secret, allocator: mem.All
 			break
 		}
 	}
-	complete_status(&c, exit, false)
+	complete_status(&c, exit)
 	return capture_result(&c, secret)
 }

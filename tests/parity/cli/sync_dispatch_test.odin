@@ -47,7 +47,7 @@ sync_help_and_preflight :: proc(t: ^testing.T) {
 		{{"doctor", "--online"}, "Doctor provider flags require --provider=bws."},
 		{{"sync", "push", "--provider=bws", "extra"}, "does not accept positional arguments"},
 		{{"sync", "push", "--provider=bws", "--unknown-sync-flag"}, "unknown flag: --unknown-sync-flag"},
-		{{"sync", "push", "--provider=other"}, "Completion sync requires --provider=bws."},
+		{{"sync", "push", "--provider=other"}, "Completion sync requires --provider=bws or --provider=iroh."},
 		{{"sync", "push", "--force", "--on-conflict=remote"}, "cannot be combined"},
 		{{"sync", "pull", "--select-key=", "--bws-transport=bad"}, "Invalid sync options."},
 	}) {

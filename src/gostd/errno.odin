@@ -244,5 +244,5 @@ LINUX_ERRORS := [?]string{
 	133 = "memory page has hardware error",
 }
 
-ERRNO_TEXT_MIN :: 1024 when ODIN_OS == .Windows else 20
+ERRNO_TEXT_MIN :: 20
 

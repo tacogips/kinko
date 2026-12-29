@@ -130,7 +130,6 @@ restore_rejects_unexpected_session_token_objects :: proc(t: ^testing.T) {
 	missing := join(t, target.root, "missing")
 	defer delete(missing, A())
 	if os.symlink(missing, token) != nil {
-		when ODIN_OS == .Windows do return
 		testing.expect(t, false, "could not create dangling session token symlink")
 		return
 	}

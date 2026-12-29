@@ -1,0 +1,61 @@
+{
+  "name": "folder-malformed-records",
+  "platforms": [
+    "darwin",
+    "linux"
+  ],
+  "keychain": true,
+  "secrets": [
+    "folder-vector-fixture-password"
+  ],
+  "env": {
+    "KINKO_KEYCHAIN_PREFLIGHT": "off"
+  },
+  "steps": [
+    {"by": "a", "args": ["init"], "stdin": "folder-vector-fixture-password\nfolder-vector-fixture-password\n", "exit": 0},
+    {"by": "a", "args": ["unlock", "--permanent"], "stdin": "folder-vector-fixture-password\n", "exit": 0},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[true]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[1]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[\"word\"]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[[]]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[{\"NAME\":5}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[{\"path\":{}}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[{\"created_at\":5}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[null]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 0},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[true]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[1]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[\"word\"]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[[]]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[{\"NAME\":5}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[{\"path\":{}}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[{\"created_at\":5}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"FOLDERS\":[null]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 0},
+    {"by": "a", "args": ["config", "set", "folders.v1", "[]"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":{}}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[{},{},true]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[{\"created_at\":\"2024-02-29T01:02:03+25:61\"}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "a", "args": ["config", "set", "folders.v1", "{\"folders\":[{\"created_at\":\"2024-02-29T01:02:03Zextra\"}]}"], "exit": 0},
+    {"by": "b", "args": ["folder", "status"], "exit": 13},
+    {"by": "b", "args": ["lock"], "exit": 0}
+  ]
+}

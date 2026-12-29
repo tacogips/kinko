@@ -1,5 +1,6 @@
 package storage
 
+import "core:crypto"
 import "core:mem"
 import "core:slice"
 import "core:strings"
@@ -11,7 +12,7 @@ Stat :: struct { kind: File_Kind, size, mtime_seconds: i64, device, inode: u64 }
 File :: struct { handle: Handle, path: string } // path borrows
 
 @(private)
-Open_Mode :: enum { Read, Replace, Intent, Lock, Append_New, Append, Write, Directory }
+Open_Mode :: enum { Read, Replace, Intent, Lock, Append_New, Append, Write, Directory, Read_Regular }
 gostd_dir :: gostd.dir_path
 
 @(private)
@@ -85,6 +86,7 @@ destroy_names :: proc(names: []string, a: mem.Allocator) {
 }
 
 list_dir :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> ([]string, Error) {
+	// safety: a dynamic array with no capacity allocates nothing until it grows.
 	names := make([dynamic]string, allocator)
 	defer delete(names)
 	code := inject(sys, .List_Dir, path)
@@ -103,12 +105,11 @@ list_dir :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> ([]str
 
 remove_tree :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> Error {
 	if path == "" do return {}
-	separators := `/\` when ODIN_OS == .Windows else "/"
 	end := len(path)
-	for end > 0 && strings.contains_rune(separators, rune(path[end-1])) do end -= 1
-	start := strings.last_index_any(path[:end], separators)+1
+	for end > 0 && path[end-1] == '/' do end -= 1
+	start := strings.last_index_byte(path[:end], '/')+1
 	base := path[start:end]
-	if base == "." || base == ".." || end <= (gostd.volume_name_len_windows(path) when ODIN_OS == .Windows else 0) {
+	if base == "." || base == ".." || end == 0 {
 		return path_error(INVALID_PATH, "RemoveAll", path, allocator)
 	}
 	return native_remove_tree(sys, path[:end], allocator)
@@ -124,7 +125,7 @@ contains :: proc(sys: ^System, dir, path: string, allocator: mem.Allocator) -> (
 open_file :: proc(sys: ^System, path: string, mode: Open_Mode, a: mem.Allocator) -> (File, Error) {
 	step := Step.Open
 	switch mode {
-	case .Read, .Append:
+	case .Read, .Read_Regular, .Append:
 	case .Directory: step = .Open_Dir
 	case .Replace, .Intent, .Lock, .Append_New, .Write: step = .Create
 	}
@@ -147,10 +148,53 @@ open_append :: proc(sys: ^System, path: string, file: ^File, allocator: mem.Allo
 	return err
 }
 
+// The caller must confirm the open handle's kind with file_stat before reading.
+open_regular :: proc(sys: ^System, path: string, file: ^File, allocator: mem.Allocator) -> Error {
+	f, err := open_file(sys, path, .Read_Regular, allocator)
+	if err.kind == .None do file^ = f
+	return err
+}
+
+READ_CHUNK :: 1024 * 1024
+Read_End :: enum u8 { Exact, Short, Grown }
+
+// On Exact, the caller owns the buffer and must wipe it before releasing it.
+file_read_sized :: proc(sys: ^System, file: ^File, size: int, allocator: mem.Allocator) -> (data: []byte, end: Read_End, err: Error) {
+	assert(size >= 0)
+	buffer, ae := make([]byte, size, allocator)
+	if ae != nil do return nil, .Exact, fault.out_of_memory()
+	published := false
+	defer if !published {
+		if size > 0 do crypto.zero_explicit(raw_data(buffer), size)
+		delete(buffer, allocator)
+	}
+
+	probe: [1]byte
+	defer crypto.zero_explicit(&probe, size_of(probe))
+	offset := 0
+	for {
+		dst := probe[:]
+		if offset < size do dst = buffer[offset:offset + min(size - offset, READ_CHUNK)]
+		code := inject(sys, .Read, file.path)
+		n: int
+		if code == 0 do n, code = native_read(file.handle, dst)
+		if code != 0 do return nil, .Exact, path_error(code, "read", file.path, allocator)
+		if offset == size {
+			if n != 0 do return nil, .Grown, {}
+			break
+		}
+		if n == 0 do return nil, .Short, {}
+		offset += n
+	}
+	published = true
+	return buffer, .Exact, {}
+}
+
 @(private)
 read_contents :: proc(sys: ^System, file: ^File, a: mem.Allocator) -> ([]byte, Error) {
 	code := inject(sys, .Read, file.path)
 	if code != 0 do return nil, path_error(code, "read", file.path, a)
+	// safety: a dynamic array with no capacity allocates nothing until it grows.
 	content := make([dynamic]byte, a)
 	defer delete(content)
 	buf: [32768]byte
@@ -250,8 +294,7 @@ remove_file :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> Err
 // expected is the identity of the directory recorded when it was created.
 // A missing identity or a changed entry is a refusal, even for an empty directory.
 remove_empty_dir :: proc(sys: ^System, path: string, expected: Stat, allocator: mem.Allocator) -> Error {
-	separators := `/\` when ODIN_OS == .Windows else "/"
-	leaf := path[strings.last_index_any(path, separators)+1:]
+	leaf := path[strings.last_index_byte(path, '/')+1:]
 	if leaf == "" || leaf == "." || leaf == ".." || expected.kind != .Directory || expected.inode == 0 {
 		return path_error(INVALID_PATH, "rmdir", path, allocator)
 	}

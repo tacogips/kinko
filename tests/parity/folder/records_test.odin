@@ -15,6 +15,7 @@ import "../../fixture"
 
 FOLDER_BYTES :: #load("../../vectors/folder/records.json", string)
 IDENTITY_VECTOR :: #load("../../vectors/folder/identity.tsv", string)
+DECODE_ERRORS :: #load("../../vectors/folder/decode-errors.tsv", string)
 
 @(test)
 oracle_record_and_image_secret :: proc(t: ^testing.T) {
@@ -39,14 +40,12 @@ oracle_record_and_image_secret :: proc(t: ^testing.T) {
 	defer crypto.zero_explicit(&dek, size_of(dek))
 	password: [44]byte
 	defer crypto.zero_explicit(&password, size_of(password))
-	when ODIN_OS != .Windows {
-		id: [64]byte
-		ok(t, folder.derive_id(r.profile, "/tmp/../tmp/proj//", r.name, &id, A()))
-		testing.expect_value(t, string(id[:]), fields[3])
-		for &b, i in dek do b = byte(i)
-		ok(t, folder.derive_secret(&dek, r, &password, A()))
-		testing.expect(t, string(password[:43]) == fields[4] && password[43] == '\n', "image secret differs from oracle")
-	}
+	id: [64]byte
+	ok(t, folder.derive_id(r.profile, "/tmp/../tmp/proj//", r.name, &id, A()))
+	testing.expect_value(t, string(id[:]), fields[3])
+	for &b, i in dek do b = byte(i)
+	ok(t, folder.derive_secret(&dek, r, &password, A()))
+	testing.expect(t, string(password[:43]) == fields[4] && password[43] == '\n', "image secret differs from oracle")
 	if ok(t, folder.store_records(&cfg, &records, A())) {
 		testing.expect_value(t, cfg.values[folder.CONFIG_KEY], gostd.trim_space(FOLDER_BYTES))
 	}
@@ -99,43 +98,44 @@ record_times_normalize_and_validate_go_bounds :: proc(t: ^testing.T) {
 		testing.expect_value(t, records.items[0].created_at, pair[1])
 		testing.expect_value(t, records.items[0].updated_at, folder.ZERO_TIME)
 		if strings.has_suffix(pair[1], "+24:00") {
-			expect_error(t, folder.store_records(&cfg, &records, A()), "timezone hour outside of range [0,23]")
+			save_err := folder.store_records(&cfg, &records, A())
+			defer fault.destroy(&save_err)
+			testing.expect_value(t, save_err.text, "encode folder config: timezone hour outside of range [0,23]")
 			testing.expect_value(t, cfg.values[folder.CONFIG_KEY], raw)
 		} else {
 			ok(t, folder.store_records(&cfg, &records, A()))
 		}
 	}
-	for raw_time in ([?]string{"2024-02-29T01:24:23+0900", "2024-02-29T01:24:60Z",
-		"2024-02-29t01:24:23Z", "2024-02-29 01:24:23Z", "2024-02-29T01:24:23.Z",
-		"2024-2-29T01:24:23Z", "2023-02-29T01:24:23Z"}) {
-		cfg := vault.Config{allocator = A()}
-		defer vault.destroy_config(&cfg)
-		buf: [160]byte
-		raw := fmt.bprintf(buf[:], `{{"folders":[{{"created_at":"%s"}}]}}`, raw_time)
-		if !testing.expect(t, vault.put_config(&cfg, folder.CONFIG_KEY, raw) == nil) do return
-		records, err := folder.load_records(&cfg, A())
-		defer folder.destroy_records(&records)
-		expect_error(t, err, "decode folder config: parsing time")
-	}
 }
 
 @(test)
-record_decoder_go_type_errors :: proc(t: ^testing.T) {
-	for pair in ([?][2]string{
-		{`[]`, "into Go value of type kinko.folderConfigPayload"},
-		{`{"folders":{}}`, "folderConfigPayload.folders of type []kinko.FolderRecord"},
-		{`{"folders":[true]}`, "folderConfigPayload.folders.0 of type kinko.FolderRecord"},
-		{`{"folders":[{"name":[]}]}`, "folderConfigPayload.folders.0.name of type string"},
-		{`{"FOLDERS":{}}`, "folderConfigPayload.FOLDERS of type []kinko.FolderRecord"},
-		{`{"folders":[{"NAME":5}]}`, "folderConfigPayload.folders.0.NAME of type string"},
-		{`{"folders":[{"created_at":5}]}`, "folderConfigPayload.folders.0.created_at of type time.Time"},
-	}) {
+record_decoder_matches_go_vectors :: proc(t: ^testing.T) {
+	lines, ae := strings.split(strings.trim_suffix(DECODE_ERRORS, "\n"), "\n", A())
+	if !testing.expect(t, ae == nil && len(lines) > 1) do return
+	defer delete(lines, A())
+	for line, i in lines[1:] {
+		tab := strings.index_byte(line, '\t')
+		if !testing.expectf(t, tab > 0 && tab + 1 < len(line), "invalid vector on line %d", i + 2) do return
+		raw, want := line[:tab], line[tab + 1:]
 		cfg := vault.Config{allocator = A()}
 		defer vault.destroy_config(&cfg)
-		if !testing.expect(t, vault.put_config(&cfg, folder.CONFIG_KEY, pair[0]) == nil) do return
+		if !testing.expect(t, vault.put_config(&cfg, folder.CONFIG_KEY, raw) == nil) do return
 		records, err := folder.load_records(&cfg, A())
 		defer folder.destroy_records(&records)
-		expect_error(t, err, pair[1])
+		defer fault.destroy(&err)
+		if strings.has_prefix(want, "{") {
+			if testing.expectf(t, err.kind == .None, "%q: %s", raw, err.text) &&
+			   ok(t, folder.store_records(&cfg, &records, A())) {
+				testing.expect_value(t, cfg.values[folder.CONFIG_KEY], want)
+			}
+		} else {
+			expected, e := strings.concatenate({"decode folder config: ", want}, A())
+			if !testing.expect(t, e == nil) do return
+			defer delete(expected, A())
+			testing.expectf(t, err.kind != .None && err.text == expected,
+				"vector %d (%q): expected %q, got %q", i + 2, raw, expected, err.text)
+			testing.expect_value(t, len(records.items), 0)
+		}
 	}
 }
 
@@ -151,23 +151,30 @@ fail_alloc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int,
 
 @(test)
 record_decode_releases_every_partial_allocation :: proc(t: ^testing.T) {
+	for test in ([?]struct { raw: string, kind: fault.Kind }{
+		{FOLDER_BYTES, .None},
+		{`{"FOLDERS":[{"name":"first"},{"path":{}}]}`, .Other},
+		{`{"folders":[{"name":"first","created_at":"2024-02-29T01:02:03+0900"}]}`, .Other},
+		{`{"folders":[{"name":"first","updated_at":"2024-02-29T01:02:03Zextra"}]}`, .Other},
+	}) {
+		sweep_record_allocations(t, test.raw, test.kind)
+	}
+}
+
+sweep_record_allocations :: proc(t: ^testing.T, raw: string, terminal: fault.Kind) {
 	cfg := vault.Config{allocator = A()}
 	defer vault.destroy_config(&cfg)
-	if !testing.expect(t, vault.put_config(&cfg, folder.CONFIG_KEY, FOLDER_BYTES) == nil) do return
-	success := false
+	if !testing.expect(t, vault.put_config(&cfg, folder.CONFIG_KEY, raw) == nil) do return
 	for fail_at in 1..<200 {
 		f := Fail{A(), fail_at, 0}
 		records, err := folder.load_records(&cfg, {fail_alloc, &f})
 		defer folder.destroy_records(&records)
 		defer fault.destroy(&err)
-		if err.kind == .None {
-			success = true
-			break
-		}
-		testing.expect_value(t, err.kind, fault.Kind.Out_Of_Memory)
-		testing.expect(t, len(records.items) == 0)
+		if err.kind != .None do testing.expect_value(t, len(records.items), 0)
+		if err.kind == terminal do return
+		if !testing.expect_value(t, err.kind, fault.Kind.Out_Of_Memory) do return
 	}
-	testing.expect(t, success)
+	testing.expectf(t, false, "allocation sweep did not reach %v for %q", terminal, raw)
 }
 
 @(test)
@@ -183,7 +190,8 @@ decoded_record_and_child_secret_are_wiped :: proc(t: ^testing.T) {
 	when ODIN_OS == .Darwin || ODIN_OS == .Linux {
 		out, e := folder.run_command("/bin/sh", {"-c", "cat >&2; exit 1"}, "synthetic uncopied secret\n", a, A())
 		defer delete(out, A())
-		expect_error(t, e, "[redacted]")
+		defer fault.destroy(&e)
+		testing.expect_value(t, e.text, "/bin/sh failed: exit status 1: [redacted]")
 	}
 	testing.expect(t, !w.failed && w.freed > 0 && w.blocks == nil)
 }

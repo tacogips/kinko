@@ -2,6 +2,7 @@
 package parity_cli_parser
 
 import "base:intrinsics"
+import "core:fmt"
 import "core:mem"
 import "core:mem/virtual"
 import "core:slice"
@@ -208,21 +209,110 @@ completion_without_environment :: proc(t: ^testing.T) {
 			"Completion ended with directive: ShellCompDirectiveDefault\n"},
 	}
 	for case_ in cases {
-		out, diagnostic: strings.Builder
-		defer strings.builder_destroy(&out)
-		defer strings.builder_destroy(&diagnostic)
-		_, out_err := strings.builder_init(&out)
-		_, diagnostic_err := strings.builder_init(&diagnostic)
-		if !testing.expect(t, out_err == nil && diagnostic_err == nil) do return
-		stdout := app.Output{stream = strings.to_stream(&out)}
-		stderr := app.Output{stream = strings.to_stream(&diagnostic)}
-		invocation := cli.Invocation{args = case_.args}
-		p: cli.Parsed
-		next, err := cli.parse(&invocation, &p, &stdout, &stderr)
-		defer fault.destroy(&err)
-		testing.expect(t, next == .Done && err.kind == .None && p.command == nil)
-		testing.expect_value(t, strings.to_string(out), case_.stdout)
-		testing.expect_value(t, strings.to_string(diagnostic), case_.stderr)
+		expect_parse_output(t, case_.args, {}, case_.stdout, case_.stderr)
+	}
+}
+
+@(private)
+expect_parse_output :: proc(t: ^testing.T, args: []string, names: cli.Usage_Names,
+	want_stdout: string, want_stderr := "", loc := #caller_location) {
+	out, diagnostic: strings.Builder
+	defer strings.builder_destroy(&out)
+	defer strings.builder_destroy(&diagnostic)
+	_, out_err := strings.builder_init(&out)
+	_, diagnostic_err := strings.builder_init(&diagnostic)
+	if !testing.expect(t, out_err == nil && diagnostic_err == nil, loc = loc) do return
+	stdout := app.Output{stream = strings.to_stream(&out)}
+	stderr := app.Output{stream = strings.to_stream(&diagnostic)}
+	invocation := cli.Invocation{args = args, names = names}
+	p: cli.Parsed
+	next, err := cli.parse(&invocation, &p, &stdout, &stderr)
+	defer fault.destroy(&err)
+	testing.expect(t, next == .Done && err.kind == .None && p.command == nil, err.text, loc = loc)
+	testing.expect_value(t, strings.to_string(out), want_stdout, loc = loc)
+	testing.expect_value(t, strings.to_string(diagnostic), want_stderr, loc = loc)
+}
+
+@(test)
+peer_and_sync_help_goldens :: proc(t: ^testing.T) {
+	arena: virtual.Arena
+	if !testing.expect(t, virtual.arena_init_growing(&arena) == nil) do return
+	defer virtual.arena_destroy(&arena)
+	names, err := cli.provider_names(cli.PROVIDERS[:], virtual.arena_allocator(&arena))
+	if !testing.expect(t, err == nil) do return
+
+	globals :: `
+Global Flags:
+      --config string               bootstrap config path
+      --confirm                     confirm sensitive tty output
+      --force                       override non-tty/redirection guardrails; for sync, make the command direction authoritative on conflicts
+      --keychain-preflight string   keychain preflight mode: required|best-effort|off
+      --kinko-dir string            kinko data dir
+      --path string                 path
+      --profile string              profile
+`
+	peer_group :: `Manage devices that may receive secrets from this vault
+
+Usage:
+  kinko peer [flags]
+  kinko peer [command]
+
+Available Commands:
+  allow       Allow a device to receive sends
+  id          Print the public id of this device
+  list        List allowed devices
+  revoke      Stop allowing a device
+
+Flags:
+  -h, --help   help for peer
+` + globals + "\nUse \"kinko peer [command] --help\" for more information about a command.\n"
+	expect_parse_output(t, {"peer", "--help"}, names, peer_group)
+
+	for leaf in ([?]struct { name, args, help: string }{
+		{"allow", " NAME ID", "Allow a device to receive sends"},
+		{"id", "", "Print the public id of this device"},
+		{"list", "", "List allowed devices"},
+		{"revoke", " NAME", "Stop allowing a device"},
+	}) {
+		want := fmt.tprintf("%s\n\nUsage:\n  kinko peer %s%s [flags]\n\nFlags:\n  -h, --help   help for %s\n%s",
+			leaf.help, leaf.name, leaf.args, leaf.name, globals)
+		expect_parse_output(t, {"peer", leaf.name, "--help"}, names, want)
+	}
+	push :: #load("golden/sync-push-help.txt", string) + globals
+	pull :: #load("golden/sync-pull-help.txt", string) + globals
+	expect_parse_output(t, {"sync", "push", "--help"}, names, push)
+	expect_parse_output(t, {"sync", "pull", "--help"}, names, pull)
+}
+
+@(test)
+peer_and_sync_completion_goldens :: proc(t: ^testing.T) {
+	arena: virtual.Arena
+	if !testing.expect(t, virtual.arena_init_growing(&arena) == nil) do return
+	defer virtual.arena_destroy(&arena)
+	names, err := cli.provider_names(cli.PROVIDERS[:], virtual.arena_allocator(&arena))
+	if !testing.expect(t, err == nil) do return
+
+	no_file :: "Completion ended with directive: ShellCompDirectiveNoFileComp\n"
+	provider_usage :: "--provider\tsync provider (bws|iroh; default: sync.provider or the only configured one)\n:4\n"
+	for c in ([?]struct { args: []string, stdout: string }{
+		{{"__complete", "pe"}, "peer\tManage devices that may receive secrets from this vault\n:4\n"},
+		{{"__complete", "peer", ""}, "allow\tAllow a device to receive sends\nid\tPrint the public id of this device\n" +
+			"list\tList allowed devices\nrevoke\tStop allowing a device\n:4\n"},
+		{{"__completeNoDesc", "peer", ""}, "allow\nid\nlist\nrevoke\n:4\n"},
+		{{"__complete", "peer", "allow", "--h"}, "--help\thelp for allow\n:4\n"},
+		{{"__complete", "peer", "id", "--h"}, "--help\thelp for id\n:4\n"},
+		{{"__complete", "peer", "list", "--h"}, "--help\thelp for list\n:4\n"},
+		{{"__complete", "peer", "revoke", "--h"}, "--help\thelp for revoke\n:4\n"},
+		{{"__complete", "sync", "push", "--t"}, "--timeout\thow long to wait for the device (iroh)\n" +
+			"--to\tallowed device that receives the send (iroh)\n:4\n"},
+		{{"__completeNoDesc", "sync", "push", "--t"}, "--timeout\n--to\n:4\n"},
+		{{"__complete", "sync", "pull", "--t"}, "--timeout\thow long to try to reach the sender (iroh)\n:4\n"},
+		{{"__complete", "sync", "pull", "--fr"}, "--from\tticket printed by the sending device (iroh)\n:4\n"},
+		{{"__completeNoDesc", "sync", "pull", "--fr"}, "--from\n:4\n"},
+		{{"__complete", "sync", "push", "--prov"}, provider_usage},
+		{{"__complete", "sync", "pull", "--prov"}, provider_usage},
+	}) {
+		expect_parse_output(t, c.args, names, c.stdout, no_file)
 	}
 }
 
@@ -262,7 +352,7 @@ environment_default_order :: proc(t: ^testing.T) {
 	defer fault.destroy(&home_err)
 	testing.expect(t, strings.has_prefix(home_err.text, "resolve home dir: "))
 
-	env = {cwd = "/cwd", vars = {"HOME=/home/user", "USERPROFILE=C:\\test", "KINKO_PROFILE=testing",
+	env = {cwd = "/cwd", vars = {"HOME=/home/user", "KINKO_PROFILE=testing",
 		"KINKO_PATH=", "KINKO_DATA_DIR=/explicit", "KINKO_CONFIG=relative.toml", "KINKO_KEYCHAIN_PREFLIGHT=off"}}
 	opts, err := cli.default_options(&env, a)
 	defer fault.destroy(&err)

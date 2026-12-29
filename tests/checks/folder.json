@@ -159,15 +159,20 @@
       "replay/folder_lifecycle",
       "tests/hdiutil"
     ],
-    [
-      "python",
-      "-B",
-      "tests/scenarios/folder/reference_check.py"
-    ],
-    [
-      "python",
-      "-B",
-      "tests/hdiutil/check.py"
-    ]
+    {
+      "argv": [
+        "python", "-B", "tests/scenarios/folder/reference_check.py",
+        "tests/scenarios/folder/archive-record.json", "tests/scenarios/folder/records.json"
+      ],
+      "needs": ["keychain", "disk-image"]
+    },
+    {
+      "argv": [
+        "python", "-B", "tests/scenarios/folder/reference_check.py",
+        "tests/scenarios/folder/malformed-records.json"
+      ],
+      "needs": ["keychain"]
+    },
+    {"argv": ["python", "-B", "tests/hdiutil/check.py"], "needs": ["keychain", "disk-image"]}
   ]
 }

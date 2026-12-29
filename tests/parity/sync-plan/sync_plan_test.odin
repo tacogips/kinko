@@ -69,31 +69,27 @@ TestBuildPlansRemoteValidationAndReservedKey :: proc(t: ^testing.T) {
 
 @(test)
 TestBuildPlansRejectDuplicateNormalizedLocalNames :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		arena: virtual.Arena
-		a := arena_for(t, &arena)
-		defer virtual.arena_destroy(&arena)
-		c := context_for(&format.FORMAT, a)
-		s, _ := sync.make_selector({}, a)
-		local := [?]sync.Local{{{profile = "p", path = "/fixture"}, "ONE", "one"}, {{profile = "p", path = "/fixture/"}, "ONE", "two"}}
-		ops := [?]model.Operation{.Push, .Pull}
-		for op in ops {
-			_, err := sync.build_plan({operation = op, local = local[:], ctx = &c, selector = &s, format = &format.FORMAT}, a)
-			testing.expect(t, strings.has_prefix(err.text, "duplicate local sync identity "))
-		}
+	arena: virtual.Arena
+	a := arena_for(t, &arena)
+	defer virtual.arena_destroy(&arena)
+	c := context_for(&format.FORMAT, a)
+	s, _ := sync.make_selector({}, a)
+	local := [?]sync.Local{{{profile = "p", path = "/fixture"}, "ONE", "one"}, {{profile = "p", path = "/fixture/"}, "ONE", "two"}}
+	ops := [?]model.Operation{.Push, .Pull}
+	for op in ops {
+		_, err := sync.build_plan({operation = op, local = local[:], ctx = &c, selector = &s, format = &format.FORMAT}, a)
+		testing.expect(t, strings.has_prefix(err.text, "duplicate local sync identity "))
 	}
 }
 
 @(test)
 TestBuildPlansRejectRemoteScopeHashCollision :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		arena: virtual.Arena
-		a := arena_for(t, &arena)
-		defer virtual.arena_destroy(&arena)
-		scopes := [?]model.Scope{{shared = true}, {profile = "path", path = "/fixture"}}
-		err := format.check_scopes_with_hash(scopes[:], a, fake_scope_hash)
-		testing.expect(t, err.code == 11 && strings.contains(err.text, "Scope hash collision"))
-	}
+	arena: virtual.Arena
+	a := arena_for(t, &arena)
+	defer virtual.arena_destroy(&arena)
+	scopes := [?]model.Scope{{shared = true}, {profile = "path", path = "/fixture"}}
+	err := format.check_scopes_with_hash(scopes[:], a, fake_scope_hash)
+	testing.expect(t, err.code == 11 && strings.contains(err.text, "Scope hash collision"))
 }
 
 Decision_Case :: struct { local, remote: string, baseline, same_rev: bool, want, forced: kernel.Kind }

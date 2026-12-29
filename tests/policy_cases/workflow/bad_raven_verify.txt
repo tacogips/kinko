@@ -1,0 +1,2 @@
+design-docs/specs/design-odin-vault.md
+`raven-quint verify`

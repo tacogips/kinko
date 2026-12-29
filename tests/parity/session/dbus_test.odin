@@ -140,6 +140,46 @@ peer_connect :: proc(c: ^dbus.Client, p: ^Peer, a := context.allocator) -> fault
 }
 
 @(test)
+bus_addresses_accept_unix_sockets_only :: proc(t: ^testing.T) {
+	buffer: [16]byte
+	for c in ([?]struct { entry, want: string }{
+		{"unix:path=/run/bus", "/run/bus\x00"},
+		{"unix:path=/a,guid=0", "/a\x00"},
+		{"unix:path=%2fa", "/a\x00"},
+		{"unix:path=/ignored,path=/a", "/a\x00"},
+		{"unix:abstract=x", "\x00x"},
+		{"unix:abstract=%00%2f", "\x00\x00/"},
+		{"tcp:host=localhost,port=1", ""},
+		{"nonce-tcp:", ""}, {"unix:", ""},
+		{"unix:path=/a,abstract=x", ""},
+		{"unix:path=/%2", ""}, {"unix:path=/%zz", ""}, {"unix:path=/%00", ""},
+		{"unix:path=/123456789012345", ""},
+		{"unix:abstract=1234567890123456", ""},
+	}) {
+		for &b in buffer do b = 0xaa
+		n, ok := dbus.parse_address(c.entry, buffer[:])
+		testing.expect_value(t, ok, c.want != "")
+		testing.expect_value(t, n, len(c.want))
+		if ok && n == len(c.want) {
+			testing.expect_value(t, string(buffer[:n]), c.want)
+			for b in buffer[n:] do testing.expect_value(t, b, 0)
+		}
+	}
+	for entry in ([2]string{"unix:path=/a", "unix:abstract=x"}) {
+		for length in ([2]int{0, 1}) {
+			buffer[0] = 0xaa
+			n, ok := dbus.parse_address(entry, buffer[:length])
+			testing.expect_value(t, n, 0)
+			testing.expect_value(t, ok, false)
+			if length != 0 do testing.expect_value(t, buffer[0], 0)
+		}
+	}
+	n, ok := dbus.parse_address("unix:abstract=x", buffer[:2])
+	testing.expect(t, n == 2 && ok)
+	testing.expect_value(t, string(buffer[:2]), "\x00x")
+}
+
+@(test)
 dbus_get_matches_godbus_wire_and_wipes :: proc(t: ^testing.T) {
 	p := Peer{t = t, table = GET}
 	defer drop_reply(&p)

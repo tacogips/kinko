@@ -17,7 +17,6 @@ Input :: struct {
 	file: ^os.File,
 	stream: io.Stream,
 	name: string,
-	console: Console_Input,
 	stream_eof: bool,
 }
 Output :: struct {
@@ -43,23 +42,14 @@ env_lookup :: proc(env: ^Environment, name: string) -> (string, bool) {
 		split := strings.index_byte(item, '=')
 		if split < 0 do continue
 		key, value := item[:split], item[split + 1:]
-		when ODIN_OS == .Windows {
-			if strings.equal_fold(key, name) do return value, true
-		} else {
-			if key == name do return value, true
-		}
+		if key == name do return value, true
 	}
 	return "", false
 }
 
 home_dir :: proc(env: ^Environment) -> (string, fault.Error) {
-	when ODIN_OS == .Windows {
-		key :: "USERPROFILE"
-		missing :: "%userprofile% is not defined"
-	} else {
-		key :: "HOME"
-		missing :: "$HOME is not defined"
-	}
+	key :: "HOME"
+	missing :: "$HOME is not defined"
 	home, _ := env_lookup(env, key)
 	if home == "" do return "", fault.fixed(1, missing, .Invalid)
 	return home, {}
@@ -72,7 +62,6 @@ normalize_path_input :: proc(path: string) -> string {
 }
 
 destroy_input :: proc(in_: ^Input) {
-	clear_console(&in_.console)
 	in_^ = {}
 }
 

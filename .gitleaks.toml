@@ -260,3 +260,17 @@ regexes = [
   '^AAECAwQFBgcICQoLDA0ODxAREhMUFRYX$',
   '^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\x3d$',
 ]
+
+[[rules.allowlists]]
+description = "Public 00–1f seed in the peer state vector"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^tests/vectors/iroh\-formats/state\.json$']
+regexes = ['^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\x3d$']
+
+[[rules.allowlists]]
+description = "Noncanonical encoding of the public 00–1f seed in the peer state decoder test"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^tests/parity/iroh\-formats/state_test\.odin$']
+regexes = ['^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9\x3d$']

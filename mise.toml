@@ -28,7 +28,6 @@ format = "raw"
 bin = "quint"
 
 [tools."github:quint-co/quint".platforms]
-macos-x64 = { asset_pattern = "quint-macos-amd64" }
 macos-arm64 = { asset_pattern = "quint-macos-arm64" }
 linux-x64 = { asset_pattern = "quint-linux-amd64" }
 linux-arm64 = { asset_pattern = "quint-linux-arm64" }
@@ -39,7 +38,6 @@ bin_path = "bin"
 filter_bins = ["lean", "lake"]
 
 [tools."github:leanprover/lean4".platforms]
-macos-x64 = { asset_pattern = "lean-*-darwin.tar.zst" }
 macos-arm64 = { asset_pattern = "lean-*-darwin_aarch64.tar.zst" }
 linux-x64 = { asset_pattern = "lean-*-linux.tar.zst" }
 linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
@@ -75,7 +73,7 @@ description = "Initialize the isolated development vault"
 run = 'mise run dev-run-args -- init "$@"'
 
 [tasks.verify]
-depends = ["verify:safety", "verify:packages", "build:cli", "veil:prepare"]
+depends = ["verify:safety", "verify:packages", "build:cli", "veil:prepare", "helper:prepare"]
 run = [
   "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
 ]
@@ -88,7 +86,7 @@ run = [
 ]
 
 [tasks.test]
-depends = ["lint", "test:slap", "build:cli", "veil:prepare"]
+depends = ["lint", "test:slap", "build:cli", "veil:prepare", "helper:prepare"]
 run = [
   "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
   "python -B tests/build_paths.py",
@@ -108,7 +106,7 @@ ASAN_OPTIONS=detect_stack_use_after_return=1 python -B scripts/odin-build.py tes
 """
 
 [tasks."test:parity"]
-depends = ["builds:prepare"]
+depends = ["builds:prepare", "helper:prepare"]
 run = "python -B scripts/package_checks.py run --all --only tests"
 
 [tasks."test:differential"]
@@ -142,6 +140,11 @@ run = "python -B scripts/package_checks.py run --all --only replay"
 [tasks.model]
 depends = ["build:cli", "veil:prepare"]
 run = "python -B scripts/package_checks.py run --all --only quint"
+
+[tasks."helper:prepare"]
+description = "Fetch the locked kinko-iroh helper crates"
+depends = ["builds:prepare"]
+run = "python -B scripts/build-helper.py --fetch"
 
 [tasks."veil:prepare"]
 description = "Prepare pinned elan, Lean 4.35.0, Veil 2.0 and the Quint Rust evaluator on the Raven build volume"
@@ -192,7 +195,7 @@ run = "bin/raven ir build-worker"
 [tasks."verify:safety"]
 description = "Find unsafe thread, defer and memory patterns and test the safe examples"
 # Share the compiler checks with lint, which also depends on vet.
-depends = ["vet"]
+depends = ["vet", "helper:prepare"]
 run = '''
 set -eu
 safety=.agents/odin-safety
@@ -405,7 +408,7 @@ mise run dev-run-args -- version | grep -E '^([0-9]+\.[0-9]+\.[0-9]+|dev)$'
 
 [tasks.clean]
 description = "Remove the checkout CLI binaries from both Odin output directories"
-run = """python -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "scripts"); from odin_paths import build_dir; p=build_dir("src"); names=("src", "src.exe"); paths=(p, p.parent/"release"/p.name); [ (d/n).unlink(missing_ok=True) for d in paths for n in names ]'"""
+run = """python -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "scripts"); from odin_paths import build_dir; p=build_dir("src"); names=("src",); paths=(p, p.parent/"release"/p.name); [ (d/n).unlink(missing_ok=True) for d in paths for n in names ]'"""
 
 [tasks."build:homebrew"]
 run = './scripts/build-homebrew-release.sh "$@"'

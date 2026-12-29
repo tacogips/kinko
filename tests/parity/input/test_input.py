@@ -20,8 +20,6 @@ VECTORS = TESTS / "vectors" / "input" / "password_change.json"
 def credential_vectors(probe, compare_oracle):
     count = 0
     for row in json.loads(VECTORS.read_text(encoding="utf-8")):
-        if row.get("posix") and os.name != "posix":
-            continue
         args = ["password", "change", *row["options"]]
         expected = (row["code"], b"", row["stderr"].encode())
         programs = [probe, ORACLE] if compare_oracle else [probe]
@@ -153,18 +151,17 @@ def main():
     probe = Path(path) if path else build("input_probe")
     credential_vectors(probe, args.oracle)
     password_fallback_cases(probe)
-    if os.name == "posix":
-        terminal_case(probe, "tty-secret", b" s3X\bcret \r", b"Password: \n", hidden=True)
-        terminal_case(probe, "tty-eof", b"\x04", b"Password: \n", hidden=True)
-        terminal_case(probe, "tty-confirm", b"yEs\r", b"Continue? ", hidden=False)
-        terminal_case(probe, "tty-change", b" old \r new \rnew\r",
-                      b"Current password: \nNew password: \nConfirm new password: \n", hidden=True)
-        for mode in ["prompt-secret", "prompt-answer-secret"]:
-            terminal_case(probe, mode, b" \ts3X\bcret \r", b"Password: \n", hidden=True)
-            terminal_case(probe, mode, b" \t\r", b"Password: \nempty secret not allowed\n",
-                          hidden=True, expected_code=1)
-        print("8 private pseudo-terminal cases matched")
-        confirmation_with_redirected_stdin(probe)
+    terminal_case(probe, "tty-secret", b" s3X\bcret \r", b"Password: \n", hidden=True)
+    terminal_case(probe, "tty-eof", b"\x04", b"Password: \n", hidden=True)
+    terminal_case(probe, "tty-confirm", b"yEs\r", b"Continue? ", hidden=False)
+    terminal_case(probe, "tty-change", b" old \r new \rnew\r",
+                  b"Current password: \nNew password: \nConfirm new password: \n", hidden=True)
+    for mode in ["prompt-secret", "prompt-answer-secret"]:
+        terminal_case(probe, mode, b" \ts3X\bcret \r", b"Password: \n", hidden=True)
+        terminal_case(probe, mode, b" \t\r", b"Password: \nempty secret not allowed\n",
+                      hidden=True, expected_code=1)
+    print("8 private pseudo-terminal cases matched")
+    confirmation_with_redirected_stdin(probe)
 
 
 if __name__ == "__main__":

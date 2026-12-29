@@ -17,7 +17,7 @@ FIXTURE_BYTES :: 22_777_781
 main :: proc() {
 	args := os.args
 	if len(args) == 2 && args[1] == "env" {
-		for mode in ([3]string{"unique", "inherited", "folded"}) {
+		for mode in ([2]string{"unique", "inherited"}) {
 			if !bench_env(mode) do os.exit(1)
 		}
 		return
@@ -49,13 +49,9 @@ prepare_env :: proc(mode: string, count: int, input_a: mem.Allocator) -> (Env_In
 	}
 	for &pair, i in pairs {
 		key := fmt.aprintf("KEY_%05d", i, allocator = input_a)
-		if mode == "folded" && i >= count / 2 {
-			key = fmt.aprintf("key_%05d", i - count / 2, allocator = input_a)
-		}
 		pair = {key, "selected"}
 	}
-	expected := count / 2 + 1 if mode == "folded" else count
-	return {pairs, inherited, expected}, true
+	return {pairs, inherited, count}, true
 }
 
 bench_env :: proc(mode: string) -> bool {
@@ -81,7 +77,7 @@ bench_env :: proc(mode: string) -> bool {
 			secret.arena_init(&arena, a)
 			defer secret.arena_destroy(&arena)
 			start := time.tick_now()
-			env, err := process.merge_env(prepared.inherited, prepared.pairs, mode == "folded",
+			env, err := process.merge_env(prepared.inherited, prepared.pairs,
 				secret.arena_allocator(&arena))
 			elapsed := i64(time.tick_since(start))
 			defer fault.destroy(&err)

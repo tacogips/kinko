@@ -79,7 +79,7 @@ TestFolderAddRestoresGitignoreWhenConfigSaveFails :: proc(t: ^testing.T) {
 	w: folders.Workspace
 	defer folders.teardown(&w)
 	if !setup(t, &w) || !ok(t, storage.write_private(nil, w.ignore, bytes("old pattern"), A())) do return
-	when ODIN_OS != .Windows do testing.expect(t, os.chmod(w.ignore, transmute(os.Permissions)u32(0o640)) == nil)
+	testing.expect(t, os.chmod(w.ignore, transmute(os.Permissions)u32(0o640)) == nil)
 	w.fake_sys.fault = save_hook
 	err := folder.add(&w.host, NAME)
 	testing.expect(t, strings.contains(err.text, "write encrypted folder config"))
@@ -95,7 +95,7 @@ TestFolderAddPreservesExistingGitignoreMode :: proc(t: ^testing.T) {
 	w: folders.Workspace
 	defer folders.teardown(&w)
 	if !setup(t, &w) || !ok(t, storage.write_private(nil, w.ignore, bytes("x"), A())) do return
-	when ODIN_OS != .Windows do testing.expect(t, os.chmod(w.ignore, transmute(os.Permissions)u32(0o644)) == nil)
+	testing.expect(t, os.chmod(w.ignore, transmute(os.Permissions)u32(0o644)) == nil)
 	if !ok(t, folder.add(&w.host, NAME)) do return
 	read(t, w.ignore, "x\nprivate/\n")
 	mode(t, w.ignore, transmute(os.Permissions)u32(0o644))

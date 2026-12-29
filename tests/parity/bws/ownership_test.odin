@@ -31,11 +31,6 @@ allocation_failures_leave_no_isolated_directory :: proc(t: ^testing.T) {
 		backing := mem.Allocator{fail_at, &failing}
 		state := Script{t = t, stdout = "[" + ROW + "]"}
 		client := script_client(&state, dir)
-		when ODIN_OS == .Windows {
-			// Windows chooses its temporary parent through GetTempPathW.
-			// Its filesystem behavior is verified on a native runner.
-			return
-		}
 		adapter := bws.Adapter{client = client, project = "fixture-project", backing = backing}
 		p := bws.adapter_provider(&adapter, {})
 		rows, e := p.list(p.data, a)

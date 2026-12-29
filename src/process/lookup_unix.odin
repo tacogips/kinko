@@ -55,7 +55,7 @@ look_path :: proc(name: string, inherited: []string, allocator: mem.Allocator) -
 		if alloc_err != nil do return "", fault.out_of_memory()
 		return copied, {}
 	}
-	path_env, _ := env_value(inherited, "PATH", false)
+	path_env, _ := env_value(inherited, "PATH")
 	if name == "." || name == ".." || has_nul(name) || path_env == "" {
 		return "", lookup_error(name, UNIX_NOT_FOUND, allocator)
 	}
@@ -69,7 +69,7 @@ look_path :: proc(name: string, inherited: []string, allocator: mem.Allocator) -
 		dir := entry if entry != "" else "."
 		raw, alloc_err := strings.concatenate({dir, "/", name}, allocator)
 		if alloc_err != nil do return "", fault.out_of_memory()
-		candidate, clean_err := gostd.clean_path_posix(raw, allocator)
+		candidate, clean_err := gostd.clean_path(raw, allocator)
 		delete(raw, allocator)
 		if clean_err != nil do return "", fault.out_of_memory()
 		check, stat_err := stat_executable(candidate, allocator)
@@ -78,7 +78,7 @@ look_path :: proc(name: string, inherited: []string, allocator: mem.Allocator) -
 			return "", fault.out_of_memory()
 		}
 		if check.code == nil {
-			if gostd.is_abs_path_posix(candidate) do return candidate, {}
+			if gostd.is_abs_path(candidate) do return candidate, {}
 			delete(candidate, allocator)
 			return "", lookup_error(name, RELATIVE_PROGRAM, allocator)
 		}

@@ -6,11 +6,11 @@ import "../../fault"
 import "../../gostd"
 
 @(private)
-load_error :: proc(err: fault.Error, text: string) -> fault.Error {
+load_error :: proc(err: fault.Error, text: string, a := context.allocator) -> fault.Error {
+	if err.kind == .Out_Of_Memory do return err
 	cause := err
 	defer fault.destroy(&cause)
-	if err.kind == .Out_Of_Memory do return err
-	return fault.fail(13 if fault.is_path_error(err) else 14, text, err.text, err.kind)
+	return fault.fail(13 if fault.is_path_error(err) else 14, text, err.text, err.kind, a)
 }
 
 @(private)

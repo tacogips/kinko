@@ -59,28 +59,23 @@ merge_env_rules :: proc(t: ^testing.T) {
 	inherited := []string{"B=parent", "A=parent", "A=ignored", "B=ignored", "", "raw", "raw", "=c:=p", "=C:=q", "sysTemRoot=/system", "Ä=before", "\xff=before"}
 	selected := []process.Env_Pair{{"b", "superseded"}, {"c", "3"}, {"ä", "after"}, {"b", "selected b"}, {"\uFFFD", "utf8"}, {"B", "selected B"}}
 	expected_unix := []string{"A=parent", "raw", "raw", "=c:=p", "=C:=q", "sysTemRoot=/system", "Ä=before", "\xff=before", "B=selected B", "b=selected b", "c=3", "ä=after", "\uFFFD=utf8"}
-	expected_windows := []string{"A=parent", "raw", "raw", "=c:=p", "sysTemRoot=/system", "b=selected b", "c=3", "ä=after", "\uFFFD=utf8"}
-	for windows in ([2]bool{false, true}) {
-		env, err := process.merge_env(inherited, selected, windows, a)
-		defer {
-			for s in env do delete(s, a)
-			delete(env, a)
-			fault.destroy(&err)
-		}
-		testing.expect(t, err.kind == .None, err.text)
-		testing.expect(t, slice.equal(env, expected_windows if windows else expected_unix))
-	}
-	env, err := process.merge_env(nil, nil, true, a)
+	env, err := process.merge_env(inherited, selected, a)
 	defer {
 		for s in env do delete(s, a)
 		delete(env, a)
-		fault.destroy(&err)
 	}
-	testing.expect(t, err.kind == .None && slice.equal(env, []string{"SYSTEMROOT="}))
+	testing.expect(t, err.kind == .None, err.text)
+	fault.destroy(&err)
+	testing.expect(t, slice.equal(env, expected_unix))
 
-	_, err = process.merge_env({"A=bad\x00value", "A=clean"}, nil, false, a)
+	empty, empty_err := process.merge_env(nil, nil, a)
+	defer delete(empty, a)
+	defer fault.destroy(&empty_err)
+	testing.expect(t, empty_err.kind == .None && len(empty) == 0)
+
+	_, err = process.merge_env({"A=bad\x00value", "A=clean"}, nil, a)
 	testing.expect_value(t, err.text, "exec: environment variable contains NUL")
-	_, err = process.merge_env(nil, {{"A", "bad\x00value"}, {"A", "clean"}}, true, a)
+	_, err = process.merge_env(nil, {{"A", "bad\x00value"}, {"A", "clean"}}, a)
 	testing.expect_value(t, err.text, "exec: environment variable contains NUL")
 }
 
@@ -146,11 +141,8 @@ native_args_are_wiped :: proc(t: ^testing.T) {
 	a := context.allocator
 	path := helper_path(t)
 	needle := []byte{'m', 'a', 'r', 'k', 'e', 'r', '5', '6', '1'}
-	// For Windows the native strings contain UTF-16 units.
-	wide := [18]byte{}
-	for b, i in needle do wide[2 * i] = b
 	w: fixture.Wiping
-	backing := fixture.wiping_allocator(&w, {needle, wide[:]})
+	backing := fixture.wiping_allocator(&w, {needle})
 	child, err := process.start_child(path, {path, "exit", "0", "marker561"}, {"KEY=marker561"}, backing, a)
 	defer fault.destroy(&err)
 	if testing.expect(t, err.kind == .None, err.text) {
@@ -204,9 +196,9 @@ allocation_failure_cleanup :: proc(t: ^testing.T) {
 	for i in 1..=16 {
 		f := Fail_Allocator{a, 0, i}
 		backing := mem.Allocator{fail_alloc, &f}
-		env, err := process.merge_env({"A=before"}, {{"A", "after"}, {"B", "yes"}}, true, backing)
+		env, err := process.merge_env({"A=before"}, {{"A", "after"}, {"B", "yes"}}, backing)
 		if err.kind == .None {
-			testing.expect(t, slice.equal(env, []string{"A=after", "B=yes", "SYSTEMROOT="}))
+			testing.expect(t, slice.equal(env, []string{"A=after", "B=yes"}))
 			for s in env do delete(s, backing)
 			delete(env, backing)
 			saw_success = true

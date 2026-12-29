@@ -308,13 +308,8 @@ TestMigrationPublishesOnlyVisibleMetadata :: proc(t: ^testing.T) {
 	testing.expect(t, out == .Not_Replaced && vault.uses_legacy_session_key(&meta))
 	plan = {.Sync_Dir, 1, 0}
 	out, failure = vault.migrate_legacy_session_key(&sys, root, &meta, &dek, a)
-	when ODIN_OS == .Windows {
-		expect_kind(t, failure, .None)
-		testing.expect_value(t, out, storage.Replace_Outcome.Replaced)
-	} else {
-		expect_kind(t, failure, .Path_Failed)
-		testing.expect_value(t, out, storage.Replace_Outcome.Replaced_Unsynced)
-	}
+	expect_kind(t, failure, .Path_Failed)
+	testing.expect_value(t, out, storage.Replace_Outcome.Replaced_Unsynced)
 	actual, e := vault.load_meta(&sys, root, a)
 	if !expect_ok(t, e) do return
 	defer vault.destroy_meta(&actual)

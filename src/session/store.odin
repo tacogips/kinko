@@ -9,6 +9,7 @@ import "../gostd"
 import "../storage"
 import "../vault"
 
+// Bounds the keychain store buffers. An encoded wrap key uses 44 bytes.
 STORE_MAX :: 2560
 WRAP_SERVICE :: "kinko-session-wrap"
 

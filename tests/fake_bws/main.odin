@@ -158,9 +158,8 @@ main :: proc() {
 	a := context.temp_allocator
 	dir, de := gostd.dir_path(os.args[0], a)
 	if de != nil do die(10)
-	split := strings.last_index_any(os.args[0], `/\`)
+	split := strings.last_index_byte(os.args[0], '/')
 	scenario := os.args[0][split + 1:]
-	if strings.has_suffix(scenario, ".exe") do scenario = scenario[:len(scenario) - 4]
 	mode := get_file(dir, "mode", "")
 	args := os.args[1:]
 	version := len(args) == 1 && args[0] == "--version"

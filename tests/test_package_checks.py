@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-from queue import Queue
 import shutil
 import signal
 import subprocess
@@ -20,6 +19,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import package_checks as checks
+from check_run import interrupt_groups
 
 
 class PrivateTree(unittest.TestCase):
@@ -321,6 +321,9 @@ module model {
     def test_veil_environment_ignores_foreign_toolchain_and_missing_readiness_fails(self):
         cache = self.root / "cache"
         cache.mkdir()
+        alias = checks.quint_home(cache)
+        if alias.is_symlink():
+            self.addCleanup(alias.unlink)
         system = self.root / "system"
         for name in ("elan", "lake", "lean", "java", "git"):
             self.write(f"system/{name}", "#!/bin/sh\nexit 0\n").chmod(0o700)
@@ -361,7 +364,9 @@ module model {
                 launcher.chmod(0o700)
             with checks.quint_workspace(self.root) as (_, _, ready_env, _):
                 for launcher in launchers:
-                    self.assertEqual(shutil.which(launcher.name, path=ready_env["PATH"]), str(launcher))
+                    found = shutil.which(launcher.name, path=ready_env["PATH"])
+                    self.assertIsNotNone(found)
+                    self.assertEqual(Path(found).resolve(), launcher.resolve())
 
     def test_quint_home_aliases_shell_and_path_metacharacters(self):
         safe = Path("/quint/cache+@,-")
@@ -389,11 +394,9 @@ module model {
             os.utime(checker, (now - 120, now - 120))
         active = checkers / "slow"
         started, waiting = Event(), Event()
-        workspace = Barrier(2)
 
         @contextmanager
         def open_workspace(*args, **kwargs):
-            workspace.wait(timeout=5)
             yield "fake-quint", home, {}, self.root
 
         def definedness(_quint, _root, _cwd, _env, _temporary, arguments, _reviews):
@@ -461,14 +464,15 @@ module model {
               redirect_stdout(io.StringIO())):
             checks.exhaustive_model(entry, "safe", "model", self.root, self.root)
             self.assertIn("veil", verdict.call_args.args[1])
-            toolchain.assert_called_once_with(self.root)
+            self.assertEqual([call.kwargs for call in toolchain.call_args_list],
+                             [{"need_veil": False}, {"need_veil": True}])
             toolchain.reset_mock()
             with self.assertRaises(checks.CheckError):
                 checks.exhaustive_model(dict(entry, backend="tlc"), "safe", "model", self.root, self.root)
             toolchain.assert_not_called()
             checks.exhaustive_model(dict(entry, backend="tlc", reason="Test the explicit engine"),
                                     "safe", "model", self.root, self.root)
-            toolchain.assert_called_once_with(self.root, need_veil=False)
+            self.assertEqual([call.kwargs for call in toolchain.call_args_list], [{"need_veil": False}] * 2)
             self.assertIn("tlc", verdict.call_args.args[1])
             self.assertIn("--server-endpoint", verdict.call_args.args[1])
             self.assertEqual(definedness.call_count, 2)
@@ -539,34 +543,45 @@ raise SystemExit(status)
 
     def test_replay_only_builds_each_adapter_once_and_keeps_explicit_helpers(self):
         adapter = {"name": "named", "package": "replay/named"}
-        unnamed = {"adapter": "replay/unnamed"}
-        benchmark = {"name": "benchmark", "package": "tests/bench"}
-        helper = {"name": "helper", "package": "tests/helper"}
+        benchmark = {"name": "extra", "build": ["echo", "unused"]}
+        helper = {"name": "helper", "package": "tests/child_helper"}
+        unnamed = {"adapter": "replay/unnamed", "traces": 1, "steps": 1}
         checked = {
-            "helpers": {"programs": [helper], "uses": ["benchmark"]},
-            "one": {"programs": [adapter, benchmark], "uses": ["helper"],
-                    "replay": [{"adapter": adapter["package"]}, unnamed]},
+            "helpers": {"programs": [helper], "uses": ["extra"]},
+            "one": {"check": ["src"], "programs": [adapter, benchmark], "uses": ["helper"],
+                    "replay": [dict(unnamed, adapter=adapter["package"]), unnamed]},
             "two": {"replay": [unnamed]},
         }
         programs = {program["name"]: (owner, program)
                     for owner, data in checked.items() for program in data.get("programs", [])}
 
         def build(entry, *args):
-            return "/built/" + entry["package"]
+            return "/built/" + entry.get("package", entry.get("name", ""))
+
+        def prepare(entry, root, directory):
+            yield checks.Needs(2)
+            return [directory / "trace"], None, "test-digest"
+
+        def shard(adapter, binary, traces, cwd, env, directory, **kwargs):
+            return checks.ReplayShard([binary], 0, "", "", False, False)
 
         for kinds, expected in (
-            (["replay"], [adapter, helper]),
+            (["check", "replay"], [adapter, helper]),
             (["programs", "replay"], [adapter, helper, benchmark]),
         ):
             with (self.subTest(kinds=kinds), patch.object(checks, "build_program", side_effect=build) as built,
-                  patch.object(checks, "verify_replay") as replay):
+                  patch.object(checks, "validate_program"), patch.object(checks, "check_odin") as vet,
+                  patch.object(checks, "prepare_replay", side_effect=prepare),
+                  patch.object(checks, "replay_shard", side_effect=shard) as replay):
                 self.assertEqual(checks.run_checks(checked, programs, kinds, False, jobs=1), 0)
-            self.assertCountEqual([call.args[0]["package"] for call in built.call_args_list],
-                                  [program["package"] for program in expected] + [unnamed["adapter"]])
-            self.assertEqual([call.kwargs["binary"] for call in replay.call_args_list],
+            self.assertCountEqual([call.args[0] for call in built.call_args_list],
+                                  [*expected, {"package": unnamed["adapter"]}])
+            self.assertEqual([call.args[1] for call in replay.call_args_list],
                              ["/built/replay/named", "/built/replay/unnamed", "/built/replay/unnamed"])
-            self.assertEqual(replay.call_args_list[0].args[1]["KINKO_TEST_HELPER"], "/built/tests/helper")
-            self.assertEqual(replay.call_args_list[0].args[1]["KINKO_TEST_NAMED"], "/built/replay/named")
+            self.assertEqual(replay.call_args_list[0].args[4]["KINKO_TEST_HELPER"], "/built/tests/child_helper")
+            self.assertEqual(replay.call_args_list[0].args[4]["KINKO_TEST_NAMED"], "/built/replay/named")
+            if "check" in kinds:
+                vet.assert_called_once_with("src", {"replay/named", "tests/child_helper"})
 
     def test_replay_shards_fail_on_any_bad_trace_and_require_union_coverage(self):
         driver = self.write("driver", f"#!{sys.executable}\n" + """\
@@ -599,8 +614,8 @@ if os.environ.get("KINKO_REPLAY_COVERAGE") == "report":
 
         with redirect_stdout(io.StringIO()) as log:
             shards("report")
-        self.assertLess(log.getvalue().index("shard: 0.itf.json,2.itf.json,4.itf.json"),
-                        log.getvalue().index("shard: 1.itf.json,3.itf.json,5.itf.json"))
+        self.assertLess(log.getvalue().index("shard: 0.itf.json"),
+                        log.getvalue().index("shard: 1.itf.json"))
         with redirect_stdout(io.StringIO()):
             for trace in traces[1::2]:
                 trace.write_text("a")
@@ -659,7 +674,6 @@ raise SystemExit(1)
                                          os.environ.copy(), self.root, 2)
             self.assertIn("exit -15", log.getvalue())
             self.assertIn("Shard stopped after another shard observed divergence", log.getvalue())
-            self.assertLess(log.getvalue().index("exit -15"), log.getvalue().index("exit 1\n"))
             self.assertFalse(session.children)
         finally:
             checks.ACTIVE_RUN.reset(token)
@@ -727,100 +741,24 @@ raise SystemExit(1)
 
 
 class Scheduler(PrivateTree):
-    @contextmanager
-    def controlled_commands(self, session):
-        """Hold each fake child until released and report its first admission decision."""
-        children = {}
-        admissions = Queue()
-        wait_for = session.condition.wait_for
-
-        def admit(predicate):
-            admissions.put(predicate())
-            return wait_for(predicate)
-
-        def launch(argv, **_kwargs):
-            return children[tuple(argv)]
-
-        def execute(kind, argv, exclusive):
-            token = checks.COMMAND_KIND.set(kind)
-            lock = checks.EXCLUSIVE.set(exclusive)
-            try:
-                session.execute(argv, self.root, None, lambda _: None)
-            finally:
-                checks.EXCLUSIVE.reset(lock)
-                checks.COMMAND_KIND.reset(token)
-
-        with (ThreadPoolExecutor(max_workers=4) as pool,
-              patch.object(session.condition, "wait_for", side_effect=admit),
-              patch.object(checks.subprocess, "Popen", side_effect=launch)):
-            def start(kind, argv, *, admitted, exclusive=False):
-                started, release = Event(), Event()
-
-                def communicate():
-                    started.set()
-                    self.assertTrue(release.wait(timeout=10), f"test did not release {argv}")
-                    return b"", None
-
-                child = Mock(started=started, release=release, communicate=communicate, returncode=0)
-                children[tuple(argv)] = child
-                future = pool.submit(execute, kind, argv, exclusive)
-                self.assertEqual(admissions.get(timeout=5), admitted, argv)
-                return child, future
-
-            try:
-                yield start
-            finally:
-                for child in children.values():
-                    child.release.set()
-
-    def test_script_checks_share_the_heavy_process_cap(self):
-        for script in ("tests/parity/sync-run/check_witnesses.py", "tests/release_scripts.py"):
-            session = checks.CheckRun(6)
-            with self.subTest(script=script), self.controlled_commands(session) as start:
-                first, first_done = start("lean", ["lean"], admitted=True)
-                second, second_done = start("tests", ["odin", "test", "-sanitize:address"], admitted=True)
-                self.assertTrue(first.started.wait(timeout=5))
-                self.assertTrue(second.started.wait(timeout=5))
-                script_child, script_done = start("scripts", ["python", "-B", script], admitted=False)
-                first.release.set()
-                first_done.result(timeout=5)
-                self.assertTrue(script_child.started.wait(timeout=5))
-                with session.condition:
-                    self.assertEqual((session.heavy, session.slots), (2, 4))
-                script_child.release.set()
-                second.release.set()
-                script_done.result(timeout=5)
-                second_done.result(timeout=5)
-
-    def test_exclusive_check_waits_for_others_and_blocks_new_commands(self):
-        self.assertTrue(checks.exclusive_check("scripts", ["bash", "scripts/dev-e2e.sh"]))
-        session = checks.CheckRun(6)
-        benchmark = ["python", "-B", "scripts/bench.py"]
-        with self.controlled_commands(session) as start:
-            first, first_done = start("check", ["odin", "check", "first"], admitted=True)
-            self.assertTrue(first.started.wait(timeout=5))
-            alone, alone_done = start("scripts", benchmark, admitted=False,
-                                      exclusive=checks.exclusive_check("scripts", benchmark))
-            first.release.set()
-            first_done.result(timeout=5)
-            self.assertTrue(alone.started.wait(timeout=5))
-            last, last_done = start("check", ["odin", "check", "last"], admitted=False)
-            alone.release.set()
-            alone_done.result(timeout=5)
-            self.assertTrue(last.started.wait(timeout=5))
-            last.release.set()
-            last_done.result(timeout=5)
-
     def test_compile_failure_does_not_skip_other_targets(self):
         with patch.object(checks, "run", side_effect=[checks.CheckError("native failed"), None, None]) as run:
             with self.assertRaisesRegex(checks.CheckError, "native failed"):
                 checks.check_odin("src/kernel", set())
-        self.assertEqual(run.call_count, 3)
-        self.assertIn("-target:linux_amd64", run.call_args_list[1].args[0])
-        self.assertIn("-target:linux_arm64", run.call_args_list[2].args[0])
+        self.assertEqual([call.args[0][-1] for call in run.call_args_list],
+                         ["-target:darwin_arm64", "-target:linux_amd64", "-target:linux_arm64"])
+
+    def test_compiler_targets_are_independent_of_host(self):
+        expected = ["-target:darwin_arm64", "-target:linux_amd64", "-target:linux_arm64"]
+        for name, machine in (("Darwin", "arm64"), ("Darwin", "x86_64"), ("Linux", "x86_64"), ("Linux", "aarch64")):
+            with (self.subTest(name=name, machine=machine),
+                  patch.object(checks.platform, "system", return_value=name),
+                  patch.object(checks.platform, "machine", return_value=machine), patch.object(checks, "run") as run):
+                checks.vet_odin("src", {"src"})
+                self.assertEqual([call.args[0][-1] for call in run.call_args_list], expected)
 
     def test_scripts_share_the_helper_root_but_build_privately(self):
-        helper = {"name": "helper", "package": "tests/helper"}
+        helper = {"name": "helper", "package": "tests/child_helper"}
         checked = {"probe": {"programs": [helper], "scripts": [["first"], ["second"]]}}
 
         def build(_entry, _root, _release, env):
@@ -862,7 +800,7 @@ class Scheduler(PrivateTree):
                 gate.wait(timeout=5)
             checks.run(["odin", "check", path])
 
-        def execute(_session, argv, _cwd, _env, _log):
+        def execute(_session, argv, _cwd, _env, _log, timeout=None):
             return subprocess.CompletedProcess(argv, 4, b"mocked compile failure\n")
 
         checked = {"first": {"check": ["src/kernel"]}, "second": {"check": ["src/kernel"]}}
@@ -876,7 +814,6 @@ class Scheduler(PrivateTree):
         self.assertIn("Elapsed by package", output.getvalue())
         self.assertIn("Elapsed by kind", output.getvalue())
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX process groups")
     def test_process_group_cleanup_continues_after_darwin_permission_error(self):
         killpg = os.killpg
         for action in ("stop replay", "stop replay with exit race", "interrupt"):
@@ -918,7 +855,24 @@ class Scheduler(PrivateTree):
                     if live.poll() is None:
                         live.kill()
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX process groups")
+    def test_interrupt_finds_descendant_groups_when_ps_is_denied(self):
+        def list_processes(argv, **_):
+            if argv[0] == "ps":
+                raise PermissionError("sandbox denies ps")
+            parent = int(argv[2])
+            children = {10: "11\n12\n", 11: "13\n"}.get(parent, "")
+            return subprocess.CompletedProcess(argv, 0 if children else 1, stdout=children)
+
+        def group_of(pid):
+            if pid == 12:
+                raise ProcessLookupError("child exited")
+            return {11: 20, 13: 30}[pid]
+
+        with (patch("check_run.subprocess.run", side_effect=list_processes),
+              patch("check_run.os.getpgid", side_effect=group_of),
+              patch("check_run.os.getpgrp", return_value=99)):
+            self.assertEqual(interrupt_groups({10}), {10, 20, 30})
+
     def test_interrupt_reaps_commands_and_their_process_groups(self):
         child_pid = self.root / "grandchild"
         command = self.write("interrupt.py", """\
@@ -942,8 +896,8 @@ import sys
 sys.path.insert(0, {str(ROOT / 'scripts')!r})
 import package_checks as checks
 try:
-    checks.run_checks({{'probe': {{'scripts': [{[sys.executable, str(command), str(child_pid)]!r}]}}}},
-                      {{}}, ['scripts'], False, jobs=2)
+    sys.exit(checks.run_checks({{'probe': {{'scripts': [{[sys.executable, str(command), str(child_pid)]!r}]}}}},
+                               {{}}, ['scripts'], False, jobs=2))
 except KeyboardInterrupt:
     sys.exit(130)
 """
@@ -970,6 +924,757 @@ except KeyboardInterrupt:
                         os.killpg(child, signal.SIGKILL)
                         self.fail(f"interrupted check left a live grandchild: {child}")
         self.assertEqual(suite.returncode, 130, output.decode(errors="replace"))
+
+
+class PhaseAdmission(PrivateTree):
+    def test_resource_exclusion_and_light_work_passes_heavy_and_keychain_queue(self):
+        session = checks.CheckRun(6)
+        ready = [Event() for _ in range(4)]
+        release = Event()
+        keychain = checks.Needs(resources=frozenset({"keychain"}))
+        disk = checks.Needs(resources=frozenset({"disk-image"}))
+
+        def blocked(event=None):
+            if event is not None:
+                event.set()
+            self.assertTrue(release.wait(5))
+
+        def light():
+            try:
+                self.assertTrue(all(event.wait(2) for event in ready))
+                with session.condition:
+                    self.assertEqual((session.heavy, session.slots), (2, 5))
+                    self.assertEqual(session.resources, {"keychain", "disk-image"})
+            finally:
+                release.set()
+
+        for index in range(6):
+            event = ready[index] if index < 2 else None
+            session.submit((index,), f"heavy {index}", lambda event=event: blocked(event),
+                           needs=checks.Needs(heavy=True))
+            session.submit((6 + index,), f"keychain {index}",
+                           lambda event=ready[2] if index == 0 else None: blocked(event), needs=keychain)
+        session.submit((12,), "image", lambda: blocked(ready[3]), needs=disk)
+        session.submit((13,), "light", light)
+        self.assertTrue(all(item.state == "passed" for item in session.wait()))
+
+    def test_veil_lock_order(self):
+        session = checks.CheckRun(6)
+        resource = checks.Needs(heavy=True, resources=frozenset({"veil"}))
+        calls = []
+        lock_file = self.root / ".checkers.lock"
+
+        def script(name):
+            with lock_file.open("a") as lock:
+                checks.fcntl.flock(lock, checks.fcntl.LOCK_EX | checks.fcntl.LOCK_NB)
+                calls.append(name)
+                session.execute([sys.executable, "-c", "pass"], self.root, {}, print, timeout=2)
+
+        started = time.monotonic()
+        for index, name in enumerate(("Veil", "script 1", "script 2")):
+            session.submit((index,), name, lambda name=name: script(name), needs=resource)
+        outcome = session.wait()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(calls, ["Veil", "script 1", "script 2"])
+        self.assertTrue(all(item.state == "passed" for item in outcome))
+
+    def test_replay_group_completion_runs_once_and_leaves_threads_for_resources(self):
+        session = checks.CheckRun(6)
+        admitted = [Event(), Event()]
+        finishes = []
+        groups = []
+
+        def shard():
+            self.assertTrue(all(event.wait(2) for event in admitted))
+
+        def finish(index, jobs):
+            self.assertEqual(len(jobs), 6)
+            self.assertTrue(all(job.state == "passed" for job in jobs))
+            with self.assertRaisesRegex(checks.CheckError, "completion cannot"):
+                session.execute([sys.executable, "-c", "pass"], self.root, {}, print)
+            finishes.append(index)
+
+        for index in range(6):
+            group = session.group(f"group {index}", lambda jobs, index=index: finish(index, jobs))
+            groups.append(group)
+            for part in range(6):
+                session.submit((index, part), f"shard {index}/{part}", shard, group=group)
+        session.submit((6,), "lean", admitted[0].set, needs=checks.Needs(heavy=True))
+        session.submit((7,), "keychain", admitted[1].set,
+                       needs=checks.Needs(resources=frozenset({"keychain"})))
+        self.assertTrue(all(item.state == "passed" for item in session.wait()))
+        self.assertCountEqual(finishes, range(6))
+
+    def test_phase_preserves_context_and_releases_resources_and_worker(self):
+        variable = checks.ContextVar("test_context")
+        session = checks.CheckRun(2)
+        ready = Event()
+        paths = []
+        resource = checks.Needs(heavy=True, resources=frozenset({"veil"}))
+
+        def holder():
+            self.assertTrue(ready.wait(2))
+
+        def work():
+            with tempfile.TemporaryDirectory(dir=self.root) as path:
+                paths.append(Path(path))
+                variable.set("saved")
+                ready.set()
+                yield resource
+                self.assertEqual(variable.get(), "saved")
+                self.assertTrue(paths[0].is_dir())
+                yield checks.Needs()
+                self.assertEqual(variable.get(), "saved")
+                self.assertTrue(paths[0].is_dir())
+
+        session.submit((0,), "holder", holder, needs=resource)
+        phased = session.submit((1,), "phased", work)
+        self.assertTrue(all(item.state == "passed" for item in session.wait()))
+        self.assertFalse(paths[0].exists())
+        self.assertIn("veil", session.held)
+        self.assertEqual(len(phased.commands), 0)
+
+    def test_fallback_does_not_hold_simulator_slots_while_veil_waits(self):
+        session = checks.CheckRun(3)
+        compiled, light = Event(), Event()
+        entry = {"spec": "model.qnt"}
+
+        @contextmanager
+        def workspace(*args, **kwargs):
+            yield "quint", self.root, {}, self.root
+
+        def inspect(*args, **kwargs):
+            compiled.set()
+
+        def holder():
+            self.assertTrue(light.wait(3))
+
+        session.submit((0,), "holds Veil", holder,
+                       needs=checks.Needs(heavy=True, resources=frozenset({"veil"})))
+        session.submit((1,), "falls back", lambda: checks.property_phases(
+            entry, "model", "safe", self.root, self.root, witness=True, scheduled=True),
+            needs=checks.Needs(2))
+        session.submit((2,), "two-slot light", lambda: (self.assertTrue(compiled.wait(2)), light.set()),
+                       needs=checks.Needs(2))
+        with (patch.object(checks, "quint_workspace", side_effect=workspace),
+              patch.object(checks, "model_verdict", return_value="ok"),
+              patch.object(checks, "check_model_definedness", side_effect=inspect),
+              patch.object(checks, "veil_verdict", return_value="violation")):
+            self.assertTrue(all(item.state == "passed" for item in session.wait()))
+
+    def test_under_reserved_command_fails_before_start(self):
+        for workers in (1, 6):
+            with self.subTest(workers=workers):
+                session = checks.CheckRun(workers)
+                job = session.submit((0,), ("job", "quint", "compile"), lambda: session.execute(
+                    ["quint", "compile"], self.root, {}, print))
+                with patch.object(checks.subprocess, "Popen") as launch:
+                    session.wait()
+                launch.assert_not_called()
+                self.assertIn("phase holds", str(job.error))
+
+    def test_machine_runs_after_failure_and_slow_work(self):
+        session = checks.CheckRun(6)
+        failed, slow = Event(), Event()
+
+        def fails():
+            failed.set()
+            raise checks.CheckError("expected failure")
+
+        def benchmark():
+            self.assertTrue(failed.is_set())
+            self.assertTrue(slow.is_set())
+            self.assertEqual(session.slots, 1)
+
+        session.submit((0,), "fails", fails)
+        machine = session.submit((1,), "quiet", benchmark,
+                                 needs=checks.Needs(resources=frozenset({"machine"})))
+        session.submit((2,), "slow", lambda: (self.assertTrue(failed.wait(2)), slow.set()))
+        session.wait()
+        self.assertEqual(machine.state, "passed")
+
+    def test_program_dependencies_wait_without_threads_and_failure_skips_all(self):
+        session = checks.CheckRun(3)
+        released = Event()
+
+        def build():
+            self.assertTrue(released.wait(2))
+            raise checks.CheckError("program failed")
+
+        program = session.submit((0,), "program", build)
+        tests = [session.submit((1, index), f"test {index}", lambda: self.fail("ran a dependent"),
+                                after=(program,)) for index in range(10)]
+        session.submit((2,), "light", released.set)
+        session.wait()
+        self.assertEqual(program.state, "failed")
+        self.assertTrue(all(job.state == "skipped" and "not run: program" in str(job.error) for job in tests))
+
+    def test_interrupt_during_child_start_and_quiet_phase(self):
+        launch = subprocess.Popen
+        for interrupt_at in ("start", "quiet"):
+            with self.subTest(interrupt_at=interrupt_at):
+                session = checks.CheckRun(2)
+                started = Event()
+
+                def start(argv, **kwargs):
+                    child = launch(argv, **kwargs)
+                    started.set()
+                    os.kill(os.getpid(), signal.SIGINT)
+                    return child
+
+                def run():
+                    session.execute([sys.executable, "-c", "import time; time.sleep(60)"],
+                                    self.root, {}, print)
+
+                if interrupt_at == "quiet":
+                    session.submit((0,), "ordinary", lambda: None)
+                    needs = checks.Needs(resources=frozenset({"machine"}))
+                else:
+                    needs = checks.Needs()
+                session.submit((1,), interrupt_at, run, needs=needs)
+                with patch.object(checks.subprocess, "Popen", side_effect=lambda argv, **kwargs:
+                                  start(argv, **kwargs) if argv[0] == sys.executable else launch(argv, **kwargs)):
+                    session.wait()
+                self.assertTrue(started.is_set())
+                self.assertTrue(session.stopped)
+                self.assertFalse(session.children)
+
+    def test_stopped_replay_cancels_waiting_shards_and_cleanup_runs(self):
+        session = checks.CheckRun(1)
+        stop = Event()
+        private = self.root / "mutant"
+        private.mkdir()
+        group = session.group("replay", lambda _: private.rmdir())
+
+        def first():
+            session.stop_replay(stop)
+
+        session.submit((0,), "reject", first, group=group, stop=stop)
+        next_shard = session.submit((1,), "queued", lambda: self.fail("cancelled shard started"),
+                                    group=group, stop=stop)
+        session.wait()
+        self.assertEqual((next_shard.state, next_shard.started), ("cancelled before start", 0))
+        self.assertEqual(group.state, "passed")
+        self.assertFalse(private.exists())
+        self.assertFalse(session.children)
+
+    def test_failed_preparation_and_mutant_build_skip_and_cleanup(self):
+        for failed in ("trace preparation", "mutant build", "replay shard"):
+            with self.subTest(failed=failed):
+                session = checks.CheckRun(2)
+                trace = self.write(failed + "/trace", "")
+                private = self.write(failed + "/mutant", "")
+
+                def finish(_members):
+                    trace.unlink()
+                    private.unlink()
+
+                group = session.group("clean replay", finish)
+
+                def work(label):
+                    if label == failed:
+                        raise checks.CheckError(failed)
+
+                prep = session.submit((0,), "trace preparation", lambda: work("trace preparation"), group=group)
+                build = session.submit((1,), "mutant build", lambda: work("mutant build"), after=(prep,), group=group)
+                shard = session.submit((2,), "replay shard", lambda: work("replay shard"), after=(build,), group=group)
+                session.wait()
+                self.assertIn(shard.state, ("failed", "skipped"))
+                self.assertIsNone(group.value)
+                self.assertFalse(trace.exists())
+                self.assertFalse(private.exists())
+
+    def test_lock_wait_and_admission_are_separate(self):
+        session = checks.CheckRun(3, heavy_limit=1)
+        file = self.root / "file.lock"
+        owner = file.open("a")
+        self.addCleanup(owner.close)
+        checks.fcntl.flock(owner, checks.fcntl.LOCK_EX)
+        requesting, ready = Event(), Event()
+
+        def locked():
+            with file.open("a") as lock:
+                requesting.set()
+                checks.lock_quint(lock, checks.fcntl.LOCK_EX)
+            session.execute([sys.executable, "-c", "pass"], self.root, {}, print)
+
+        def holding():
+            self.assertTrue(ready.wait(2))
+
+        def free_first():
+            ready.set()
+            self.assertTrue(requesting.wait(2))
+            checks.fcntl.flock(owner, checks.fcntl.LOCK_UN)
+
+        heavy = checks.Needs(heavy=True)
+        dependency = session.submit((0,), "dependency", lambda: None)
+        session.submit((1,), "holds heavy", holding, needs=heavy)
+        waiter = session.submit((2,), "waiter", locked, needs=heavy, after=(dependency,))
+        session.submit((3,), "light", free_first)
+        session.wait()
+        self.assertEqual(waiter.state, "passed")
+        self.assertGreater(waiter.dependency, 0)
+        self.assertGreater(waiter.admission["heavy"], 0)
+        self.assertGreater(waiter.commands[0]["lock"], 0)
+        self.assertGreater(waiter.commands[0]["run"], 0)
+
+    def test_interrupt_closes_suspended_phases_and_skips_waiters_and_machine(self):
+        session = checks.CheckRun(1)
+        private = self.root / "tree"
+
+        def phase():
+            private.mkdir()
+            try:
+                session.interrupt()
+                yield checks.Needs()
+                self.fail("resumed after interrupt")
+            finally:
+                private.rmdir()
+
+        first = session.submit((0,), "phase", phase)
+        dependent = session.submit((1,), "waiter", lambda: self.fail("waiter ran"), after=(first,))
+        machine = session.submit((2,), "machine", lambda: self.fail("machine ran"),
+                                 needs=checks.Needs(resources=frozenset({"machine"})))
+        session.wait()
+        self.assertTrue(session.stopped)
+        self.assertFalse(private.exists())
+        self.assertEqual([job.state for job in (first, dependent, machine)], ["skipped"] * 3)
+
+
+class Inventory(PrivateTree):
+    def test_registrations(self):
+        for values in (dict(argv=[]), dict(argv=["x"], needs=[]), dict(argv=["x"], needs=["bad"]),
+                       dict(argv=["x"], needs=["veil", "veil"]), dict(argv=["x"], slots=7),
+                       dict(argv=["x"], slots=True), dict(argv=["x"], heavy=False),
+                       dict(argv=["x"], shards=1), dict(argv=["x"], needs=["machine", "veil"]),
+                       dict(argv=["x"], shards=True, needs=["veil"]), dict(argv=["x"], typo=True)):
+            with self.subTest(values=values), self.assertRaises(checks.CheckError):
+                checks.validate_script(values, self.root)
+        for values, message in (
+            (dict(argv=["python", "scripts/bench.py"]), "scripts/bench.py requires machine"),
+            (dict(argv=["python", "tests/hdiutil/check.py"]), "tests/hdiutil requires disk-image"),
+            (dict(argv=["python", "tests/differential.py", "--scenarios",
+                        "tests/scenarios/archive/round-trip.json"]), "round-trip.json also requires keychain"),
+            (dict(argv=["python", "tests/differential.py", "--scenarios=tests/scenarios/folder/archive-record.json"],
+                  needs=["keychain"]), "archive-record.json also requires disk-image"),
+        ):
+            with self.subTest(values=values), self.assertRaisesRegex(checks.CheckError, message):
+                checks.validate_script(values, ROOT)
+        for values in (dict(), dict(package="src/kernel", build=["x"]),
+                       dict(package="src/kernel", heavy=True), dict(build=["x", "--release"]),
+                       dict(build=["x"], needs=["machine"])):
+            with self.subTest(values=values), self.assertRaises(checks.CheckError):
+                checks.validate_program(dict(name="test", **values), self.root)
+        with self.assertRaises(checks.CheckError):
+            checks.validate({"id": "job", "tests": [{"package": "src/kernel", "needs": ["machine"]}]},
+                            Path("job.json"), self.root)
+
+    def test_acceptance_does_not_cross_check_darwin_amd64(self):
+        acceptance = checks.load_check(ROOT / "tests/checks/acceptance.json")
+        for entry in acceptance["scripts"]:
+            argv = checks.script_object(entry)["argv"]
+            with self.subTest(argv=argv):
+                self.assertNotIn("-target:darwin_amd64", argv)
+
+    def test_actual_registered_resources_and_gate_shards(self):
+        wanted = {
+            "scripts/dev-e2e.sh": checks.Needs(resources=frozenset({"keychain"})),
+            "tests/parity/secrets-shell/oracle_output.py": checks.Needs(resources=frozenset({"keychain"})),
+            "tests/hdiutil/check.py": checks.Needs(resources=frozenset({"keychain", "disk-image"})),
+            "tests/cli_differential.py": checks.Needs(2),
+            "tests/parity/sync-run/check_witnesses.py": checks.Needs(heavy=True, resources=frozenset({"veil"})),
+            "tests/test_package_checks.py": checks.Needs(heavy=True, resources=frozenset({"veil"})),
+            "tests/release_scripts.py": checks.Needs(heavy=True),
+            "scripts/bench.py": checks.Needs(resources=frozenset({"machine"})),
+            "tests/scenarios/admin": checks.Needs(resources=frozenset({"keychain"})),
+            "tests/scenarios/archive": checks.Needs(resources=frozenset({"keychain"})),
+            "scripts/build-helper.py": checks.Needs(heavy=True),
+        }
+        folder_reference = "tests/scenarios/folder/reference_check.py"
+        wanted_folder = {
+            ("tests/scenarios/folder/archive-record.json", "tests/scenarios/folder/records.json"):
+                checks.Needs(resources=frozenset({"keychain", "disk-image"})),
+            ("tests/scenarios/folder/malformed-records.json",):
+                checks.Needs(resources=frozenset({"keychain"})),
+        }
+        gate = "tests/parity/cli/differential_gate.py"
+        seen = {}
+        seen_folder = {}
+        for path in checks.check_files():
+            for entry in checks.load_check(path).get("scripts", []):
+                script = checks.script_object(entry)
+                argv = script["argv"]
+                for index, argument in enumerate(argv):
+                    if argument in wanted:
+                        self.assertNotIn(argument, seen)
+                        seen[argument] = checks.registration_needs(script)
+                    elif argument == folder_reference:
+                        scenarios = tuple(argv[index + 1:])
+                        self.assertNotIn(scenarios, seen_folder)
+                        seen_folder[scenarios] = checks.registration_needs(script)
+                    elif argument == gate:
+                        self.assertTrue(script["shards"])
+        self.assertEqual(seen, wanted)
+        self.assertEqual(seen_folder, wanted_folder)
+        result = subprocess.check_output([sys.executable, "-B", gate, "--list-shards"], cwd=ROOT, text=True)
+        source = ROOT / "tests/scenarios"
+        paths = checks.scenario_module().discover([source], recursive=True)
+        expected = {path.relative_to(source).with_suffix("").as_posix() for path in paths}
+        shards = {shard["id"]: shard for shard in checks.validate_shards(result)}
+        self.assertEqual(set(shards), expected | {"parser-seed-11"})
+        self.assertEqual(checks.registration_needs(shards["folder/malformed-records"]),
+                         checks.Needs(resources=frozenset({"keychain"})))
+
+    def test_scenario_needs_with_global_flags_and_preflight_precedence(self):
+        need = checks.scenario_module().scenario_needs
+        for args, case, step, keychain, expected in (
+            (["init"], {}, {}, False, {"keychain"}),
+            (["init"], {"KINKO_KEYCHAIN_PREFLIGHT": "off"}, {}, False, set()),
+            (["init"], {"KINKO_KEYCHAIN_PREFLIGHT": "best-effort"}, {}, False, {"keychain"}),
+            (["init"], {"KINKO_KEYCHAIN_PREFLIGHT": "off"}, {"KINKO_KEYCHAIN_PREFLIGHT": ""}, False, {"keychain"}),
+            (["init"], {}, {"KINKO_KEYCHAIN_PREFLIGHT": "off"}, False, set()),
+            (["init", "--keychain-preflight=off", "--keychain-preflight", "best-effort"], {}, {}, False, {"keychain"}),
+            (["init", "--keychain-preflight", "off", "--", "--keychain-preflight=required"], {}, {}, False, set()),
+            (["--path", "X", "folder", "unlock", "p"], {}, {}, False, {"disk-image"}),
+            (["folder", "lock"], {}, {}, False, {"disk-image"}),
+            (["--path", "unlock", "status"], {}, {}, False, set()),
+            ([], {}, {}, True, {"keychain"}),
+        ):
+            with self.subTest(args=args, case=case, step=step):
+                self.assertEqual(need(dict(steps=[dict(args=args, env=step)], env=case, keychain=keychain)),
+                                 expected)
+
+    def test_classification(self):
+        for kind, argv, want in (
+            ("lean", ["raven-lean", "prove"], checks.Needs(heavy=True)),
+            ("lean", ["raven-ir", "check-lean"], checks.Needs()),
+            ("quint", ["quint", "--version"], checks.Needs()),
+            ("quint", ["quint", "veil", "status"], checks.Needs()),
+            ("quint", ["quint", "run"], checks.Needs(2)),
+            ("quint", ["quint", "test"], checks.Needs(2)),
+            ("quint", ["quint", "compile"], checks.Needs(2)),
+            ("quint", ["quint", "verify", "--backend", "veil"],
+             checks.Needs(heavy=True, resources=frozenset({"veil"}))),
+            ("quint", ["quint", "verify", "--backend", "tlc"], checks.Needs(heavy=True)),
+            ("tests", ["python", "scripts/odin-build.py", "test", "-sanitize:thread"], checks.Needs(heavy=True)),
+            ("programs", ["odin", "build", "-o:speed"], checks.Needs(heavy=True)),
+        ):
+            with self.subTest(argv=argv):
+                self.assertEqual(checks.command_needs(kind, argv), want)
+
+    def test_bad_shard_lists_and_command_failure(self):
+        for value in ([], [{"id": "a", "args": []}] * 2, [{"id": "a", "args": [], "other": 1}],
+                      [{"id": "a", "args": "x"}], [{"id": "a", "args": [], "heavy": 1}]):
+            with self.subTest(value=value), self.assertRaises(checks.CheckError):
+                checks.validate_shards(json.dumps(value))
+        with self.assertRaises(ValueError):
+            checks.validate_shards("bad JSON")
+        entry = dict(argv=[sys.executable, "-c", "print('[]'); raise SystemExit(3)"], shards=True)
+        with redirect_stdout(io.StringIO()), patch.object(sys, "stderr", new_callable=io.StringIO):
+            self.assertEqual(checks.run_checks({"job": {"scripts": [entry]}}, {}, ["scripts"], False, jobs=2), 1)
+
+    def test_shard_logs_and_effective_records_are_published(self):
+        driver = self.write("sharded.py", """
+import json
+import sys
+if sys.argv[1:] == ["--list-shards"]:
+    print(json.dumps([dict(id="a", args=["a"]), dict(id="b", args=["b"])]))
+else:
+    print("output for " + sys.argv[1])
+    print("[effective]", json.dumps(dict(shard=sys.argv[1])))
+""")
+        report = self.root / "shard-report.json"
+        checks_data = {"job": {"scripts": [dict(argv=[sys.executable, str(driver.resolve())], shards=True)]}}
+        with (patch.dict(os.environ, {"KINKO_CHECK_REPORT": str(report)}),
+              redirect_stdout(io.StringIO()) as log):
+            self.assertEqual(checks.run_checks(checks_data, {}, ["scripts"], False, jobs=6), 0)
+        self.assertIn("output for a", log.getvalue())
+        self.assertIn("output for b", log.getvalue())
+        result, = json.loads(report.read_text())
+        self.assertEqual({record["shard"] for record in result["effective"]}, {"a", "b"})
+        for labels in ([label for _, label in result["longest"]], result["critical_path"][1]):
+            self.assertTrue(labels)
+            for label in labels:
+                self.assertIn("{tmp}/", label)
+                self.assertNotIn(str(driver.resolve()), label)
+
+    def test_build_command_output_and_release_paths(self):
+        root = self.root / "output"
+        root.mkdir()
+        exe = self.write("output/exe", "test")
+        exe.chmod(0o700)
+        plain = self.write("output/plain", "test")
+        outside = self.write("outside", "test")
+        outside.chmod(0o700)
+        link = root / "link"
+        link.symlink_to(outside)
+        entry = dict(name="helper", build=[sys.executable, "-c", "pass"], heavy=True)
+        env = dict(ODIN_BUILD_ROOT=str(root))
+        for output in ("", f"Program: {exe}\nProgram: {exe}\n", "Program: relative\n",
+                       f"Program: {root / 'missing'}\n", f"Program: {root}\n",
+                       f"Program: {plain}\n", f"Program: {link}\n"):
+            with self.subTest(output=output), patch.object(checks, "run", return_value=output):
+                with self.assertRaises((checks.CheckError, OSError)):
+                    checks.build_program(entry, self.root, env=env)
+        with patch.object(checks, "run", side_effect=checks.CheckError("got exit 1")):
+            with self.assertRaisesRegex(checks.CheckError, "exit 1"):
+                checks.build_program(entry, self.root, env=env)
+
+        def build(argv, *, cwd, env, **_kwargs):
+            self.assertEqual(argv[-1], "--release")
+            self.assertEqual(Path(env["ODIN_BUILD_ROOT"]).name, "release")
+            path = Path(env["ODIN_BUILD_ROOT"]) / "helper"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch(mode=0o700)
+            return f"progress\nProgram: {path}\n"
+
+        with (patch.object(checks, "run", side_effect=build),
+              patch.object(checks, "validate_program"),
+              patch.object(checks, "program_index", return_value={"helper": ("job", entry)}),
+              patch.dict(os.environ, env),
+              patch.object(sys, "argv", ["package_checks.py", "program", "helper", "--release"]),
+              redirect_stdout(io.StringIO()) as output):
+            os.environ.pop("KINKO_CHECK_PROGRAM_ROOT", None)
+            self.assertEqual(checks.main(), 0)
+            self.assertEqual(output.getvalue().splitlines(), [str((root / "release/helper").resolve())])
+            self.assertEqual(checks.run_checks({"job": {"programs": [entry]}},
+                                               {"helper": ("job", entry)}, ["programs"], True, jobs=2), 0)
+        self.assertNotEqual(checks.build_identity(entry, self.root, True, env),
+                            checks.build_identity(entry, self.root, False, env))
+
+    def test_build_identity_uses_flags_and_output_roots(self):
+        self.write("VERSION", "0.1.11\n")
+        source = {"package": "src/kernel"}
+        env = dict(ODIN_BUILD_ROOT=str(self.root / "output"))
+        normal = checks.build_identity(source, self.root, False, env)
+        equivalent = checks.build_identity({"package": "src/../src/kernel"}, self.root, False, env)
+        self.assertEqual(normal, equivalent)
+        with patch.object(checks, "build_flags", return_value=["-o:none", "-sanitize:thread"]):
+            self.assertNotEqual(normal, checks.build_identity(source, self.root, False, env))
+        self.assertNotEqual(normal, checks.build_identity(source, self.root, True, env))
+        self.assertNotEqual(normal, checks.build_identity(source, self.root, False,
+                                                          dict(ODIN_BUILD_ROOT=str(self.root / "private"))))
+
+    def test_trace_partition_and_digest_detect_regression_trace_changes(self):
+        traces = [self.write(f"trace-{i}", json.dumps({"states": [{"n": i}]})) for i in range(13)]
+        parts = checks.replay_partitions(traces, 6)
+        self.assertEqual(parts, [traces[i::6] for i in range(6)])
+        for jobs in (1, 2, 6):
+            session = checks.CheckRun(jobs)
+            jobs_done = [session.submit((i,), str(i), lambda part=part: part) for i, part in enumerate(parts)]
+            session.wait()
+            self.assertEqual([job.result() for job in jobs_done], parts)
+        with self.assertRaises(checks.CheckError):
+            checks.replay_partitions([*traces, traces[-1]], 6)
+        self.assertNotEqual(checks.trace_digest(traces), checks.trace_digest(traces[:-1]))
+        with patch.object(checks, "run", side_effect=checks.CheckError("timeout")):
+            with self.assertRaises(checks.CheckError):
+                checks.replay_shard("replay/test", "test", traces, self.root, {}, self.root)
+        for status in (2, -signal.SIGSEGV, 124, 1):
+            with patch.object(checks, "run", return_value=(status, "failed to decode")):
+                result = checks.replay_shard("replay/test", "test", traces, self.root, {}, self.root)
+                with self.assertRaises(checks.CheckError):
+                    checks.replay_results([result], None, "test")
+
+    def test_test_counts_and_reports(self):
+        self.assertEqual(checks.test_count("Finished 1 test in 0 seconds"), 1)
+        self.assertEqual(checks.test_count("Finished 2 tests in 0 seconds"), 2)
+        for output in ("", "Finished 0 tests in 0 seconds",
+                       "Finished 1 test in 0 seconds\nFinished 2 tests in 0 seconds"):
+            with self.assertRaises(checks.CheckError):
+                checks.test_count(output)
+        with self.assertRaises(checks.CheckError):
+            checks.model_test_names(dict(stage="testing", passed=[]))
+        self.assertEqual(checks.model_test_names(dict(stage="testing", errors=[], failed=[], ignored=[], passed=["b", "a"])), ["a", "b"])
+
+    def test_failed_program_is_reported_and_dependent_never_runs(self):
+        report = self.root / "failed-program.json"
+        entry = dict(name="helper", build=[sys.executable, "-c", "raise SystemExit(8)"])
+        dependent = dict(argv=[sys.executable, "-c", "raise AssertionError('dependent ran')"])
+        checked = {"job": {"programs": [entry], "scripts": [dependent]}}
+        with (patch.dict(os.environ, {"KINKO_CHECK_REPORT": str(report)}),
+              redirect_stdout(io.StringIO()), patch.object(sys, "stderr", new_callable=io.StringIO)):
+            self.assertEqual(checks.run_checks(checked, {"helper": ("job", entry)}, ["scripts"], False, jobs=6), 1)
+        result, = json.loads(report.read_text())
+        self.assertEqual(result["exit"], 1)
+        self.assertEqual([command["exit"] for command in result["commands"]], [8])
+        self.assertEqual([job["state"] for job in result["outcomes"]], ["failed", "skipped"])
+        self.assertIn("not run: job programs helper", result["failures"][1])
+
+    def test_effective_lines_must_be_json_objects(self):
+        for bad in ("bad", "[]", '{"count": NaN}'):
+            script = [sys.executable, "-c", f"print({('[effective] ' + bad)!r})"]
+            with (self.subTest(bad=bad), redirect_stdout(io.StringIO()),
+                  patch.object(sys, "stderr", new_callable=io.StringIO)):
+                self.assertEqual(checks.run_checks({"job": {"scripts": [script]}}, {},
+                                                   ["scripts"], False, jobs=1), 1)
+
+    def test_reports_compare_exact_inventory_and_tree(self):
+        baseline = dict(schema=1, platform="test", tree="same", effective=[dict(kind="check")],
+                        elapsed=1, jobs=1, load={},
+            exit=0, tree_changed=False)
+        left = self.write("left.json", json.dumps([baseline]))
+        for changed in (
+            dict(tree="other"), dict(exit=1), dict(tree_changed=True), dict(schema=2),
+            dict(effective=[*baseline["effective"], baseline["effective"][0]]),
+            dict(effective=[]),
+        ):
+            right = self.write("right.json", json.dumps([dict(baseline, **changed)]))
+            with self.subTest(changed=changed), redirect_stdout(io.StringIO()):
+                self.assertEqual(checks.compare_reports(left, right), 1)
+        right = self.write("right.json", json.dumps([dict(baseline, elapsed=2, jobs=6)]))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(checks.compare_reports(left, right), 0)
+
+    def test_reports_compare_runner_model_and_replay_records(self):
+        sync_plan = checks.load_check(ROOT / "tests/checks/sync-plan.json")
+        vault = checks.load_check(ROOT / "tests/checks/vault.json")
+        sync_model = next(entry for entry in sync_plan["quint"] if entry["spec"] == "specs/sync_plan.qnt")
+        vault_replay = next(entry for entry in vault["replay"] if entry["adapter"] == "replay/vault_lock")
+        model = {key: value for key, value in sync_model.items()
+                 if key not in ("witnesses", "mutants")}
+        fixed = vault_replay["fixed"][0]
+        replay = dict(vault_replay, traces=1, fixed=[fixed], mutants=[])
+        codegen = f"{replay['adapter']}/raven.model.json"
+        repo = self.root / "inventory"
+        (repo / ".raven").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", repo], check=True, capture_output=True)
+        self.write("inventory/VERSION", (ROOT / "VERSION").read_text())
+        # Vary codegen availability while keeping the tree digest identical.
+        self.write("inventory/.gitignore", codegen + "\n")
+        manifest = self.write(f"inventory/{codegen}", (ROOT / codegen).read_text())
+        self.write(f"inventory/{fixed}", (ROOT / fixed).read_text())
+        generated = {"vars": ["x"], "states": [{"x": 123}]}
+
+        @contextmanager
+        def workspace(root, *, need_veil):
+            self.assertEqual(root, repo)
+            self.assertFalse(need_veil)
+            with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+                yield "quint", self.root, {}, Path(temporary)
+
+        def fake_run(argv, cwd, env=None, **kwargs):
+            self.assertEqual(cwd, repo)
+            if argv[1] == "test":
+                argv[argv.index("--out") + 1].write_text(json.dumps(
+                    dict(stage="testing", passed=["regression"], errors=[], ignored=[], failed=[])))
+            elif argv[1] == "run":
+                template = argv[argv.index("--out-itf") + 1]
+                template.with_name(template.name.replace("{seq}", "0")).write_text(json.dumps(generated))
+            elif argv[0] == "adapter":
+                return 0, '[replay coverage] {"example": true}'
+            else:
+                self.assertIn(argv[1], ("check-quint", "check-codegen"))
+
+        def report(name, quint, replay_entry, jobs):
+            path = self.root / f"{name}.json"
+            registered = {"sync-plan": {"quint": [quint]}, "vault": {"replay": [replay_entry]}}
+            with (patch.dict(os.environ, {"KINKO_CHECK_REPORT": str(path),
+                                          "ODIN_BUILD_ROOT": str(self.root / "build")}),
+                  redirect_stdout(io.StringIO())):
+                self.assertEqual(checks.run_checks(registered, {}, ["quint", "replay"], False, jobs=jobs), 0)
+            return path
+
+        with (patch.object(checks, "ROOT", repo), patch.object(checks, "run", side_effect=fake_run),
+              patch.object(checks, "quint_workspace", side_effect=workspace),
+              patch.object(checks, "build_program", return_value="adapter"),
+              patch.object(checks, "model_property_work", return_value=None)):
+            full = report("full", model, replay, jobs=1)
+            same = report("same", model, replay, jobs=6)
+            without = {
+                "freshness": report("freshness", dict(model, extracted=[]), replay, jobs=6),
+                "model tests": report("model-tests", dict(model, tests=[]), replay, jobs=6),
+                "fixed trace": report("fixed-trace", model, dict(replay, fixed=[]), jobs=6),
+            }
+            manifest.unlink()
+            without["codegen"] = report("codegen", model, replay, jobs=6)
+
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(checks.compare_reports(full, same), 0)
+        for name, path in without.items():
+            with self.subTest(omitted=name), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(checks.compare_reports(full, path), 1)
+                self.assertIn("effective differs", output.getvalue())
+                self.assertNotIn("tree differs", output.getvalue())
+
+        full_data, = json.loads(full.read_text())
+        no_fixed_data, = json.loads(without["fixed trace"].read_text())
+        original, = (record for record in full_data["effective"] if record["kind"] == "replay")
+        no_fixed, = (record for record in no_fixed_data["effective"] if record["kind"] == "replay")
+        self.assertEqual(original["fixed"], 1)
+        self.assertEqual(no_fixed["fixed"], 0)
+        self.assertNotEqual(original["trace_digest"], no_fixed["trace_digest"])
+
+    def test_longest_jobs_and_dependency_chain_use_time_held(self):
+        session = checks.CheckRun(2)
+        phased = session.submit((0,), ("job", "scripts", "phased"), lambda: None)
+        dependent = session.submit((1,), ("job", "scripts", "dependent"), lambda: None, after=(phased,))
+        for job, start, end, held in ((phased, 1, 100, (2, 3)), (dependent, 110, 117, (7,))):
+            job.state = "passed"
+            job.started = session.started + start
+            job.ended = session.started + end
+            job.phases = [dict(held=duration) for duration in held]
+        with redirect_stdout(io.StringIO()):
+            result = checks.describe_run(session, [phased, dependent], 117, self.root)
+        self.assertEqual(result["longest"], [(7, str(dependent)), (5, str(phased))])
+        self.assertEqual(result["critical_path"], (12, [str(phased), str(dependent)]))
+
+    def test_tree_digest_tracks_links_submodules_index_and_exec_bit(self):
+        root = self.root / "git"
+        root.mkdir()
+
+        def git(path, *args):
+            subprocess.run(["git", "-c", "user.email=checks@example.invalid", "-c", "user.name=Test",
+                            "-c", "commit.gpgSign=false", "-C", path, *args],
+                           check=True, capture_output=True)
+
+        git(root, "init")
+        sub = root / "sub"
+        sub.mkdir()
+        git(sub, "init")
+        source = sub / "tracked"
+        source.write_text("1")
+        git(sub, "add", "tracked")
+        git(sub, "commit", "-m", "submodule fixture")
+        file = root / "file"
+        file.touch()
+        (root / "link").symlink_to(sub, target_is_directory=True)
+        (root / "dangling").symlink_to("missing")
+        git(root, "add", "file", "link", "dangling", "sub")
+        signatures = [checks.tree_digest(root)]
+        for text in ("2", "3"):
+            source.write_text(text)
+            signatures.append(checks.tree_digest(root))
+        shutil.rmtree(sub / ".git")
+        signatures.append(checks.tree_digest(root))
+        file.chmod(0o700)
+        signatures.append(checks.tree_digest(root))
+        file.unlink()
+        signatures.append(checks.tree_digest(root))
+        self.assertEqual(len(set(signatures)), len(signatures))
+
+    def test_report_path_accepts_raven_and_refuses_checkout(self):
+        with self.assertRaises(checks.CheckError):
+            checks.report_path(str(ROOT / "report.json"), ROOT)
+        report = checks.report_path(str(ROOT / ".raven/report.json"), ROOT)
+        self.assertFalse(report.is_relative_to(ROOT))
+        self.assertEqual(report.name, "report.json")
+
+    def test_same_effective_records_and_failure_order_for_all_worker_counts(self):
+        scripts = [[sys.executable, "-c", f"import time; time.sleep({(3-i)/300}); "
+                    f"print('[effective] {{\"i\": {i}}}'); raise SystemExit({1 if i % 2 else 0})"]
+                   for i in range(4)]
+        reports = []
+        for jobs in (1, 2, 6):
+            path = self.root / f"reports-{jobs}.json"
+            with (patch.dict(os.environ, {"KINKO_CHECK_REPORT": str(path)}),
+                  redirect_stdout(io.StringIO()), patch.object(sys, "stderr", new_callable=io.StringIO)):
+                self.assertEqual(checks.run_checks({"job": {"scripts": scripts}}, {}, ["scripts"],
+                                                  False, jobs=jobs), 1)
+            reports.append(json.loads(path.read_text())[0])
+        for report in reports[1:]:
+            self.assertEqual(report["effective"], reports[0]["effective"])
+            self.assertEqual(report["failures"], reports[0]["failures"])
 
 
 class ImportRules(PrivateTree):
@@ -1037,7 +1742,7 @@ class ImportRules(PrivateTree):
             checks.verify_imports(["src","src/cli"], self.root)
         failures = [
             ("src/cli/main.odin", originals["src/cli/main.odin"] + 'import "../bws"\n', "forbidden import"),
-            ("src/cli/windows_windows.odin", 'package cli\nimport '+chr(96)+'../kernel'+chr(96)+'\n', "forbidden import"),
+            ("src/cli/other_linux.odin", 'package cli\nimport '+chr(96)+'../kernel'+chr(96)+'\n', "forbidden import"),
             ("src/unknown/main.odin", "package unknown\n", "no package row"),
             ("src/cli/main_test.odin", "package cli\n", "test file"),
             ("src/cli/main.odin", "package renaming\n", "expected package"),

@@ -94,25 +94,23 @@ TestMergeSelectedBWSSyncStateResetDoesNotEraseOwnership :: proc(t: ^testing.T) {
 
 @(test)
 TestSyncStateEntryV2UnknownFieldRoundTrip :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		arena: virtual.Arena
-		a := arena_for(t, &arena)
-		defer virtual.arena_destroy(&arena)
-		c := context_for(&format.FORMAT, a)
-		base := baseline_for(c, "PORTABLE_KEY", "logical:work/project", "/fixture/old")
-		key := model.digest_text(&base.id)
-		raw := fmt.aprintf(`{{"format":2,"entries":{{%q:{{"local_path":"/fixture/old","logical_path":"work/project","profile":"p","future":{{ "spacing": [ 1, 2 ] }} }}}}}}`, key, allocator = a)
-		stored := opened(t, raw, a)
-		base.local_path = ""
-		text := saved(t, &stored, &model.Edit{changes = {record_change(base)}}, a)
-		out := opened(t, text, a)
-		entry := model.json_get(model.json_get(out.doc.root, "entries"), key)
-		testing.expect_value(t, model.json_get(entry, "future").raw, `{ "spacing": [ 1, 2 ] }`)
-		testing.expect_value(t, model.json_get(entry, "local_path").text, "/fixture/old")
-		state, err := format.read_state(&out, nil, a)
-		testing.expect_value(t, err.text, "")
-		if testing.expect_value(t, len(state.baselines), 1) do testing.expect_value(t, state.baselines[0].identity.path, base.identity.path)
-	}
+	arena: virtual.Arena
+	a := arena_for(t, &arena)
+	defer virtual.arena_destroy(&arena)
+	c := context_for(&format.FORMAT, a)
+	base := baseline_for(c, "PORTABLE_KEY", "logical:work/project", "/fixture/old")
+	key := model.digest_text(&base.id)
+	raw := fmt.aprintf(`{{"format":2,"entries":{{%q:{{"local_path":"/fixture/old","logical_path":"work/project","profile":"p","future":{{ "spacing": [ 1, 2 ] }} }}}}}}`, key, allocator = a)
+	stored := opened(t, raw, a)
+	base.local_path = ""
+	text := saved(t, &stored, &model.Edit{changes = {record_change(base)}}, a)
+	out := opened(t, text, a)
+	entry := model.json_get(model.json_get(out.doc.root, "entries"), key)
+	testing.expect_value(t, model.json_get(entry, "future").raw, `{ "spacing": [ 1, 2 ] }`)
+	testing.expect_value(t, model.json_get(entry, "local_path").text, "/fixture/old")
+	state, err := format.read_state(&out, nil, a)
+	testing.expect_value(t, err.text, "")
+	if testing.expect_value(t, len(state.baselines), 1) do testing.expect_value(t, state.baselines[0].identity.path, base.identity.path)
 }
 
 @(test)

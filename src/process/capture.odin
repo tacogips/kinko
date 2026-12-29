@@ -118,16 +118,10 @@ capture_result :: proc(c: ^Capture, backing: mem.Allocator) -> Result {
 }
 
 @(private)
-complete_status :: proc(c: ^Capture, exit: Exit, windows: bool) {
+complete_status :: proc(c: ^Capture, exit: Exit) {
 	c.result.code = 255 if exit.signal != 0 else exit.code
 	if c.result.failure != .None do return
-	text: string
-	err: mem.Allocator_Error
-	if windows {
-		text, err = exit_text(exit.code, true, c.allocator)
-	} else {
-		text, err = unix_status_text(exit, c.allocator)
-	}
+	text, err := unix_status_text(exit, c.allocator)
 	if err != nil {
 		c.result.failure = .Io
 		c.result.text = "out of memory"

@@ -1,0 +1,172 @@
+{
+  "id": "iroh-formats",
+  "check": [
+    "src/iroh/kernel",
+    "src/iroh/peers",
+    "src/iroh",
+    "src/peer"
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/iroh-formats",
+      "threads": 1,
+      "sanitize": [
+        "address",
+        "thread"
+      ]
+    },
+    {
+      "package": "tests/parity/peer",
+      "threads": 1,
+      "sanitize": [
+        "address",
+        "thread"
+      ]
+    }
+  ],
+  "lean": [
+    {
+      "kernel": "src/iroh/kernel",
+      "extracted": "proofs/extracted/IrohKernel.lean",
+      "proof": "proofs/IrohKernelProofs.lean",
+      "mutants": [
+        {
+          "find": "phase == .Waiting && same_device && same_send",
+          "replace": "phase == .Waiting && same_send",
+          "theorem": "stranger_is_refused"
+        },
+        {
+          "find": "phase == .Waiting && same_device && same_send",
+          "replace": "phase == .Waiting && same_device",
+          "theorem": "release_is_authorized"
+        },
+        {
+          "find": "vault != .Same",
+          "replace": "vault == .Failed",
+          "theorem": "release_is_authorized"
+        },
+        {
+          "find": "vault != .Same",
+          "replace": "vault != .Same && vault != .Failed",
+          "theorem": "release_is_authorized"
+        },
+        {
+          "find": "if d == .Release { return .Spent }",
+          "replace": "if d == .Release { return .Waiting }",
+          "theorem": "release_is_final"
+        },
+        {
+          "find": "if d == .Stop { return .Over }",
+          "replace": "if d == .Stop { return .Over }\n\tif d == .Refuse { return .Spent }",
+          "theorem": "refusal_changes_nothing"
+        },
+        {
+          "find": "return .Unclear",
+          "replace": "return .Nothing_Sent",
+          "theorem": "ending_is_honest"
+        },
+        {
+          "find": "need <= size && at <= size - need",
+          "replace": "at + need <= size",
+          "theorem": "fits_is_safe"
+        }
+      ]
+    }
+  ],
+  "quint": [
+    {
+      "spec": "specs/iroh_send.qnt",
+      "main": "iroh_send",
+      "invariant": "safe",
+      "step": "step",
+      "extracted": [
+        {
+          "kernel": "src/iroh/kernel",
+          "file": "specs/extracted/iroh_kernel.qnt"
+        }
+      ],
+      "tests": [
+        "iroh_send_regression"
+      ],
+      "witnesses": [
+        "never_delivered",
+        "never_after_refusal",
+        "never_unclear",
+        "never_stopped",
+        "never_relisted"
+      ],
+      "mutants": [
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "phase == .Waiting && same_device && same_send",
+          "replace": "phase == .Waiting && same_send",
+          "breaks": "only_the_device"
+        },
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "phase == .Waiting && same_device && same_send",
+          "replace": "phase == .Waiting && same_send",
+          "breaks": "refused_learn_nothing"
+        },
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "phase == .Waiting && same_device && same_send",
+          "replace": "phase == .Waiting && same_device",
+          "breaks": "only_the_device"
+        },
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "vault != .Same",
+          "replace": "vault == .Failed",
+          "breaks": "listed_and_shown"
+        },
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "vault != .Same",
+          "replace": "vault != .Same && vault != .Failed",
+          "breaks": "listed_and_shown"
+        },
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "if d == .Release { return .Spent }",
+          "replace": "if d == .Release { return .Waiting }",
+          "breaks": "once"
+        },
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "if d == .Stop { return .Over }",
+          "replace": "if d == .Stop { return .Over }\n\tif d == .Refuse { return .Spent }",
+          "breaks": "refusal_keeps_send"
+        },
+        {
+          "kernel": "src/iroh/kernel",
+          "find": "return .Unclear",
+          "replace": "return .Nothing_Sent",
+          "breaks": "honest"
+        }
+      ],
+      "definedness": {
+        "2dc5dca08213bb0872333ff492e7caf3e987456a795ef5da546206edb8b891a6": {
+          "operators": [
+            "imod"
+          ],
+          "argument": "The only partial operator is imod in wrap_modulo. Its only caller is wrap_u64, which passes the fixed positive modulus 18446744073709551616. The send model never calls fits."
+        }
+      }
+    }
+  ],
+  "scripts": [
+    {
+      "argv": [
+        "python",
+        "-B",
+        ".agents/odin-safety/check.py",
+        "--strict",
+        "src/iroh",
+        "src/peer",
+        "tests/parity/iroh-formats",
+        "tests/parity/peer"
+      ]
+    }
+  ]
+}

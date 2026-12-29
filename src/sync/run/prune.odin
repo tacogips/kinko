@@ -333,7 +333,7 @@ sync_prune :: proc(h: ^Host, o: Prune_Options) -> fault.Error {
 	defer close_snapshot(&s)
 	d, err := maintenance_snapshot(h, o.common, .Prune, false, &s)
 	if err.kind != .None do return err
-	p, open_err := maintenance_provider(h, o.common, &s, d)
+	p, open_err := maintenance_provider(h, o.common, &s, d, .Prune)
 	defer close_provider(&p)
 	if open_err.kind != .None do return open_err
 	batch, problem := p.list(p.data, a)

@@ -105,14 +105,6 @@
     }
   ],
   "scripts": [
-    [
-      "python",
-      "-B",
-      "tests/cli_differential.py",
-      "--seed",
-      "7",
-      "--cases",
-      "1800"
-    ]
+    {"argv": ["python", "-B", "tests/cli_differential.py", "--seed", "7", "--cases", "1800"], "slots": 2}
   ]
 }

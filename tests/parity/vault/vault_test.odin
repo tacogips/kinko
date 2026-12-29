@@ -154,9 +154,7 @@ TestWrite0600Atomically_ConcurrentWritersNeverCorruptFile :: proc(t: ^testing.T)
 	if testing.expect(t, ie == nil) {
 		defer os.file_info_delete(info, A())
 		testing.expect_value(t, info.size, i64(len(current)))
-		when ODIN_OS != .Windows {
-			testing.expect_value(t, info.mode & os.Permissions_All, os.Permissions{.Read_User, .Write_User})
-		}
+		testing.expect_value(t, info.mode & os.Permissions_All, os.Permissions{.Read_User, .Write_User})
 	}
 	names, ne := storage.list_dir(nil, root, A())
 	if expect_ok(t, ne) {

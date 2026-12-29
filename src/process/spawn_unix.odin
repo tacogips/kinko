@@ -119,6 +119,16 @@ spawn_unix :: proc(r: ^Request, actions: ^Spawn_Actions, pid: ^posix.pid_t, allo
 
 @(private)
 spawn_captured :: proc(_: rawptr, r: ^Request, child: ^Unix_Child, secret: mem.Allocator) -> posix.Errno {
+	return spawn_pipes(r, child, r.stdin != nil, true, secret)
+}
+
+@(private)
+spawn_piped :: proc(_: rawptr, r: ^Request, child: ^Unix_Child, secret: mem.Allocator) -> posix.Errno {
+	return spawn_pipes(r, child, true, false, secret)
+}
+
+@(private)
+spawn_pipes :: proc(r: ^Request, child: ^Unix_Child, input, errors: bool, secret: mem.Allocator) -> posix.Errno {
 	sync.lock(&spawn_mutex)
 	defer sync.unlock(&spawn_mutex)
 	in_, out, err := [2]posix.FD{-1, -1}, [2]posix.FD{-1, -1}, [2]posix.FD{-1, -1}
@@ -126,12 +136,16 @@ spawn_captured :: proc(_: rawptr, r: ^Request, child: ^Unix_Child, secret: mem.A
 	defer close_pipe(out)
 	defer close_pipe(err)
 	if code := make_pipe(&out); code != nil do return code
-	if code := make_pipe(&err); code != nil do return code
+	if errors {
+		if code := make_pipe(&err); code != nil do return code
+	} else {
+		if posix.fcntl(out[0], .SETFL, c.int(posix.O_NONBLOCK)) == -1 do return posix.errno()
+	}
 	actions: Spawn_Actions
 	if code := posix_spawn_file_actions_init(&actions); code != nil do return code
 	defer posix_spawn_file_actions_destroy(&actions)
 
-	if r.stdin != nil {
+	if input {
 		if code := make_pipe(&in_); code != nil do return code
 		if posix.fcntl(in_[1], .SETFL, c.int(posix.O_NONBLOCK)) == -1 do return posix.errno()
 		when ODIN_OS == .Darwin {
@@ -143,7 +157,11 @@ spawn_captured :: proc(_: rawptr, r: ^Request, child: ^Unix_Child, secret: mem.A
 		if code := posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", posix.O_RDONLY, {}); code != nil do return code
 	}
 	if code := posix_spawn_file_actions_adddup2(&actions, out[1], 1); code != nil do return code
-	if code := posix_spawn_file_actions_adddup2(&actions, err[1], 2); code != nil do return code
+	if errors {
+		if code := posix_spawn_file_actions_adddup2(&actions, err[1], 2); code != nil do return code
+	} else {
+		if code := posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", posix.O_WRONLY, {}); code != nil do return code
+	}
 	pid: posix.pid_t
 	if code := spawn_unix(r, &actions, &pid, secret); code != nil do return code
 	child^ = {pid, in_[1], out[0], err[0]}

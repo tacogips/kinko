@@ -1,0 +1,87 @@
+{
+  "id": "iroh-transfer",
+  "check": [
+    "src/iroh",
+    "tests/fixture/iroh_link",
+    "tests/parity/iroh-transfer",
+    "replay/iroh_send"
+  ],
+  "programs": [
+    {
+      "name": "iroh_send_replay",
+      "package": "replay/iroh_send"
+    }
+  ],
+  "tests": [
+    {
+      "package": "tests/parity/iroh-transfer",
+      "threads": 1,
+      "sanitize": [
+        "address",
+        "thread"
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "spec": "specs/iroh_send.qnt",
+      "main": "iroh_send",
+      "step": "step",
+      "invariant": "safe",
+      "adapter": "replay/iroh_send",
+      "coverage": "sharded",
+      "traces": 1000,
+      "steps": 15,
+      "seed": 42,
+      "fixed": [
+        "tests/regression/iroh_send.itf.json"
+      ],
+      "mutants": [
+        {
+          "file": "src/iroh/send.odin",
+          "find": "crypto.compare_constant_time(send_id[:], job.send_id[:])",
+          "replace": "crypto.compare_constant_time(send_id[:], send_id[:])"
+        },
+        {
+          "file": "src/iroh/send.odin",
+          "find": "\t\tif look == .Ask {\n\t\t\t// Reserve the diagnostic before committing. The payload may fail to allocate.\n\t\t\tunclear = provider.message(16, {\n\t\t\t\t\"The connection ended before \\\"\", job.peer.name,\n\t\t\t\t\"\\\" confirmed. It may have the secrets. Start a new send to try again.\",\n\t\t\t}, a)\n\t\t\tif unclear.kind == .Out_Of_Memory do return {err = fault.out_of_memory(), class = .Rejected}\n\t\t\tvault, err = offer.commit(offer.data, {&approval, approve_peer}, &items)\n\t\t}\n\t\tdecision := iroh_kernel.judge(phase, look, iroh_kernel.Vault(vault))\n\t\tphase = iroh_kernel.phase_after(phase, decision)\n\t\tswitch decision {\n\t\tcase .Refuse:\n\t\t\tend = write_answer(link.data, link.write, .Refuse, connection, wait_by)\n\t\t\tif end != .None do return wait_fault(end, job.peer.name, a)\n\t\t\tif !refused {\n\t\t\t\tapp.write_quiet(job.stderr, transmute([]byte)string(\"Refused a connection that is not for this send.\\n\"))\n\t\t\t\trefused = true\n\t\t\t}\n\t\tcase .Stop:\n\t\t\tif vault == .Revoked {\n\t\t\t\tfault.destroy(&err)\n\t\t\t\terr = provider.message(11, {\"\\\"\", job.peer.name, \"\\\" is no longer allowed. Nothing was sent.\"}, a)\n\t\t\t} else if err.kind == .None {\n\t\t\t\terr = fault.fixed(16, SEND_SETUP)\n\t\t\t}\n\t\t\treturn {err = err, class = .Rejected}\n\t\tcase .Release:\n\t\t\ttransfer_by := deadline_after(link, TRANSFER_TIME)\n\t\t\tnotice = fmt.bprintf(line[:], \"Sending to \\\"%s\\\". This send cannot be used again.\\n\", job.peer.name)\n\t\t\tapp.write_quiet(job.stderr, transmute([]byte)notice)\n\t\t\ttransfer := send_payload(link, offer, connection, items, buffer[:], transfer_by, &lock_returned, backing, a)\n\t\t\tswitch iroh_kernel.ending_of(phase, transfer == .Confirmed) {\n\t\t\tcase .Delivered: return {}\n\t\t\tcase .Nothing_Sent: return provider_fault(SEND_SETUP)\n\t\t\tcase .Unclear:\n\t\t\t\tproblem := provider.Fault{err = unclear, class = .Bad_Response}\n\t\t\t\tunclear = {}\n\t\t\t\treturn problem\n\t\t\t}\n\t\t}\n\t}\n}\n\n@(private)\ninvite :: proc(offer: ^provider.Offer, job: ^Send_Job, ready: []byte, a: mem.Allocator) -> fault.Error {\n\tticket, ok := decode_ready(ready, job.relay.mode == .Loopback)\n\tif !ok || (ticket.relay != \"\" && (job.relay.mode == .None || job.relay.mode == .Loopback)) {\n\t\treturn fault.fixed(16, HELPER_MISMATCH)\n\t}\n\tticket.sender = iroh_peers.public_id(job.key)\n\tticket.send_id = job.send_id\n\ttext, err := encode_ticket(&ticket, a)\n\tif err.kind != .None do return err\n\tdefer delete(text, a)\n\treturn offer.invite(offer.data, text)\n}\n\n@(private)\nwait_fault :: proc(end: Frame_End, name: string, a: mem.Allocator) -> provider.Fault {\n\tif end == .Timeout {\n\t\treturn {err = provider.message(16, {\"\\\"\", name, \"\\\" did not connect in time. Nothing was sent.\"}, a), class = .Rejected}\n\t}\n\treturn provider_fault(SEND_SETUP)\n}\n\n@(private)\nTransfer_End :: enum { Interrupted, Unconfirmed, Confirmed }\n\n@(private)\nsend_payload :: proc(link: ^Link, offer: ^provider.Offer, connection: u32, items: []provider.Mutation,\n                    buffer: []byte, transfer_by: i64, lock_returned: ^bool, backing, a: mem.Allocator) -> Transfer_End {\n\tpayload: secret.Secret\n\tsecret.init(&payload, backing)\n\tdefer secret.destroy(&payload)\n\tif err := encode_payload(items, &payload, a); err.kind != .None {\n\t\tfault.destroy(&err)\n\t\treturn .Interrupted\n\t}\n\tif end := write_answer(link.data, link.write, .Release, connection, min(transfer_by, deadline_after(link, FRAME_TIME))); end != .None {\n\t\treturn .Interrupted\n\t}",
+          "replace": "\t\tif look == .Ask {\n\t\t\twrite_answer(link.data, link.write, .Release, connection, wait_by)\n\t\t\t// Reserve the diagnostic before committing. The payload may fail to allocate.\n\t\t\tunclear = provider.message(16, {\n\t\t\t\t\"The connection ended before \\\"\", job.peer.name,\n\t\t\t\t\"\\\" confirmed. It may have the secrets. Start a new send to try again.\",\n\t\t\t}, a)\n\t\t\tif unclear.kind == .Out_Of_Memory do return {err = fault.out_of_memory(), class = .Rejected}\n\t\t\tvault, err = offer.commit(offer.data, {&approval, approve_peer}, &items)\n\t\t}\n\t\tdecision := iroh_kernel.judge(phase, look, iroh_kernel.Vault(vault))\n\t\tphase = iroh_kernel.phase_after(phase, decision)\n\t\tswitch decision {\n\t\tcase .Refuse:\n\t\t\tend = write_answer(link.data, link.write, .Refuse, connection, wait_by)\n\t\t\tif end != .None do return wait_fault(end, job.peer.name, a)\n\t\t\tif !refused {\n\t\t\t\tapp.write_quiet(job.stderr, transmute([]byte)string(\"Refused a connection that is not for this send.\\n\"))\n\t\t\t\trefused = true\n\t\t\t}\n\t\tcase .Stop:\n\t\t\tif vault == .Revoked {\n\t\t\t\tfault.destroy(&err)\n\t\t\t\terr = provider.message(11, {\"\\\"\", job.peer.name, \"\\\" is no longer allowed. Nothing was sent.\"}, a)\n\t\t\t} else if err.kind == .None {\n\t\t\t\terr = fault.fixed(16, SEND_SETUP)\n\t\t\t}\n\t\t\treturn {err = err, class = .Rejected}\n\t\tcase .Release:\n\t\t\ttransfer_by := deadline_after(link, TRANSFER_TIME)\n\t\t\tnotice = fmt.bprintf(line[:], \"Sending to \\\"%s\\\". This send cannot be used again.\\n\", job.peer.name)\n\t\t\tapp.write_quiet(job.stderr, transmute([]byte)notice)\n\t\t\ttransfer := send_payload(link, offer, items, buffer[:], transfer_by, &lock_returned, backing, a)\n\t\t\tswitch iroh_kernel.ending_of(phase, transfer == .Confirmed) {\n\t\t\tcase .Delivered: return {}\n\t\t\tcase .Nothing_Sent: return provider_fault(SEND_SETUP)\n\t\t\tcase .Unclear:\n\t\t\t\tproblem := provider.Fault{err = unclear, class = .Bad_Response}\n\t\t\t\tunclear = {}\n\t\t\t\treturn problem\n\t\t\t}\n\t\t}\n\t}\n}\n\n@(private)\ninvite :: proc(offer: ^provider.Offer, job: ^Send_Job, ready: []byte, a: mem.Allocator) -> fault.Error {\n\tticket, ok := decode_ready(ready, job.relay.mode == .Loopback)\n\tif !ok || (ticket.relay != \"\" && (job.relay.mode == .None || job.relay.mode == .Loopback)) {\n\t\treturn fault.fixed(16, HELPER_MISMATCH)\n\t}\n\tticket.sender = iroh_peers.public_id(job.key)\n\tticket.send_id = job.send_id\n\ttext, err := encode_ticket(&ticket, a)\n\tif err.kind != .None do return err\n\tdefer delete(text, a)\n\treturn offer.invite(offer.data, text)\n}\n\n@(private)\nwait_fault :: proc(end: Frame_End, name: string, a: mem.Allocator) -> provider.Fault {\n\tif end == .Timeout {\n\t\treturn {err = provider.message(16, {\"\\\"\", name, \"\\\" did not connect in time. Nothing was sent.\"}, a), class = .Rejected}\n\t}\n\treturn provider_fault(SEND_SETUP)\n}\n\n@(private)\nTransfer_End :: enum { Interrupted, Unconfirmed, Confirmed }\n\n@(private)\nsend_payload :: proc(link: ^Link, offer: ^provider.Offer, items: []provider.Mutation,\n                    buffer: []byte, transfer_by: i64, lock_returned: ^bool, backing, a: mem.Allocator) -> Transfer_End {\n\tpayload: secret.Secret\n\tsecret.init(&payload, backing)\n\tdefer secret.destroy(&payload)\n\tif err := encode_payload(items, &payload, a); err.kind != .None {\n\t\tfault.destroy(&err)\n\t\treturn .Interrupted\n\t}"
+        },
+        {
+          "file": "src/iroh/send.odin",
+          "find": "\t\tphase = iroh_kernel.phase_after(phase, decision)\n\t\tswitch decision {\n\t\tcase .Refuse:\n\t\t\tend = write_answer(link.data, link.write, .Refuse, connection, wait_by)\n\t\t\tif end != .None do return wait_fault(end, job.peer.name, a)\n\t\t\tif !refused {\n\t\t\t\tapp.write_quiet(job.stderr, transmute([]byte)string(\"Refused a connection that is not for this send.\\n\"))\n\t\t\t\trefused = true\n\t\t\t}\n\t\tcase .Stop:\n\t\t\tif vault == .Revoked {\n\t\t\t\tfault.destroy(&err)\n\t\t\t\terr = provider.message(11, {\"\\\"\", job.peer.name, \"\\\" is no longer allowed. Nothing was sent.\"}, a)\n\t\t\t} else if err.kind == .None {\n\t\t\t\terr = fault.fixed(16, SEND_SETUP)\n\t\t\t}\n\t\t\treturn {err = err, class = .Rejected}\n\t\tcase .Release:\n\t\t\ttransfer_by := deadline_after(link, TRANSFER_TIME)\n\t\t\tnotice = fmt.bprintf(line[:], \"Sending to \\\"%s\\\". This send cannot be used again.\\n\", job.peer.name)\n\t\t\tapp.write_quiet(job.stderr, transmute([]byte)notice)\n\t\t\ttransfer := send_payload(link, offer, connection, items, buffer[:], transfer_by, &lock_returned, backing, a)",
+          "replace": "\t\tif decision != .Release do phase = iroh_kernel.phase_after(phase, decision)\n\t\tswitch decision {\n\t\tcase .Refuse:\n\t\t\tend = write_answer(link.data, link.write, .Refuse, connection, wait_by)\n\t\t\tif end != .None do return wait_fault(end, job.peer.name, a)\n\t\t\tif !refused {\n\t\t\t\tapp.write_quiet(job.stderr, transmute([]byte)string(\"Refused a connection that is not for this send.\\n\"))\n\t\t\t\trefused = true\n\t\t\t}\n\t\tcase .Stop:\n\t\t\tif vault == .Revoked {\n\t\t\t\tfault.destroy(&err)\n\t\t\t\terr = provider.message(11, {\"\\\"\", job.peer.name, \"\\\" is no longer allowed. Nothing was sent.\"}, a)\n\t\t\t} else if err.kind == .None {\n\t\t\t\terr = fault.fixed(16, SEND_SETUP)\n\t\t\t}\n\t\t\treturn {err = err, class = .Rejected}\n\t\tcase .Release:\n\t\t\ttransfer_by := deadline_after(link, TRANSFER_TIME)\n\t\t\tnotice = fmt.bprintf(line[:], \"Sending to \\\"%s\\\". This send cannot be used again.\\n\", job.peer.name)\n\t\t\tapp.write_quiet(job.stderr, transmute([]byte)notice)\n\t\t\ttransfer := send_payload(link, offer, connection, items, buffer[:], transfer_by, &lock_returned, backing, a)\n\t\t\tif transfer != .Interrupted do phase = iroh_kernel.phase_after(phase, decision)"
+        },
+        {
+          "file": "src/iroh/send.odin",
+          "find": "\tend := write_frame(link.data, link.write, .Send_Content, bytes[:first], min(transfer_by, deadline_after(link, FRAME_TIME)))\n\toffer.done(offer.data)\n\tlock_returned^ = true",
+          "replace": "\toffer.done(offer.data)\n\tlock_returned^ = true\n\tend := write_frame(link.data, link.write, .Send_Content, bytes[:first], min(transfer_by, deadline_after(link, FRAME_TIME)))"
+        },
+        {
+          "file": "src/iroh/open.odin",
+          "find": "listed && crypto.compare_constant_time(peer.id[:], x.peer.id[:]) == 1",
+          "replace": "listed"
+        },
+        {
+          "file": "src/sync/run/batch_send.odin",
+          "find": "fresh.same_plan = plan.digest == x.digest",
+          "replace": "fresh.same_plan = true"
+        }
+      ]
+    }
+  ],
+  "scripts": [
+    {
+      "argv": [
+        "python",
+        "-B",
+        ".agents/odin-safety/check.py",
+        "--strict",
+        "src/iroh",
+        "tests/fixture/iroh_link",
+        "tests/parity/iroh-transfer",
+        "replay/iroh_send"
+      ]
+    }
+  ]
+}

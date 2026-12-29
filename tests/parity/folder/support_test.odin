@@ -77,30 +77,22 @@ set_config :: proc(t: ^testing.T, w: ^folders.Workspace, raw: string) {
 }
 
 mode :: proc(t: ^testing.T, path: string, want: os.Permissions) {
-	when ODIN_OS != .Windows {
-		info, err := os.stat(path, A())
-		if testing.expect(t, err == nil) {
-			defer os.file_info_delete(info, A())
-			testing.expect_value(t, info.mode, want)
-		}
+	info, err := os.stat(path, A())
+	if testing.expect(t, err == nil) {
+		defer os.file_info_delete(info, A())
+		testing.expect_value(t, info.mode, want)
 	}
 }
 
 symlink :: proc(t: ^testing.T, target, link: string) -> bool {
 	e := os.symlink(target, link)
-	when ODIN_OS == .Windows {
-		if e != nil {
-			skip_case("creating Windows symlinks requires Developer Mode or the appropriate privilege")
-			return false
-		}
-	}
 	return testing.expectf(t, e == nil, "%v", e)
 }
 
 skip_case :: proc(reason: string) { log.info("Skipped folder test", reason) }
 
 make_read_only :: proc(t: ^testing.T, path: string) {
-	when ODIN_OS != .Windows do testing.expect(t, os.chmod(path, {.Read_User}) == nil)
+	testing.expect(t, os.chmod(path, {.Read_User}) == nil)
 }
 
 expect_exact_error :: proc(t: ^testing.T, e: fault.Error, text: string) {

@@ -36,25 +36,17 @@ check_vectors :: proc() -> bool {
 	   !compare_table("Linux", gostd.LINUX_ERRORS[:], linux[:]) {
 		return false
 	}
-	when ODIN_OS == .Windows {
-		return check_errno(2, "The system cannot find the file specified.") &&
-		       check_errno(3, "The system cannot find the path specified.") &&
-		       check_errno(183, "Cannot create a file when that file already exists.") &&
-		       check_errno(267, "The directory name is invalid.") &&
-		       check_errno(-1, "winapi error #-1")
-	} else {
-		vectors := darwin[:] when ODIN_OS == .Darwin else linux[:]
-		when ODIN_ARCH != .arm64 do vectors = vectors[:len(vectors)-1]
-		for code in -1..<len(vectors)+2 {
-			if code >= 0 && code < len(vectors) && vectors[code] != "" {
-				if !check_errno(i32(code), vectors[code]) do return false
-			} else {
-				fallback: [32]byte
-				if !check_errno(i32(code), fmt.bprintf(fallback[:], "errno %d", code)) do return false
-			}
+	vectors := darwin[:] when ODIN_OS == .Darwin else linux[:]
+	when ODIN_ARCH != .arm64 do vectors = vectors[:len(vectors)-1]
+	for code in -1..<len(vectors)+2 {
+		if code >= 0 && code < len(vectors) && vectors[code] != "" {
+			if !check_errno(i32(code), vectors[code]) do return false
+		} else {
+			fallback: [32]byte
+			if !check_errno(i32(code), fmt.bprintf(fallback[:], "errno %d", code)) do return false
 		}
-		return check_errno(min(i32), "errno -2147483648") && check_errno(max(i32), "errno 2147483647")
 	}
+	return check_errno(min(i32), "errno -2147483648") && check_errno(max(i32), "errno 2147483647")
 }
 
 check_error :: proc(error: fault.Error, kind: fault.Kind, op, path, reason: string) -> bool {
@@ -74,44 +66,47 @@ check_storage :: proc(dir: string) -> bool {
 	missing, missing_err := storage.join_path(dir, "missing", a)
 	if missing_err != nil do return false
 	_, not_found := storage.stat(&sys, missing, a)
-	missing_text := "The system cannot find the file specified." when ODIN_OS == .Windows else "no such file or directory"
+	missing_text := "no such file or directory"
 	if !check_error(not_found, .Not_Exist, "stat", missing, missing_text) do return false
 
 	already_exists := storage.make_dir(&sys, dir, a)
-	exists_text := "Cannot create a file when that file already exists." when ODIN_OS == .Windows else "file exists"
+	exists_text := "file exists"
 	if !check_error(already_exists, .Exist, "mkdir", dir, exists_text) do return false
 
-	when ODIN_OS != .Windows {
-		file, file_err := storage.join_path(dir, "file", a)
-		if file_err != nil do return false
-		if err := os.write_entire_file(file, "fixture"); err != nil {
-			fmt.eprintf("create fixture: %v\n", err)
-			return false
-		}
-		child, child_err := storage.join_path(file, "child", a)
-		if child_err != nil do return false
-		_, not_dir := storage.stat(&sys, child, a)
-		if !check_error(not_dir, .Path_Failed, "stat", child, "not a directory") do return false
-
-		loop, loop_err := storage.join_path(dir, "loop", a)
-		if loop_err != nil do return false
-		if err := os.symlink("loop", loop); err != nil {
-			fmt.eprintf("create symlink loop: %v\n", err)
-			return false
-		}
-		_, links := storage.stat(&sys, loop, a)
-		if !check_error(links, .Path_Failed, "stat", loop, "too many levels of symbolic links") do return false
+	file, file_err := storage.join_path(dir, "file", a)
+	if file_err != nil do return false
+	if err := os.write_entire_file(file, "fixture"); err != nil {
+		fmt.eprintf("create fixture: %v\n", err)
+		return false
 	}
+	child, child_err := storage.join_path(file, "child", a)
+	if child_err != nil do return false
+	_, not_dir := storage.stat(&sys, child, a)
+	if !check_error(not_dir, .Path_Failed, "stat", child, "not a directory") do return false
+
+	loop, loop_err := storage.join_path(dir, "loop", a)
+	if loop_err != nil do return false
+	if err := os.symlink("loop", loop); err != nil {
+		fmt.eprintf("create symlink loop: %v\n", err)
+		return false
+	}
+	_, links := storage.stat(&sys, loop, a)
+	if !check_error(links, .Path_Failed, "stat", loop, "too many levels of symbolic links") do return false
 	return true
 }
 
 run :: proc() -> int {
-	if len(os.args) == 2 && os.args[1] == "version" {
+	args := os.args[1:]
+	if len(args) == 5 && args[0] == "--kinko-dir" && args[1] != "" &&
+	   args[2] == "--config" && args[3] != "" {
+		args = args[4:]
+	}
+	if len(args) == 1 && args[0] == "version" {
 		fmt.println(#config(KINKO_VERSION, "dev"))
 		return 0
 	}
-	if len(os.args) != 1 {
-		fmt.eprintln("usage: errno_vectors [version]")
+	if len(args) != 0 {
+		fmt.eprintln("usage: errno_vectors [--kinko-dir DIR --config FILE] [version]")
 		return 2
 	}
 	if !check_vectors() do return 1

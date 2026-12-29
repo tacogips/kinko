@@ -1,0 +1,3 @@
+src/app/test.odin
+#+build darwin, linux
+foreign import libc "system:c"

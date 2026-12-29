@@ -58,7 +58,7 @@ def main():
             print(f"{mode} peak RSS {rss[mode]:.2f} MiB", flush=True)
         overhead = rss["combined"] - rss["decode"]
         print(f"combined minus direct decode {overhead:.2f} MiB", flush=True)
-        for name in ("unique", "inherited", "folded"):
+        for name in ("unique", "inherited"):
             small = timings[name, 5_000]
             large = timings[name, 10_000]
             if large >= 5 or large >= 3 * small:

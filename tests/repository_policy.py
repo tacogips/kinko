@@ -1,12 +1,14 @@
 """Check Odin source, active workflows, provider neutrality, and machine-specific data."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import socket
 import subprocess
 import sys
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from odin_paths import _root as odin_build_root
@@ -16,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED = {".git", ".raven", ".riela", "tmp", "vendor"}
 STREAM_CALL = re.compile(r'\b(?:os\s*\.\s*to_(?:stream|reader|writer)|fmt\s*\.\s*(?:e|f)?print\w*)\b')
 SDK = re.compile(r"(?:bitwarden/sdk-go|(?:bitwarden|bws)[_-]?sdk|sdk[_-]?(?:bitwarden|bws))", re.I)
-VENDOR_WORDS = re.compile(r"bws|bitwarden|organization|project_id", re.I)
+VENDOR_WORDS = re.compile(r"bws|bitwarden|organization|project_id|iroh", re.I)
+IROH_WORD = re.compile(r"iroh", re.I)
 STRING = re.compile(r'"(?:\\.|[^"\\])*"|\x60[^\x60]*\x60|\x27(?:\\.|[^\x27\\])*\x27')
 USER_PATH = re.compile(
     rb"(?<![\w/])(?:/(?:home|Users)/|[A-Za-z]:/Users/)([\w.~-]+)", re.I
@@ -36,16 +39,88 @@ ACTIVE_WORKFLOWS = {
 ACTIVE_GUIDES = (".agents/skills/", ".agents/agents/", ".codex/skills/")
 GO_WORKFLOW = re.compile(r"\bgo[ \t]+(?:build|test|run|install|vet)\b|\bcmd/kinko\b|^\s*```go\s*$", re.I)
 
+MODEL_COMMAND = re.compile(r"\braven-quint[ \t]+verify\b|--backend[ =](?:tlc|apalache)\b", re.I)
+MIGRATION_SPECS = "design-docs/specs/design-odin-*.md"
+DELIVERY_SPEC = "design-docs/specs/design-odin-cli-delivery.md"
+PLATFORM_NAME = re.compile(r"(?:^|/|_)windows(?:_[a-z0-9]+)?\.odin$", re.I)
+PLATFORM_CODE = re.compile(
+    r'\.Windows\b|\bcore:sys/windows\b|^\s*#\+build\b[^\n]*\bwindows\b', re.M
+)
+RUST_ROOT = "helper/kinko-iroh/"
+CARGO_FILES = {"Cargo.toml", "Cargo.lock"}
 
-def odin_files(root):
+
+def source_files(root):
     for directory, subdirs, files in os.walk(root, followlinks=False):
         subdirs[:] = sorted(name for name in subdirs if name not in EXCLUDED)
         for name in sorted(files):
             path = Path(directory) / name
             if path.suffix == ".go" or name in {"go.mod", "go.sum"}:
                 yield path, None
-            elif path.suffix == ".odin":
+            elif path.suffix in {".odin", ".rs"} or name in CARGO_FILES:
                 yield path, path.read_text(encoding="utf-8")
+
+
+def platform_findings(name, source):
+    if not name.startswith(("src/", "replay/", "tests/")) or not name.endswith(".odin"):
+        return
+    if (PLATFORM_NAME.search(name) or PLATFORM_CODE.search(strip_comments(source))
+            or any(foreign and re.fullmatch(r"system:.*\.lib", path, re.I)
+                   for _, path, foreign in odin_imports(source))):
+        yield f"{name}: Windows application code is not supported"
+
+
+def rust_source_findings(name, source):
+    path = Path(name)
+    if path.suffix != ".rs" and path.name not in CARGO_FILES:
+        return
+    if not name.startswith(RUST_ROOT):
+        yield f"{name}: Rust and Cargo files belong below {RUST_ROOT}"
+    if path.suffix == ".rs" and len(source.splitlines()) > 1000:
+        yield f"{name}: Rust source exceeds 1000 lines"
+
+
+def toml_strings(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield key
+            yield from toml_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from toml_strings(child)
+    elif isinstance(value, str):
+        yield value
+
+
+def cargo_findings(name, source):
+    if Path(name).name not in CARGO_FILES:
+        return
+    try:
+        cargo = tomllib.loads(source)
+    except tomllib.TOMLDecodeError:
+        yield f"{name}: invalid Cargo TOML"
+        return
+    for value in toml_strings(cargo):
+        if SDK.search(value) or "bitwarden" in value.lower() or value.lower() == "bws":
+            yield f"{name}: unapproved Bitwarden SDK dependency"
+            return
+
+
+def rust_version_findings(mise, toolchain):
+    if mise is None or toolchain is None:
+        return
+    try:
+        tools = tomllib.loads(mise).get("tools", {})
+        rust = tools.get("rust")
+        expected = rust.get("version") if isinstance(rust, dict) else rust
+        actual = tomllib.loads(toolchain).get("toolchain", {}).get("channel")
+    except (AttributeError, tomllib.TOMLDecodeError):
+        yield "cannot read the Rust version in mise.toml or rust-toolchain.toml"
+        return
+    if rust is None:
+        return
+    if not isinstance(expected, str) or actual != expected:
+        yield "Rust versions in mise.toml and rust-toolchain.toml must match"
 
 
 def stream_findings(source):
@@ -58,22 +133,25 @@ def stream_findings(source):
 
 
 def sync_findings(path, source):
-    if path == "src/sync/model/json.odin":
-        return
+    terms = IROH_WORD if path == "src/sync/model/json.odin" else VENDOR_WORDS
     if path in {"src/sync/selector.odin", "src/sync/run/collect.odin"}:
         source = re.sub(r"\bKINKO_BWS_ACCESS_TOKEN\b", "", source)
-    for match in VENDOR_WORDS.finditer(source):
+    for match in terms.finditer(source):
         yield f"provider-specific text {match[0]}"
 
 
 def workflow_findings(path, source):
-    if path not in ACTIVE_WORKFLOWS and not (
+    active = path in ACTIVE_WORKFLOWS or (
         path.startswith(ACTIVE_GUIDES) and Path(path).suffix in {".md", ".yaml", ".yml"}
-    ):
+    )
+    check_model = path != DELIVERY_SPEC and (active or Path(path).match(MIGRATION_SPECS))
+    if not active and not check_model:
         return
     for number, line in enumerate(source.splitlines(), 1):
-        if match := GO_WORKFLOW.search(line):
+        if active and (match := GO_WORKFLOW.search(line)):
             yield f"line {number}: obsolete Go workflow reference {match[0]!r}"
+        if check_model and (match := MODEL_COMMAND.search(line)):
+            yield f"line {number}: obsolete model command {match[0]!r}"
 
 
 def active_workflow_findings(root):
@@ -81,6 +159,7 @@ def active_workflow_findings(root):
     for directory in ACTIVE_GUIDES:
         paths.update(path for path in (root / directory).rglob("*")
                      if path.suffix in {".md", ".yaml", ".yml"})
+    paths.update(root.glob(MIGRATION_SPECS))
     for path in sorted(paths):
         if path.is_file():
             name = path.relative_to(root).as_posix()
@@ -183,11 +262,16 @@ def machine_data_findings(root):
 
 
 def findings(root):
-    for path, source in odin_files(root):
+    for path, source in source_files(root):
         name = path.relative_to(root).as_posix()
         if source is None:
             yield f"{name}: Go source and module files are forbidden"
             continue
+        if path.suffix != ".odin":
+            yield from rust_source_findings(name, source)
+            yield from cargo_findings(name, source)
+            continue
+        yield from platform_findings(name, source)
         if len(source.splitlines()) > 1000:
             yield f"{name}: Odin source exceeds 1000 lines"
         for _, path, _ in odin_imports(source):
@@ -199,6 +283,11 @@ def findings(root):
         if name.startswith("src/sync/"):
             for problem in sync_findings(name, source):
                 yield f"{name}: {problem}"
+    mise, toolchain = root / "mise.toml", root / RUST_ROOT / "rust-toolchain.toml"
+    yield from rust_version_findings(
+        mise.read_text(encoding="utf-8") if mise.is_file() else None,
+        toolchain.read_text(encoding="utf-8") if toolchain.is_file() else None,
+    )
     yield from slap_findings(root / "slap")
     yield from active_workflow_findings(root)
     yield from machine_data_findings(root)
@@ -207,7 +296,9 @@ def findings(root):
 def self_test():
     cases = ROOT / "tests/policy_cases"
     for group, function in (("stream", lambda n, s: stream_findings(s)), ("sync", sync_findings),
-                            ("workflow", workflow_findings)):
+                            ("workflow", workflow_findings), ("platform", platform_findings),
+                            ("rust", rust_source_findings), ("cargo", cargo_findings),
+                            ("rust_version", lambda _, s: rust_version_findings(*json.loads(s)))):
         for path in sorted((cases / group).glob("*.txt")):
             lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
             expected = path.name.startswith("bad_")

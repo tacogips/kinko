@@ -84,7 +84,7 @@ wrap_path :: proc(err: Error, prefix, path: string, a: mem.Allocator) -> Error {
 	return fault.wrap(err, label, a)
 }
 
-PATH_SEPARATOR :: "\\" when ODIN_OS == .Windows else "/"
+PATH_SEPARATOR :: "/"
 
 join_path :: proc(dir, name: string, a: mem.Allocator) -> (path: string, err: mem.Allocator_Error) {
 	if dir == "" do return gostd.clean_path(name, a)

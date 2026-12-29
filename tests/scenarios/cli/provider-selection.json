@@ -9,7 +9,7 @@
     {"by": "a", "args": ["sync", "push", "--dry-run"], "stdin": "cli-selection-fixture-password\n", "exit": 11,
       "differs": [{
         "reason": "bws 1",
-        "stderr": "Re-enter password: No sync provider selected. Use --provider or set sync.provider; choices: bws.\n"
+        "stderr": "Re-enter password: No sync provider selected. Use --provider or set sync.provider; choices: bws, iroh.\n"
       }]},
     {"by": "b", "args": ["sync", "status", "--online"], "stdin": "cli-selection-fixture-password\n", "exit": 11,
       "differs": [{

@@ -1,0 +1,3 @@
+tests/parity/test.odin
+#+build !windows
+package test

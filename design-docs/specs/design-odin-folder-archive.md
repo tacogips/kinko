@@ -12,6 +12,16 @@ It covers matrix rows C44-C52, F15-F23, G04, G21-G27, G36-G38 and suites T03, T1
 
 Everything on disk stays interchangeable with Go: folder records, storage directories, image secrets, lock files and archives. The port differs from Go only where the table [Deviations from Go](#deviations-from-go) says so. Five of those entries (V1, V2, V3, V5, V7) fix defects that were reproduced with the Go oracle.
 
+Both packages exist and are in use. The second iteration changes three things:
+
+| Audit item | Change | Sections |
+|---|---|---|
+| A4 | `backup` reads each source once, into one buffer of its exact size | [Reading a source](#reading-a-source), [Sized read](#sized-read), V20 |
+| A5 | Errors of a malformed `folders.v1` equal Go's byte for byte, including invalid times | [Decoding errors](#decoding-errors), V13 |
+| A7 | The cleanup rules in this document agree with V12 and V19 and with the code | [Project .gitignore](#project-gitignore-f19), [Folder handlers](#folder-handlers-c45-c50), [Regression evidence](#regression-evidence) |
+
+kinko supports macOS and Linux only. The [platform cleanup](design-odin-platform-cleanup.md) removes the Windows code first; no rule for Windows remains here except V9, which concerns old archives.
+
 ### Terms
 
 - **Record**: the registration of one folder, stored in the encrypted configuration.
@@ -27,9 +37,9 @@ Everything on disk stays interchangeable with Go: folder records, storage direct
 
 | Package | Files | Imports from this repository |
 |---|---|---|
-| `src/folder` | `records.odin`, `storage.odin`, `gitignore.odin`, `lifecycle.odin`, `backend.odin`, `unsupported.odin`, `hdiutil_darwin.odin`, `plist.odin`, `owner_exit_posix.odin`, `owner_exit_other.odin` | `app`, `fault`, `gostd`, `secret`, `storage`, `vault`, `session`, `input`, `process` |
+| `src/folder` | `records.odin`, `record_time.odin` (new), `storage.odin`, `gitignore.odin`, `lifecycle.odin`, `hold.odin`, `query.odin`, `backend.odin`, `unsupported.odin`, `hdiutil_darwin.odin`, `plist.odin`, `owner_exit_posix.odin` | `app`, `fault`, `gostd`, `secret`, `storage`, `vault`, `session`, `input`, `process` |
 | `src/archive/kernel` | `kernel.odin` | none, extracted to Lean |
-| `src/archive` | `zip.odin`, `manifest.odin`, `backup.odin`, `restore.odin` | `archive/kernel`, `app`, `fault`, `gostd`, `secret`, `storage`, `vault`, `input` |
+| `src/archive` | `archive.odin`, `zip.odin`, `zip_crypto.odin`, `zip_write.odin`, `manifest.odin`, `backup.odin`, `restore.odin` | `archive/kernel`, `app`, `fault`, `gostd`, `secret`, `storage`, `vault`, `input` |
 
 - `folder` never imports `admin`, `archive`, `cli` or slap. `admin` does not import `folder` either: `src/cli` connects the [mount guard](#mount-guard-for-other-areas) to `admin.Host.mounts`.
 - `archive` never imports `folder`, `session`, `admin`, `cli` or slap. Backup and restore work on a locked vault and need no session.
@@ -37,8 +47,8 @@ Everything on disk stays interchangeable with Go: folder records, storage direct
 
 | Go file | Odin file |
 |---|---|
-| `folder_model.go` (G27) | `folder/records.odin`; `meta.json` in `folder/storage.odin` |
-| `folder.go` (G21) | `folder/lifecycle.odin`, `folder/storage.odin`, `folder/gitignore.odin` |
+| `folder_model.go` (G27) | `folder/records.odin`, `folder/record_time.odin`; `meta.json` in `folder/storage.odin` |
+| `folder.go` (G21) | `folder/lifecycle.odin`, `folder/hold.odin`, `folder/query.odin`, `folder/storage.odin`, `folder/gitignore.odin` |
 | `folder_backend.go` (G22) | `folder/backend.odin` |
 | `folder_backend_darwin.go` (G23) | `folder/hdiutil_darwin.odin`, `folder/plist.odin` (no build tag, so it is tested everywhere) |
 | `folder_backend_linux.go`, `_other.go`, `_unsupported.go` (G24-G26) | `folder/unsupported.odin`, one file for all three |
@@ -49,7 +59,7 @@ Everything on disk stays interchangeable with Go: folder records, storage direct
 
 - Every allocating procedure takes an explicit `allocator`. Handlers pass the command arena, except for secrets. Those live on `Host.backing`: passwords (`secret.init(&s, h.backing)`), the configuration from `vault.load_config`, the arena of a child process, and in `archive` the calls of `read_zip`, `check_restorable` and `write_archive`, which get `h.backing` as their `allocator`.
 - `Records` and `Zip` own their strings and have a `destroy_*` procedure that takes a pointer, clears the value and accepts a zero value. `Record` and `Restored` values borrow from them.
-- Wipe with `crypto.zero_explicit` in a `defer`: the DEK, the image secret with its line feed, the password, the ZipCrypto keys, and the decrypted archive buffer. The configuration is wiped by `vault.destroy_config`.
+- Wipe with `crypto.zero_explicit` in a `defer`: the DEK, the image secret with its line feed, the password, the ZipCrypto keys, and the decrypted archive buffer. The configuration is wiped by `vault.destroy_config`. Every byte of a backup source, also of a read that failed, is wiped before its memory is released, see [Sized read](#sized-read).
 - `folder unlock` wipes the DEK, the secret and the configuration **before** it waits for its exit signal. Go keeps the DEK in memory for the whole mount. Keep only a clone of the record.
 - No secret appears in argv, environment, error text or test output.
 
@@ -88,6 +98,8 @@ Keep the substring rule, also its odd results. Confirmed with the oracle:
 | Lock, also when the data directory does not exist | 12 `Backup could not acquire mutation lock.` |
 | Password check | 10 with the four texts of `verifyCurrentBackupPassword` |
 | Collecting files | 13 with the texts of `collectBackupSourceFiles`, `walkBackupDataFiles` and `readBackupSourceFile` |
+| A source is larger than 64 MiB (V18) | 13 `backup entry NAME exceeds maximum allowed size of 67108864 bytes`; `NAME` is the archive name |
+| A source changed during the read (V20) | 13 `backup source changed while it was read: PATH` |
 | Destination inside the data directory | 11 `destination directory must not be inside kinko data dir: DIR` |
 | Creating the destination, also if it is an existing file outside the data directory, and an error of `storage.contains` | 13 `Failed to create backup destination directory.` |
 | Archive exists | 11 `backup archive already exists: PATH`; another `stat` failure is 13 `Failed to check backup archive path.` |
@@ -135,9 +147,75 @@ check_name      :: proc(name: string, allocator: mem.Allocator) -> fault.Error /
 
 **Encoding.** `{"folders":[{"name":...,"profile":...,"path":...,"backend":...,"folder_id":...,"created_at":...,"updated_at":...}]}`, compact, with the string rules of `gostd.json_append_string` and HTML escapes. Records are sorted by profile, path and name, comparing bytes. An empty list removes the key from the configuration. Example from the oracle: the name `a<b*é` is stored as `"a\u003cb*é"`.
 
-**Decoding.** The trimmed value; a missing or blank one means no records. Errors get the prefix `decode folder config: `. Type errors use the names `folderConfigPayload.folders.0.name`, `[]kinko.FolderRecord` and `kinko.folderConfigPayload` with the rules of the [vault design](design-odin-vault.md#json-parser). A `null` element is a zero record. Unknown members are ignored and lost on the next save.
+**Decoding.** The trimmed value; a missing or blank one means no records. Errors get the prefix `decode folder config: ` and follow [Decoding errors](#decoding-errors). A `null` element is a zero record. Unknown members are ignored and lost on the next save.
 
 `load_records` sorts the decoded records with the order of the encoder, as `loadFolderRecordsFromConfig`. `ensure_none_mounted` and `folder status` print in this order. Sort the stored text of `path`, not the cleaned one. Go's sort is not stable; the port keeps the stored order of records whose three keys are equal.
+
+#### Decoding errors
+
+A syntax error anywhere wins, with the texts of the [vault design](design-odin-vault.md#json-parser). Otherwise the first mismatch in document order is reported, whether it is a type or a time. `KIND` is `bool`, `number`, `string`, `array` or `object`; a number is never quoted here. `KEY` is the decoded name of the array member as the document spells it: `FOLDERS`, `folderſ` and `"\u0066olders"` give `FOLDERS`, `folderſ` and `folders`. `FIELD` keeps its spelling in the same way.
+
+| Mismatch | Text after `decode folder config: ` |
+|---|---|
+| Document | `json: cannot unmarshal KIND into Go value of type kinko.folderConfigPayload` |
+| `KEY` is neither an array nor `null` | `json: cannot unmarshal KIND into Go struct field folderConfigPayload.KEY of type []kinko.FolderRecord` |
+| Element `N` is neither an object nor `null` | `json: cannot unmarshal KIND into folderConfigPayload.KEY.N of type kinko.FolderRecord` |
+| Text field | `json: cannot unmarshal KIND into Go struct field folderConfigPayload.KEY.N.FIELD of type string` |
+| Time field that is not a string | the same with `of type time.Time` |
+| Time that `normalize_rfc3339` refuses | `parsing time ...`, see below |
+
+The third row lacks `Go struct field `. `UnmarshalTypeError.Error` of Go 1.27 leaves the phrase out if the last part of the path consists of digits, because it then looks like an array index. `type_error` applies this rule to `field` itself, not to the call site:
+
+```odin
+last := field[strings.last_index_byte(field, '.') + 1:]
+into := "" if last != "" && strings.trim_left(last, "0123456789") == "" else "Go struct field "
+```
+
+`decode_record` gets a new parameter `key: string`, for which `decode_records` passes `member.name`. A name matches only by case folding, so it has at most 8 bytes (`folderſ`) and never contains `/`, `~` or `.`; no JSON pointer escape can occur. Size the buffer of the prefix for the key, a dot and 20 digits (48 bytes), and that of the field for 64 bytes more.
+
+**Invalid times.** `record_time.odin` ports the error side of Go's `time.Parse` for the one layout `2006-01-02T15:04:05Z07:00`. It runs only after `normalize_rfc3339` refused the value, so it decides about the text and never about acceptance.
+
+```odin
+@(private) Time_Fault :: struct { element, at, range, extra: string } // slices of the value or literals
+@(private) find_time_fault :: proc(value: string) -> Time_Fault
+@(private) time_error      :: proc(value: string, a: mem.Allocator) -> fault.Error
+```
+
+| Result | Text |
+|---|---|
+| `element` | `parsing time Q(value) as "2006-01-02T15:04:05Z07:00": cannot parse Q(at) as Q(element)` |
+| `range` | `parsing time Q(value): RANGE out of range` |
+| `extra` | `parsing time Q(value): extra text: Q(extra)` |
+
+`Q` is `gostd.quote_time`, which already exists and equals the private `quote` of Go's `time` package: `"` and `\` get a backslash, every byte below 0x20 or from 0x80 on becomes `\xNN`, and 0x7F stays. Do not write a second one. `gostd.quote` would differ. `value` is the decoded JSON string: `\u00e9` counts as `é`, and an invalid UTF-8 byte is already U+FFFD, printed as `\xef\xbf\xbd`.
+
+`find_time_fault` reads from left to right and returns at the first failure:
+
+1. Four digits, element `2006`, `at` = the whole value.
+2. For month, day, hour, minute and second: first the separator (`-`, `-`, `T`, `:`, `:`), which is its own element with `at` starting at the wrong byte. Then the number, element `01`, `02`, `15`, `04`, `05`, with `at` starting at the number. Two digits are required, except that the hour may have one. Then the range: `month` 1 to 12, `hour` to 23, `minute` and `second` to 59. The day is not checked here.
+3. A fraction is skipped if `.` or `,` is followed by a digit. Otherwise nothing is consumed.
+4. The zone, element `Z07:00`. On every syntax failure of this step `at` is the whole rest from the start of the zone, including any text behind it. More text after a complete zone is no failure here; step 5 reports it.
+   1. If the rest starts with `Z`, consume that one byte and go to step 5.
+   2. Otherwise the rest needs **at least** six bytes and `:` at index 3; if not, syntax failure.
+   3. The hour is bytes 1 and 2, the minute bytes 4 and 5. Each needs two digits. If the hour is no number, syntax failure; the minute is not looked at.
+   4. If the minute is a number over 60, `range` = `time zone offset minute`. Otherwise, if the hour is over 24, `range` = `time zone offset hour`. The minute wins if both are too large, because Go tests the hour first and then overwrites the result.
+   5. Only then: a minute that is no number, or a byte 0 other than `+` and `-`, is a syntax failure.
+   6. Consume the six bytes.
+5. A rest is `extra`.
+6. What remains is the day: `range` = `day`.
+
+Examples for steps 4 and 5, each after `2024-02-29T01:02:03`, from Go 1.27.3:
+
+| Zone | Result |
+|---|---|
+| `+25:61`, `x25:61`, `+24:61` | `range` `time zone offset minute` |
+| `+25:60`, `+25:x1`, `-25:00Z` | `range` `time zone offset hour` |
+| `+x5:61`, `x24:60`, `+0000`, `+09:1`, `z`, `.Z`, nothing | `element`, `at` = the zone as written |
+| `x00:00extra` | `element`, `at` = `x00:00extra` |
+| `Zextra`, `+00:00extra` | `extra` = `extra` |
+| `ZZ` | `extra` = `Z` |
+
+`time_error` quotes `value` and, if needed, `at` or `extra` with `gostd.quote_time`, joins the parts with `message` and frees the quoted texts, as `quoted_error` does. The names of `element` need no escapes. If an allocation fails, the error is `Out_Of_Memory`. The value of a time field is no secret; Go prints it too.
 
 **Lookup.** `find` returns the first record with the same profile, name and cleaned path, as `findFolderRecord`. A stored path need not be clean, so both paths go through `gostd.clean_path` in `allocator`. Compare profile and name first; then only a candidate allocates. The scope filter of `status` uses the same comparison. The stored path is never rewritten.
 
@@ -168,7 +246,7 @@ normalize_rfc3339 :: proc(s: string, buffer: []byte) -> (text: string, ok: bool)
 | Offset hour up to 24, minute up to 60 | kept, minutes carried: `+09:60` becomes `+10:00` |
 | `+0900`, second 60, lower-case `t`, a space, an empty fraction, a one-digit month, an impossible day | rejected |
 
-Rejection gives `decode folder config: parsing time %q: invalid RFC 3339 time`. An offset of 24 hours is accepted, but saving fails with `encode folder config: timezone hour outside of range [0,23]`; an unrelated `folder add` then fails and changes nothing, as in Go.
+Rejection gives the text of [Decoding errors](#decoding-errors). An offset of 24 hours is accepted, but saving fails with `encode folder config: timezone hour outside of range [0,23]`; an unrelated `folder add` then fails and changes nothing, as in Go.
 
 ### Folder storage (F16)
 
@@ -231,17 +309,17 @@ Every restart clears `g` first. All restarts together are limited to 100. Then f
 
 The resulting bytes and mode equal Go's. Go rewrites the whole file, so a full disk destroys the user's file, and a concurrent edit is lost.
 
-`undo_ignore` changes only its own work. It does not need to know how much was written:
+`undo_ignore` never truncates and never removes the file (V12). Another program can append between any check and a destructive call, and nothing locks this file. The procedure only decides what to report:
 
-1. The path must still name the open file: same device and inode from `lstat` and `file_stat`.
-2. Read the content through the open file. It must be at least `old_size` bytes long, and the bytes from `old_size` on must be a prefix of `added`. This covers a complete, a partial and an empty write.
-3. If both hold and `created` is set, close the file first and remove it second. On Windows a file that is open cannot be removed cleanly.
-4. If both hold and the file existed before, truncate it to `old_size` if it is longer, and close it.
-5. Otherwise close it, leave it as it is and return `file changed concurrently`.
+1. The path must still name the open file: a regular file with the same device and inode from `lstat` and `file_stat`. Otherwise the result is `file changed concurrently`.
+2. Read the content through the open file. It must be at least `old_size` bytes long, and the bytes from `old_size` on must be a prefix of `added`. This covers a complete, a partial and an empty write. Otherwise the result is `file changed concurrently`.
+3. If the file existed before and is still `old_size` bytes long, nothing was written: success.
+4. Otherwise the result is `manual cleanup needed for PATH: the file may still contain the folder entry or a partial write`. This includes a file that `ignore_folder` created, even if it is empty.
+5. Close the file in every case and clear `g`. Report a failed close only if the result was success.
 
-If the undo fails, the caller appends to its error `; additionally failed to restore .gitignore: ` and the text of the undo.
+If the undo does not succeed, the caller appends to its error `; additionally failed to restore .gitignore: ` and the text of the undo. The result keeps code 1, so the text decides the exit code by the usual rule, 13 for a failed write or save.
 
-A program that writes between two system calls of the undo can still lose its bytes, because there is no lock on this file. After a restart at step 7 the first, joined line stays.
+A complete entry that stays behind is harmless: it ignores a directory that does not exist, and the next `folder add` of the same name finds it. A partial one can ignore other names, so the user has to check the file. After a restart at step 7 the first, joined line stays.
 
 Folder add runs steps 1 and 2 once before it creates storage, so that these errors appear at Go's position.
 
@@ -263,9 +341,9 @@ Deps       :: struct { backend: Backend, exit: Owner_Exit }
 os_deps :: proc() -> Deps // production backend and signals
 ```
 
-`secret` includes the final line feed. `BACKEND_NAME` is `hdiutil` on macOS, `linux` on Linux and `windows` on Windows. `Deps` replaces the Go variables `newFolderBackend` and `waitForFolderOwnerExit`. A failing configuration save (Go's `saveFolderConfig` variable) is injected through `System.fault`.
+`secret` includes the final line feed. `BACKEND_NAME` is `hdiutil` on macOS and `linux` on Linux. `Deps` replaces the Go variables `newFolderBackend` and `waitForFolderOwnerExit`. A failing configuration save (Go's `saveFolderConfig` variable) is injected through `System.fault`.
 
-**Other platforms.** All four procedures return `folder vault backend is unsupported on this platform`, code 13. This matters on Linux and Windows for a vault that was restored from a Mac: `folder status` and `explosion` fail with this text, as in Go.
+**Linux.** All four procedures return `folder vault backend is unsupported on this platform`, code 13. This matters on Linux for a vault that was restored from a Mac: `folder status` and `explosion` fail with this text, as in Go.
 
 ### macOS backend (F17)
 
@@ -330,6 +408,16 @@ Images that were attached elsewhere, for example by double-clicking in Finder, a
 
 Order: mutation lock, then lifecycle lock. No handler takes them in another order.
 
+| Handler | Mutation lock | Lifecycle lock |
+|---|---|---|
+| `add` | from before the configuration is loaded to the end | not taken |
+| `open_folder` | from before the configuration is loaded until the image is attached (V19) | from the lookup until the image is attached |
+| Waiting for the exit signal | not held | not held |
+| `close_folder`, `lock` | not taken | whole operation |
+| `remove` | from before the second load to the end | the same |
+
+`explosion` holds the mutation lock from its last mount check through the deletion. `open_folder` therefore cannot attach an image in between; it fails with `vault mutation in progress: ` and code 12.
+
 ### Folder handlers (C45-C50)
 
 ```odin
@@ -351,12 +439,15 @@ The scope is `rt.opts.profile` and `rt.opts.path`. All handlers start with `chec
 4. `store_records`, then `vault.save_config`. A save failure gets the prefix `write encrypted folder config: `.
 5. Print `folder added: NAME`.
 
-A failure before the configuration is replaced undoes the `.gitignore` change and removes the storage if this attempt created it. Existing storage is never removed. The outcome `Replaced_Unsynced` means that readers already see the new record. Then keep storage and `.gitignore`, and return the error (V8). Go deletes the storage of the registered folder in this case.
+A failure before the configuration is replaced calls `undo_ignore`, which keeps the file and reports the manual cleanup, and removes the storage if this attempt created it. Existing storage is never removed. The outcome `Replaced_Unsynced` means that readers already see the new record. Then keep storage and `.gitignore`, and return the error (V8). Go deletes the storage of the registered folder in this case.
 
 **`unlock`** is three procedures, so that the model can be replayed against them:
 
 ```odin
-Hold :: struct { record: Record, mountpoint: string, created, armed: bool, allocator: mem.Allocator }
+Hold :: struct {
+	record: Record, mountpoint: string, created, armed: bool, allocator: mem.Allocator,
+	mountpoint_identity: storage.Stat, // the directory that open_folder created, else zero
+}
 open_folder  :: proc(h: ^Host, name: string, hold: ^Hold) -> fault.Error
 close_folder :: proc(h: ^Host, hold: ^Hold) -> (was_mounted: bool, err: fault.Error)
 destroy_hold :: proc(h: ^Host, hold: ^Hold) // disarms and frees
@@ -366,12 +457,12 @@ destroy_hold :: proc(h: ^Host, hold: ^Hold) // disarms and frees
 
 `open_folder`:
 
-1. Load, find the record, take the lifecycle lock.
+1. Take the mutation lock. Then load, find the record and take the lifecycle lock (V19).
 2. Refuse missing storage (`folder storage path does not exist: DIR`) and a mounted folder (`folder already mounted: NAME`).
-3. Prepare the mountpoint, as `prepareFolderMountpoint`: create it with mode 0700, or accept an empty directory.
+3. Prepare the mountpoint. Accept an empty directory that exists, also one that another process creates at this moment; `created` stays false. Otherwise create it with mode 0700 and record its identity with `lstat` directly afterwards. If the identity cannot be read, or the entry is no directory, fail and leave the entry alone: it is not known to be ours.
 4. `exit.arm`, then `backend.mount`.
-5. If `mount` fails, ask `backend.status`. If the folder is mounted anyway, unmount it and ignore the result. Remove the mountpoint if this call created it. Return the error of `mount`.
-6. Release the lock. Wipe the DEK, the secret and the configuration.
+5. If `mount` fails, ask `backend.status`. If the folder is mounted anyway, unmount it and ignore the result. Then clean the mountpoint, see below. Return the error of `mount`.
+6. Release both locks before the wait. Wipe the DEK, the secret and the configuration.
 
 `unlock` then prints `folder unlocked: NAME`, `path: MOUNTPOINT` and `holding folder unlock; send interrupt or terminate to lock: NAME`, calls `exit.wait`, then `close_folder`.
 
@@ -379,7 +470,12 @@ destroy_hold :: proc(h: ^Host, hold: ^Hold) // disarms and frees
 
 1. Take the lifecycle lock. On `Lock_Conflict`, call `sys.pause` for 100 ms and try again, at most 50 times. Then return Go's error with code 12. Other errors return at once.
 2. Ask for the status. If the folder is mounted, unmount it; the error text is that of `folderUnmountError`.
-3. Remove the mountpoint if `open_folder` created it, with `storage.remove_file` and without reporting an error.
+3. If the unmount failed, stop here with its error. The mountpoint stays, because the volume may still be there.
+4. Clean the mountpoint.
+
+**Cleaning the mountpoint.** Only if `created` is set, call `storage.remove_empty_dir(sys, mountpoint, identity)` and ignore its error. It opens the parent, compares the type, device and inode of the entry with the recorded ones, and removes it with `unlinkat(AT_REMOVEDIR)`. A file, a link, another directory and a directory with content therefore survive. Never use `remove_file` or `remove_tree` here.
+
+One race remains, because POSIX cannot remove a directory by its inode. If another program replaces the mountpoint with its own **empty** directory between the comparison and `unlinkat`, that empty directory is removed. Files, links and content cannot be lost this way: the kernel refuses them. The [storage design](design-odin-vault.md#storage) states the same limit.
 
 It prints `folder locked: NAME`, or `folder already locked: NAME` if there was no mount, and exits 0.
 
@@ -387,6 +483,7 @@ Rules while a folder is held, that is from step 4 of `open_folder` until `close_
 
 - **Output must not end the process.** Write with `app.write_quiet`, which ignores every error and does not raise `SIGPIPE`. Confirmed: Go dies from `SIGPIPE` when the reader of its output has gone, and leaves the folder mounted.
 - **The retry in step 1 matters.** Confirmed: when another live process holds the lifecycle lock at that moment, Go exits 12 and leaves the folder mounted.
+- A failed detach at the end keeps the mount and the mountpoint and exits 13 with the text of `folderUnmountError`. The user closes the files and runs `folder lock`.
 - The owner unmounts whatever is mounted at the path, also after another process closed and reopened the folder. This is as in Go; the model has a witness for it.
 - `kinko lock` does not end a hold (T21:872).
 
@@ -412,7 +509,7 @@ Rules while a folder is held, that is from step 4 of `open_folder` until `close_
 
 Confirmed on macOS with a real image: signals raised between `arm` and the attach arrived at `wait`.
 
-`owner_exit_other.odin` returns the unsupported error from `arm`. It is never reached, because `status` fails first.
+On Linux the same handler is installed, but never reached, because `status` fails first.
 
 ### Mount guard for other areas
 
@@ -495,6 +592,23 @@ Order of `backup`:
 
 **Walking.** Visit names in byte order, without following links. Skip the directories `folders` and `lock` at the top and `vault/.mutation.lock`. Refuse links and special files anywhere else. Then check the required files in the order metadata, vault, configuration, marker; Go checks them in random order. A data directory that is itself a link counts as empty and fails with `backup required source missing: ...`, as in Go.
 
+#### Reading a source
+
+`read_source` returns the content and the modification time of one file. It allocates the content once:
+
+1. `lstat`, then the checks and texts of `readBackupSourceFile`.
+2. `storage.open_regular`. A failure is `read backup source PATH: open PATH: REASON`. It does not follow a link that replaced the file after step 1 (`too many levels of symbolic links`), and it does not wait for a writer if a FIFO took its place.
+3. `storage.file_stat`. A failure is `stat backup source PATH: ...`. The entry must be a regular file with the device and inode of step 1. Otherwise V20.
+4. If the size of step 3 is over `MAX_ENTRY_SIZE`, fail with the text of V18. Nothing was allocated or read yet.
+5. `storage.file_read_sized` with this size, on `Host.backing`. A failure is `read backup source PATH: read PATH: REASON`. `Short` and `Grown` give V20.
+6. `storage.file_close` on every path after step 2. Its error counts only if nothing failed before; then the content is wiped and released, and the text is `read backup source PATH: close PATH: REASON`.
+
+Size and time both come from step 3, so they describe the file that was read. The caller moves the buffer into the entry. `destroy_entries` wipes and releases it. All codes are 13. A failure leaves no archive and no destination directory, because `collect` runs before either is created.
+
+A file whose size stays the same while its bytes are changed in place is not detected; Go does not detect it either. For the vault files the mutation lock excludes kinko itself, and kinko replaces files instead of changing them.
+
+The arena of `read_source` and the second copy go. Together with the growing buffer of `storage.read_file` they needed up to five more times the size of the file.
+
 **Destination check.** `storage.contains` answers whether the destination, or the nearest directory that exists above it, is the data directory or lies below it, by device and inode, see [Needed](#needed). It runs before any directory is created. Go compares path strings. Confirmed with the oracle: with the data directory `.../data`, the destination `.../DATA/in` is accepted, the archive lands inside the vault, and every later backup contains it and is refused by `restore`.
 
 A destination can also be a file, or lie below one. The codes are Go's:
@@ -571,7 +685,7 @@ check_restorable :: proc(r: ^Restored, password: string, allocator: mem.Allocato
 
 `check_manifest` ports `validateRestoreArchiveEntries` with its order and texts. JSON type errors use `restoreManifest.version`, `kinko.restoreManifest`, `int`, `bool`, `string` and `[]string`. The file list is compared as a sorted list, so repeated names count.
 
-Go on Windows writes `\` in `files`, because it stores the path before it converts the separator. If the comparison fails and every name in `files` contains `\` and no `/`, compare again with `\` replaced by `/` (V9). The Odin writer always writes `/`. This was read in the source, not run.
+Go on Windows writes `\` in `files`, because it stores the path before it converts the separator. If the comparison fails and every name in `files` contains `\` and no `/`, compare again with `\` replaced by `/` (V9). The Odin writer always writes `/`. This was read in the source, not run. It stays although Windows is no longer supported, because such archives exist.
 
 `check_restorable` ports `verifyRestoredVaultUsable`: `vault.parse_meta` with the restore label, `unwrap_dek`, then `open_blob` for the vault and the configuration. Wipe the DEK and both plaintexts.
 
@@ -667,14 +781,15 @@ Any negative descriptor means "not given".
 | V9 | `files` in the manifest always has `/`; lists with `\` are accepted | Archives written on Windows could not be restored |
 | V10 | `folder add` refuses a name that is not valid UTF-8, code 11 | JSON replaces the bytes, so the record would name another directory |
 | V11 | The archive and the bootstrap file are synced and closed before success is reported | A backup must survive a power failure |
-| V12 | `.gitignore` is appended to. Failed appends preserve any bytes written and report manual cleanup when a safe rollback cannot be guaranteed. | A concurrent edit between validation and removal or truncation could otherwise be lost. |
-| V13 | Different texts: rename onto a directory (`is a directory` instead of `file exists`), an invalid time in a record, details after `parse hdiutil plist: `, a destination that exists but may not be searched (`Failed to create backup destination directory.` instead of `Failed to check backup archive path.`) | The Go texts would need extra code, and nothing depends on them. Prefixes and codes are equal |
+| V12 | `.gitignore` is appended to, never rewritten, truncated or removed. After a failure the appended bytes stay, and the error asks for manual cleanup. Go rewrites the file and restores or removes it. | A concurrent edit between validation and removal or truncation could otherwise be lost. |
+| V13 | Different texts: rename onto a directory (`is a directory` instead of `file exists`), details after `parse hdiutil plist: `, a destination that exists but may not be searched (`Failed to create backup destination directory.` instead of `Failed to check backup archive path.`) | The Go texts would need extra code, and nothing depends on them. Prefixes and codes are equal |
 | V14 | The whole `hdiutil` list must be well-formed. Go stops at the first match | Simpler, and only stricter |
 | V15 | Required files are checked in a fixed order | Go's order is random |
 | V16 | The parser for the plain text of `hdiutil info` is not ported | Only Go tests call it |
 | V17 | Restore refuses an existing session token of any filesystem kind, and reports inspection errors before committing. | Restoring a vault with residual session state could reactivate it after reporting it as locked. |
 | V18 | Backup refuses every entry larger than 64 MiB before publishing an archive. | Restore cannot read such entries. |
 | V19 | Folder open holds the vault mutation lock before taking the lifecycle lock and through attachment. Mountpoint cleanup verifies the identity recorded at creation and uses directory-only removal. | Purge must exclude a new attachment, and a pathname can be replaced after a mount closes. The [storage design](design-odin-vault.md#storage) records the POSIX identity-check limit. |
+| V20 | Backup fails with `backup source changed while it was read: PATH`, code 13, if a source is replaced after its check, or is longer or shorter than its size at the open. A link that takes its place is refused by the open. | Go stores whatever it reads, with the time of the file that was checked before. The archive could hold half of a file and still report success. The command can be repeated. |
 
 Kept on purpose: the substring rule for exit codes; `unlock` does not load the record again after taking the lock; `remove` prompts while it holds both locks; the chance of 1 in 256 above; a linked data directory cannot be backed up; a failed bootstrap write after the commit leaves the restored vault in place; images attached by other programs are not detected.
 
@@ -698,28 +813,32 @@ The link from the kernel to the reader is the differential test, not a proof.
 
 ### Quint
 
-`specs/folder_lifecycle.qnt` models one folder, two owners, other processes that hold the lifecycle lock, failures and crashes. Each action is one section under a lock. See the [draft](#quint-draft).
+`specs/folder_lifecycle.qnt` models one folder, two owners, other processes that hold the lifecycle lock, a purge that holds the mutation lock, a writer outside kinko that replaces the mountpoint, failures and crashes. Each action is one section under a lock. The file is the source; this document only explains it. A4 and A5 do not touch the state machine, so the model stays unchanged.
 
-| Invariant | Meaning |
+| Part of `safe` | Meaning |
 |---|---|
 | `record_has_storage` | The storage of a registered folder is never deleted |
 | `no_live_delete` | Storage is never deleted under a live mount |
 | `no_silent_leak` | A mount outlives its owner only after a crash, a failed detach or a lock that stayed busy until the deadline. The last two are reported |
 | `freed_closes` | If the busy lock is released during the retry, the folder is closed |
 | `directory_removed` | A mountpoint directory that an owner created does not exist any more after its clean end, or after its failed mount |
+| `no_mount_during_purge` | Nothing is mounted while a purge holds the mutation lock (V19) |
+| `replacement_preserved` | A directory that replaced the mountpoint survives the cleanup (V19) |
 
-| Mutation switch set to false | Defect |
-|---|---|
-| `RETRY_AT_EXIT` | Go's behaviour in V2 |
-| `CHECK_BEFORE_REMOVE` | `remove` ignores a live mount |
-| `SAVE_BEFORE_DELETE` | `remove` deletes storage before it saves the configuration |
-| `KEEP_WHEN_REPLACED` | Go's behaviour in V8 |
-| `CLEAN_AT_EXIT` | `close_folder` leaves the directory that `open_folder` created |
-| `CLEAN_FAILED_MOUNT` | `open_folder` leaves the directory after a failed mount |
+| Mutation switch set to false | Defect | Breaks |
+|---|---|---|
+| `RETRY_AT_EXIT` | Go's behaviour in V2 | `freed_closes` |
+| `CHECK_BEFORE_REMOVE` | `remove` ignores a live mount | `no_live_delete` |
+| `SAVE_BEFORE_DELETE` | `remove` deletes storage before it saves the configuration | `record_has_storage` |
+| `KEEP_WHEN_REPLACED` | Go's behaviour in V8 | `record_has_storage` |
+| `CLEAN_AT_EXIT` | `close_folder` leaves the directory that `open_folder` created | `directory_removed` |
+| `CLEAN_FAILED_MOUNT` | `open_folder` leaves the directory after a failed mount | `directory_removed` |
+| `LOCK_BEFORE_ATTACH` | `open_folder` does not take the mutation lock | `no_mount_during_purge` |
+| `MATCH_DIRECTORY_IDENTITY` | The cleanup removes whatever is at the path | `replacement_preserved` |
 
-`directory_removed` talks about the directory itself. The history variable `dir_owner` names the owner whose latest `unlock` created the directory that exists now. It is separate from `made`, which is what the program remembers, so forgetting to remove the directory cannot also remove the evidence. It is reset when the directory disappears, and when the same owner unlocks again and finds the directory already there, for example after a crash. That directory then belongs to the user, as in Go, and stays.
+`directory_removed` talks about the directory itself. The history variable `dir_owner` names the owner whose latest `unlock` created the directory that exists now. It is separate from `made`, which is what the program remembers, so forgetting to remove the directory cannot also remove the evidence. It is reset when the directory disappears or is replaced, and when the same owner unlocks again and finds the directory already there, for example after a crash. That directory then belongs to the user, as in Go, and stays.
 
-TLC explored all 18,673 states without a violation. It rejected all six mutants. For the two `CLEAN_*` mutants `directory_removed` is the only invariant that fails, so it is needed. All five witnesses (`never_second_owner`, `never_foreign_close`, `never_orphan_storage`, `never_leak`, `never_kept_directory`) were violated, as they must be. A run takes a few seconds. Give each parallel run its own `--server-endpoint localhost:PORT`.
+**Checks.** `tests/checks/folder.json` registers the model; run it with `python -B scripts/package_checks.py run folder --only quint`. `safe` must hold and is checked exhaustively with Veil. The five witnesses (`never_second_owner`, `never_foreign_close`, `never_orphan_storage`, `never_leak`, `never_kept_directory`) and the eight mutants must be violated; the Rust simulator looks for them first, and Veil decides if it finds none. I120 records that these verdicts agree with an earlier TLC run. The TLC figures of the first draft of this model are history and no longer apply.
 
 Not modelled: signals and output (tests), the image itself, and more than one folder. Folders share only the configuration, which the mutation lock protects.
 
@@ -736,7 +855,7 @@ Not modelled: signals and output (tests), the image itself, and more than one fo
 | `lock_freed` | The `pause` hook removes that lock file |
 | `detach` | The backend forgets the mount |
 
-`dir_owner` has no counterpart in the program and is not compared. After each action compare the record, the storage directory, the mount, the holding owners, the mountpoint directory and the exit code. Run 1,000 traces with the commands of `verify:slap`. Keep a minimized failing trace under `tests/regression`.
+`dir_owner` has no counterpart in the program and is not compared. `purge_lock` holds or frees the real mutation lock, and `replace_dir` renames the mountpoint away and creates another directory. After each action compare the record, the storage directory, the mount, the holding owners, the mountpoint directory and the exit code. The check file fixes 1,000 traces of 25 steps with seed 42, the kept regression trace and eight code mutants, among them one without the mutation lock in `open_folder` and one that cleans with `remove_file`. Coverage is required over the union of all shards. Keep a minimized failing trace under `tests/regression`.
 
 ### Commit of a restore
 
@@ -780,7 +899,7 @@ One Odin test per Go test, with the same name, in `tests/parity/folder` (T17 to 
 | T18 | `folder_backend_linux_test.odin` | 1 | Runs on every platform against the unsupported backend, and on Linux checks `os_deps` |
 | T19 | `folder_lifecycle_test.odin` | 12 | T19:398 and 434 raise real signals in the program `tests/folder_owner`, because the test runner has several threads and its own handlers |
 | T20 | `folder_storage_test.odin` | 4 | |
-| T21 | `folder_test.odin` | 28 | A failing save is `System.fault` on `config.v1.bin`. T21:942 goes through `cli.run`. So does T21:772, because `--hold` is parsed and dropped by the command line and no handler sees it. T21:558 calls `folder.run_command("/bin/sh", {"-c", "cat >&2; exit 1"}, "supersecret\n", ...)` on macOS and Linux; Go skips it on Windows |
+| T21 | `folder_test.odin` | 28 | A failing save is `System.fault` on `config.v1.bin`. T21:942 goes through `cli.run`. So does T21:772, because `--hold` is parsed and dropped by the command line and no handler sees it. T21:558 calls `folder.run_command("/bin/sh", {"-c", "cat >&2; exit 1"}, "supersecret\n", ...)` on macOS and Linux |
 | T32 | `restore_e2e_test.odin` | 8 | T32:59 and T32:136 unlock a session in Go to show that the password opens the vault. Here they use `vault.unwrap_dek` and `load_vault`, because `archive` does not depend on `session`. The scenarios unlock the restored vault for real |
 | T33 | `restore_manifest_test.odin` | 9 | |
 | T34 | `restore_staging_security_test.odin` | 3 | |
@@ -804,8 +923,14 @@ scripted_exit   :: proc(s: ^Exit_Script) -> folder.Owner_Exit // waits until the
 
 - **Every deviation** has a test. V1 and V5 need a case-insensitive file system. On others, use a second path through a link, and report the case test as not run.
 - **Hold:** the lock is freed during the retry, and never freed (12 after 50 pauses, with a fake clock). A real child process with a closed standard output, with `SIGHUP` ignored at the start, and with each of the three signals before, during and after the mount.
+- **Record errors (A5):** `tests/vectors/folder/decode-errors.tsv` has one JSON document and Go's full text per line, without the prefix. It was written by Go 1.27.3 and works without the live oracle. It has at least: the 16 [element documents](#element-documents); `[]`, `{"folders":{}}` and `{"FOLDERS":{}}`; a wrong element at index 2 and at index 12; the keys `folderſ` and `"\u0066olders"`; every field with a wrong type, once as `NAME`; a type error before and after an invalid time; one time per rule under [Decoding errors](#decoding-errors) and every zone of its example table, with `"`, `\`, a control byte, `é` and an invalid UTF-8 byte in the value. The test requires `err.text == "decode folder config: " + text`; the substring checks of `record_decoder_go_type_errors` go. The rows with `null` and without an error compare the stored text. A failing allocation at every position is covered for a type error and a time error.
+- **Record errors through the command line:** scenario 5 below.
+- **Sized read (A4):** `tests/parity/archive/sized_read_test.odin` works on real files with a chunk of 1 MiB. The `Read` step runs before every chunk, so its hook can change the file at an exact point. Sizes 0, 1, 2 MiB and 2 MiB + 5; growth before the second chunk, before the last probe and of an empty file; truncation during the read; an error at the first, a middle and the last call. Each case checks the bytes, the number of reads and, with `fixture.wiping_allocator`, that nothing is left and nothing was released unwiped. Further: a link and a FIFO at the path, neither of which may block; an allocation failure.
+- **Source changes (V20):** through `collect` and `backup`, for a vault file and the bootstrap file. The hook of `Open` replaces the file by a file, a link and a FIFO; the hook of `Read` appends and truncates; `Stat`, `Read` and `Close` fail. Each case gives the documented text and code 13, no archive, no destination directory, and an empty `Host.backing`. `backup_enforces_restore_entry_size_limit` stays and covers the limit and the limit plus one.
+- **Memory of a backup (A4):** `collect` with a vault file of 8 MiB and a `mem.Tracking_Allocator`. The peak may exceed the sum of all entry sizes by at most 64 KiB. This is exact and does not depend on the load of the machine. The old code exceeded it by 41.6 MB, the new one by 2.6 KB.
+- **Mutants of the read:** `tests/parity/archive/test_read_mutants.py`, in the form of `test_commit_mutants.py`: accept a short read; skip the probe for growth; do not wipe after a failure; do not compare device and inode; open without `NOFOLLOW`. Each must fail in the named test with the expected diagnostic.
 - **Records:** names with `<`, U+2028 and non-ASCII letters; repeated, unknown and `null` members; every row of the time table; a file from the oracle.
-- **.gitignore:** every pattern character; CRLF; a missing and an empty file, which get no blank first line; missing final line feed; read-only file with and without the entry; an append by another program before the open, and between the read and the write, without a final line feed; a write that fails after 0 and after 3 bytes (`RLIMIT_FSIZE` in a child process) for a new and an existing file; undo after a foreign append and a replaced file.
+- **.gitignore:** every pattern character; CRLF; a missing and an empty file, which get no blank first line; missing final line feed; read-only file with and without the entry; an append by another program before the open, and between the read and the write, without a final line feed; a write that fails after 0 and after 3 bytes (`RLIMIT_FSIZE` in a child process) for a new and an existing file; undo after a foreign append and a replaced file; no `Truncate` and no `Remove` step during any undo.
 - **Destination:** every row of the table in [Writing a backup](#writing-a-backup-c51); a destination below a directory of mode 0111, which may be searched but not read; a path near the length limit; a dangling link. No case may leave a new directory in the data directory.
 - **Child process:** output over the limit and a caught signal during `poll`, after which no child is left; a child that closes its input at once; the backend error texts.
 - **XML:** the list of `hdiutil` with its DOCTYPE; `&nbsp;` and `&foo;` are errors; every malformed input frees all memory.
@@ -817,14 +942,63 @@ scripted_exit   :: proc(s: ^Exit_Script) -> folder.Owner_Exit // waits until the
 - **Memory:** all suites with address sanitizer and `ODIN_TEST_FAIL_ON_BAD_MEMORY`, by `mise run verify:safety`.
 - **macOS image test** `tests/hdiutil`: register, unlock, write a file, status through both spellings, lock, unlock again and read it, busy detach, remove. It uses a temporary data directory, the in-memory secret store and a fixed DEK. A `finally` step detaches every image below the temporary root, checks `hdiutil info`, and only then deletes. It runs alone and takes about 10 s. A second case mounts an image that the oracle created and the reverse.
 
+#### Element documents
+
+The 16 documents that the audit compared (I134) are `{"KEY":[ELEMENT]}` for both values of `KEY`, `folders` and `FOLDERS`, with each of these elements:
+
+| `ELEMENT` | Text after `decode folder config: json: cannot unmarshal ` |
+|---|---|
+| `true` | `bool into folderConfigPayload.KEY.0 of type kinko.FolderRecord` |
+| `1` | `number into folderConfigPayload.KEY.0 of type kinko.FolderRecord` |
+| `"word"` | `string into folderConfigPayload.KEY.0 of type kinko.FolderRecord` |
+| `[]` | `array into folderConfigPayload.KEY.0 of type kinko.FolderRecord` |
+| `{"NAME":5}` | `number into Go struct field folderConfigPayload.KEY.0.NAME of type string` |
+| `{"path":{}}` | `object into Go struct field folderConfigPayload.KEY.0.path of type string` |
+| `{"created_at":5}` | `number into Go struct field folderConfigPayload.KEY.0.created_at of type time.Time` |
+| `null` | no error; one zero record |
+
+### Regression evidence
+
+The documentation check of cli-delivery (D10) compares the statements of this document with these tests. Names are tests of `tests/parity/folder` unless a path is given.
+
+| Statement | Regression |
+|---|---|
+| V12: the undo neither truncates nor removes | `gitignore_undo_avoids_destructive_operations_after_inspection`, `gitignore_preserves_zero_and_partial_writes_without_destructive_rollback` |
+| V12: foreign bytes and a replaced file survive | `gitignore_undo_keeps_foreign_appends_and_replacements`, `gitignore_reads_after_open_and_retries_racing_append` |
+| V12: a failed save reports manual cleanup | `TestFolderAddRestoresGitignoreWhenConfigSaveFails`, `TestFolderAddRemovesNewGitignoreWhenConfigSaveFails`. The names are Go's; the assertions are those of V12 |
+| V19: no attachment during a purge | `explosion_blocks_attachment_after_its_final_guard`, `purge_refuses_attachment_completed_during_confirmation` |
+| V19: no lock is held during the wait | `owner_wait_has_released_both_attachment_locks` |
+| V19: file, link and directory at the mountpoint survive, after detach, at the removal and during a failed attach | `mountpoint_cleanup_preserves_replacements` |
+| V19: content in the mountpoint survives | `held_mountpoint_with_new_contents_survives_cleanup` |
+| V19: an existing mountpoint survives a failed attach | `failed_attachment_preserves_preexisting_mountpoint`, `owner_preserves_mountpoint_created_by_another_process` |
+| V4: a failed attach that mounted is detached | `failed_mount_that_attached_gets_detached` |
+| V2: a busy lock at the end | `owner_timeout_keeps_mount_and_reports_contention` |
+| A failed detach at the end keeps mount and mountpoint, code 13 | `leave(p, unmount_fails)` in the replay. New: `close_after_failed_detach_keeps_mountpoint`, which closes again after the failure is lifted and then finds the directory gone |
+| The mountpoint is left alone if its identity cannot be read | New: `mountpoint_without_identity_is_kept`, with a fault at the `Lstat` after `Make_Dir` |
+
+Rows of the [parity matrix](../../impl-plans/active/odin-migration-parity.md) of this area:
+
+| Row | Evidence on Darwin arm64 | Remains open |
+|---|---|---|
+| C49, F15, G27 | `decode-errors.tsv`, scenario 5, `records_test.odin`, `archived_folder_record_survives_without_image_storage` | nothing |
+| F18, G23 | T17, T19, T20, `tests/hdiutil/check.py` with images of both programs, which are always detached; model and replay | None under D02 |
+| F23 | `restore_commit_fault_sweep`, `test_commit_mutants.py`, T34 | None under D03 |
+| G24, G26, T18, T18:11 | `TestLinuxFolderBackendUnavailable` with the generic backend, `odin check` for both Linux targets | None under D03 |
+| X05 | The table above; V1 in `tests/hdiutil` through a case alias or a link; V3 `foreground_exit_signals_and_closed_stdout`; V8 `retains_storage_after_config_replaced_but_unsynced`; V10 `folder_add_refuses_invalid_utf8`; V14 `whole_plist_and_entity_validation` | nothing |
+| X09 | V5 `backup_rejects_destination_under_case_alias`, `backup_destination_file_rules`; V6 `overlap_is_refused_before_decryption`; V7 scenario 2; V9 `manifest_windows_backslashes_and_type_errors`; V11 `backup_writer_fault_sweep`; V17 `restore_rejects_residual_session_token` and its neighbours; V18 `backup_enforces_restore_entry_size_limit`; V20 the new tests, all in `tests/parity/archive` | None under D03 |
+| X19 | [Benchmarks](#benchmarks) after A4 | nothing |
+
+An open native run is recorded once under D02 or D03. It is not a reason to skip or weaken a local check.
+
 ### Differential scenarios
 
-Files in `tests/scenarios/archive` (1 to 3) and `tests/scenarios/folder` (4), run in all four role combinations:
+Files in `tests/scenarios/archive` (1 to 3) and `tests/scenarios/folder` (4 and 5), run in all four role combinations:
 
 1. `backup` by a, `restore --include-bootstrap` by b into another directory, `unlock`, `show --all-scopes --reveal`, `folder status` by both.
 2. `backup` of a vault with a stray file, `restore` refused. The warning of V7 is stated in `differs`, see [documented deviations](design-odin-cli-delivery.md#documented-deviations). It is not masked.
 3. Wrong password, existing vault, existing bootstrap file, missing archive, both password modes.
 4. Folder records without mounting: `add` by a (macOS), `status`, duplicate `add`, `remove --keep-storage`, `add` over kept storage by b, `remove --yes` by a.
+5. `malformed-records.json` (A5), on macOS and Linux: for each of the 16 [element documents](#element-documents), `[]`, `{"folders":{}}`, a wrong element at index 2 and the two invalid times `2024-02-29T01:02:03+25:61` and `2024-02-29T01:02:03Zextra` in `created_at`, a runs `config set folders.v1 DOCUMENT` and b runs `folder status`. The exit code is 13, or 0 for the two documents with a `null` element. The runner compares both streams and the code with Go. There is no `differs` entry. A draft with 45 steps passed in all four role combinations with the prototype and failed at step 4 with the old decoder. It creates no image.
 
 The archive differs in its name, the random header bytes, the times and all ciphertext. The steps name it with `save` and `archives`. The runner then decrypts it and compares names, order, header fields, sizes and content with the times masked, see [backup archives](design-odin-cli-delivery.md#backup-archives). The random folder ID is a saved value too: `{"path": "data/folders/*"}`.
 
@@ -843,7 +1017,19 @@ Build with `-o:speed` and compare with `~/.builds/kinko-oracle/kinko-go.bin`. On
 | Small and large restore | `restore --current-stdin` of these archives into a new directory |
 | ZipCrypto | `encrypt` and `decrypt` of 64 MiB in memory, per MiB |
 
-One key derivation of about 0.1 s dominates the small cases, and the vault design found it somewhat slower in Odin. Subtract it with the vault benchmark before judging the archive code. No case may need more than 1.2 times the time of Go apart from the derivation, or more peak memory. First measurement on Apple arm64 with `-o:speed`: ZipCrypto 123 ms and `core:hash.crc32` 1.7 ms for 64 MiB. ZipCrypto cannot be vectorized, because each byte depends on the previous one.
+One key derivation of about 0.1 s dominates the small cases, and the vault design found it somewhat slower in Odin. Subtract it with the vault benchmark before judging the archive code. No case may need more than 1.2 times the time of Go apart from the derivation, or more peak memory than Go. First measurement on Apple arm64 with `-o:speed`: ZipCrypto 123 ms and `core:hash.crc32` 1.7 ms for 64 MiB. ZipCrypto cannot be vectorized, because each byte depends on the previous one.
+
+**Acceptance of A4.** Run `mise run bench -- --cases tests/bench/archive.json` on the final release build, foreground and alone on the machine. It uses one warm-up and 20 alternating samples and reports median, spread and peak memory. `archive-backup-large` is the case of I137 (173.2 against 136.2 MiB). The program runs need the `machine` resource of the [verification design](design-odin-verification.md) and are no part of `mise run test`; the suite has the deterministic memory test instead. Subtract `vault-one-kdf`, measured in the same run, for the time without the derivation.
+
+First measurement of the prototype, backup of a locked vault, medians and peak memory, load 25 to 35, one warm-up and 20 alternating samples (5 for 64 MiB). `vault.v1.bin` was filled up to the given size, because `backup` does not open it:
+
+| Case | Go | Before | Prototype |
+|---|---|---|---|
+| Empty vault | 192.7 ms, 73.3 MiB | 118.4 ms, 67.5 MiB | 128.3 ms, 67.6 MiB |
+| 22 MiB vault file | 304.6 ms, 139.8 MiB | 202.2 ms, 175.5 MiB | 193.9 ms, 89.6 MiB |
+| 64 MiB vault file | 506.8 ms, 266.0 MiB | 321.4 ms, 387.5 MiB | 285.4 ms, 67.6 MiB |
+
+The differences of the first row are noise: minimum 99.9 and 101.7 ms. Memory is the finding, and it repeats. `restore` needed 153.9 MiB against 189.0 MiB in Go in the audit and is not changed.
 
 Folder commands are not measured: `hdiutil` takes from tenths of a second to one second.
 
@@ -868,10 +1054,15 @@ Probes ran on macOS arm64 with Odin `dev-2026-12` in temporary directories, whic
 | V6 | An archive with nested entries got past the ZIP reader of the oracle. The sum of the sizes was 90 with the central directory at 129, so a sum rule accepts it; the range rule rejects it |
 | EINTR | `poll` returned EINTR for a handler installed with `SA_RESTART` |
 | slap | `slap.check` reports ``unknown tag `hidden` `` for a separate tag and nothing for `args:"hidden"` |
+| Sized read (A4) | The prototype passed 11 cases of size, growth, truncation and read failure on real files, a link (`ELOOP`) and a FIFO (no wait), and all 75 tests of `tests/parity/archive`, four of the read and ownership tests also with the address sanitizer. Replacing the source at the open was accepted before and is refused now. `odin check -vet` passed for the other three targets |
+| Mutants of the read | All five listed mutants changed the result of their test |
+| Decoding errors (A5) | A corpus of 895 documents and 20,011 documents with mutated times, 18,846 of them errors: text, code and stored result equal Go 1.27.3 with the prototype. Before, 370 of the 895 differed, for only three reasons: the phrase for array elements, the spelling of `folders`, and invalid times. Offsets of 24 hours are accepted by both and refused by both when saved |
+| Zone rules of invalid times (A5) | A new prototype written from the numbered steps above, with `gostd.quote_time`, against Go 1.27.3: 153,403 documents, 151,111 of them errors, no difference in text or acceptance. They include the 16 element documents, every example zone and all combinations of 5 signs, 7 hours, 8 minutes, 2 separators and 3 endings |
+| Scenario 5 and the existing scenarios of `archive` and `folder` | All passed in four role combinations with the prototype |
 | Composed and decomposed names | `hdiutil` returns the bytes it was given, so detection works |
 | Process start | Pipes of `core:os` have close-on-exec. A killed child reports its signal |
 
-Not run: anything on Linux or Windows, an archive written by Go on Windows, a mount of the same image by both programs, the replay adapter, the sanitizers and the benchmarks against the oracle. V4, V8 and the memory demand behind V6 follow from reading the source; for V4, interrupts from 60 to 600 ms after the start left no mount in Go.
+The probes of the first iteration came before the implementation; the package checks have since covered the replay, the sanitizers, the benchmarks and images mounted by both programs (I62, I103, I137). Never run: anything natively on Linux or on macOS amd64, and an archive written by Go on Windows. V4, V8 and the memory demand behind V6 follow from reading the source; for V4, interrupts from 60 to 600 ms after the start left no mount in Go.
 
 ## Shared interfaces
 
@@ -882,16 +1073,55 @@ Not run: anything on Linux or Windows, an archive written by Go on Windows, a mo
 | cli | `load_records` and `ensure_none_mounted` for `admin.Mount_Guard` |
 | cli-delivery | Handlers and options of `folder` and `archive`; `os_deps` for `cli.Services`; scenario files |
 | `tests/fixture/folders` | `Fake_Folders`, `fake_backend`, `scripted_exit` |
+| platform-cleanup | The [sized read](#sized-read): two procedures and one open mode, added after the removal. No existing procedure changes |
+| cli-delivery (D10) | [Regression evidence](#regression-evidence) for V12 and V19; this document needs no further correction |
+| cli-delivery | `tests/vectors/folder/decode-errors.tsv` and the scenario `malformed-records.json` for `folder status` |
+| verification | New checks: `test_read_mutants.py` without a resource, as `test_commit_mutants.py`; `malformed-records.json` with `keychain` and without `disk-image`; no new test needs `machine`. The parity tests stay one variant per sanitizer |
+
+#### Sized read
+
+In `src/storage/tree.odin` and `sys_posix.odin`:
+
+```odin
+READ_CHUNK :: 1024 * 1024
+Read_End   :: enum u8 { Exact, Short, Grown }
+
+// Never follows a link in the last element and never waits for the writer of a FIFO.
+open_regular    :: proc(sys: ^System, path: string, file: ^File, allocator: mem.Allocator) -> Error
+// Reads from the current position into one buffer of exactly size bytes.
+file_read_sized :: proc(sys: ^System, file: ^File, size: int, allocator: mem.Allocator) -> (data: []byte, end: Read_End, err: Error)
+```
+
+- `open_regular` uses the new private mode `Open_Mode.Read_Regular`: `O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK`. The flag `O_NONBLOCK` has no effect on a regular file. The procedure does not check the kind; the caller compares `file_stat` with what it expects before it reads.
+- `file_read_sized` allocates `size` bytes once, before the first read, with `make`. The caller has checked the size against its own limit; a negative one is an assertion failure. It then reads at most `READ_CHUNK` bytes per call until `size` bytes have arrived. A short read continues; `EINTR` repeats in `native_read`. After the last byte it reads **one more byte** into a local variable, which it wipes.
+- It never reads more than `size + 1` bytes and never grows the buffer.
+
+| Outcome | `data` | `end` | `err` |
+|---|---|---|---|
+| All bytes, then the end | owned by the caller, exactly `size` bytes, possibly none | `Exact` | none |
+| The end came early | nil | `Short` | none |
+| One more byte was there | nil | `Grown` | none |
+| Read error | nil | no meaning | `read PATH: REASON` |
+| Allocation failed | nil | no meaning | `Out_Of_Memory`, nothing was read |
+
+- **Wiping.** Every outcome except `Exact` wipes all `size` bytes with `crypto.zero_explicit` and then releases them. After `Exact` this duty passes to the caller. Set a flag directly before the successful return and let one `defer` act on it, so that no path is forgotten. The allocator may therefore be an ordinary one; no `secret.Arena` is needed. There is never a second copy.
+- **Fault injection.** `Open` once, `Stat` once in `file_stat`, `Read` before every call of `read` including the last probe, `Close` once. A hook of `Read` may change the file; the next `read` sees it. Names and meaning of the steps do not change.
+- **What it does not detect:** bytes changed in place without a change of the size.
+- `read_file`, `file_read` and `read_contents` keep their results and callers. They serve files without a known limit. `restore` keeps `read_file` for the archive, because it has no limit for a whole archive and stays below Go's memory.
 
 ### Needed
 
 | From | Interface |
 |---|---|
 | vault | `acquire_lock`, `acquire_mutation_lock`, `release_lock`, `replace_file`, `stage_file`, `commit_file`, `ensure_layout`, `remove_file`, `read_file`, `load_config`, `save_config`, `put_config`, `remove_config`, `load_meta`, `parse_meta`, `unwrap_dek`, `open_blob`, `uses_legacy_session_key`, and the file procedures below |
-| `gostd` | JSON, `quote`, `trim_space`, `is_control`, `clean_path`, `abs_path`, `format_rfc3339`, `normalize_rfc3339`, `clean_slash_path`; `secret.sanitize_password` |
+| `gostd` | JSON, `quote`, `quote_time`, `trim_space`, `is_control`, `clean_path`, `abs_path`, `format_rfc3339`, `normalize_rfc3339`, `clean_slash_path`; `secret.sanitize_password` |
 | session-admin | `session.load_dek`; `input.read_no_trim`, `read_password_line`, `read_fd`, `confirm` |
 | cli-delivery | `app.write`, `app.write_quiet`; `fault` |
 | process | `run_captured`, with the rules below |
+| platform-cleanup | The removal lands first; then `src/storage/tree.odin` and `sys_posix.odin` have one writer for the sized read, which `src/archive/backup.odin` needs before it can compile. `storage.remove_empty_dir` stays as it is |
+| Serial contract | `open_regular`, `file_read_sized`, `Read_End` and `READ_CHUNK` in its storage section, and the deviation V20 in the matrix under X09. No import rule changes |
+| cli-delivery | `config set KEY VALUE` and `folder status` in scenarios, as they are today |
+| verification | The resources of its registration table; benchmarks alone on the machine |
 
 `src/storage/tree.odin`, written by the `vault` package, has these file procedures. They are there because `System.fault` must cover them, and the purge needs the first two as well.
 
@@ -915,7 +1145,6 @@ file_sync, file_close :: proc(sys: ^System, file: ^File, allocator: mem.Allocato
 ```
 
 - `Step` gets `Stat`, `List_Dir` and `Truncate`.
-- On Windows `create_new` and `open_append` ask for `GENERIC_READ | GENERIC_WRITE` with all three share modes, and `file_write` appends by passing `OVERLAPPED` with both offset fields 0xFFFFFFFF. A handle with only `FILE_APPEND_DATA` could not truncate.
 - `contains(dir, path)`:
   1. `stat` of `dir` gives the device and inode to look for.
   2. Open the start directory. Try `path`. After ENOENT or ENOTDIR drop the last element of the text and try again, at most down to `/`. ENOTDIR means that the path is a file or lies below one; its directory is then the start. Any other error is returned.
@@ -923,7 +1152,6 @@ file_sync, file_close :: proc(sys: ^System, file: ^File, allocator: mem.Allocato
   4. Open its parent with `openat(fd, "..")`, close the previous descriptor and `fstat` the new one. If it equals the child, this is the root: false. Otherwise go to step 3.
 - Flags of these opens: close-on-exec and directory-only, without read access, because a directory above may be searchable but not readable, such as `/home` with mode 0711. On macOS that is `posix.O_SEARCH + {.DIRECTORY, .CLOEXEC}`. On Linux `posix.O_SEARCH` is empty; use `core:sys/linux` with `{.PATH, .DIRECTORY, .CLOEXEC}`. All calls are repeated after EINTR. Report them as the steps `.Open_Dir` and `.Stat`.
 - The kernel resolves links, so no path resolution is needed. Never append `/..` to the text: it fails for a file and can exceed the length limit.
-- On Windows `..` is resolved by text. Open with access `FILE_READ_ATTRIBUTES`, all share modes and `FILE_FLAG_BACKUP_SEMANTICS`, without which a directory cannot be opened. `Not_Exist`, `ERROR_DIRECTORY` and an object without `FILE_ATTRIBUTE_DIRECTORY` drop the last element. Take the final path with `GetFinalPathNameByHandleW`, then drop one element at a time down to the volume root (`\\?\C:\` or `\\?\UNC\server\share\`), open each and compare volume serial number and file index.
 - `remove_tree` opens each directory without following a link and removes entries relative to it, so that a directory replaced by a link during the walk is not followed.
 
 The child-process helper is `process.run_captured` of the [bws design](design-odin-bws.md#interface). This area needs these rules, and `/usr/bin/security` needs the first two as well:
@@ -958,142 +1186,7 @@ kinko_dev --path "$tmp/project" folder unlock private   # holds until Ctrl-C
 
 ## Appendix: checked drafts
 
-These texts passed the checks described above. They are starting points for `specs/` and `proofs/`.
-
-### Quint draft
-
-```quint
-// One registered folder, two owners, other kinko processes and crashes.
-// Every section that runs under the lifecycle lock is one action.
-module folder_lifecycle {
-  type End = Released | Not_Mounted | Busy_Timeout | Unmount_Failed | Crashed | Never
-  // Switches rewritten by the mutant check.
-  pure val RETRY_AT_EXIT = true
-  pure val CHECK_BEFORE_REMOVE = true
-  pure val SAVE_BEFORE_DELETE = true
-  pure val KEEP_WHEN_REPLACED = true
-  pure val CLEAN_AT_EXIT = true
-  pure val CLEAN_FAILED_MOUNT = true
-
-  val OWNERS = Set(1, 2)
-  var registered: bool
-  var storage: bool
-  var mounted: int            // 0, or the owner that mounted it
-  var holding: Set[int]       // owners in the foreground wait
-  var ended: int -> End       // how the last ownership of each owner ended
-  var busy: bool              // another live process holds the lifecycle lock
-  var directory: bool         // mount directory exists
-  var made: int -> bool       // the owner remembers that it created the mount directory
-  // History, not program state: the owner whose latest unlock created the directory
-  // that exists now, or 0. Only the disappearance of the directory or a later unlock
-  // of the same owner that finds it already there resets it.
-  var dir_owner: int
-  var code: int               // exit code of the last command
-  var last: { op: str, owner: int, flag: str }
-
-  action keep_all = all { registered' = registered, storage' = storage, mounted' = mounted, holding' = holding,
-    ended' = ended, busy' = busy, directory' = directory, made' = made, dir_owner' = dir_owner }
-  action refuse(c, op, p, f) = all { keep_all, code' = c, last' = { op: op, owner: p, flag: f } }
-
-  action init = all { registered' = false, storage' = false, mounted' = 0, holding' = Set(), ended' = OWNERS.mapBy(_ => Never),
-    busy' = false, directory' = false, dir_owner' = 0, made' = OWNERS.mapBy(_ => false), code' = 0, last' = { op: "init", owner: 0, flag: "" } }
-
-  // flag: ok, save_fails, unsynced (config replaced, directory sync failed), crash_before_save, crash_after_save
-  action add(f) = if (registered) refuse(11, "add", 0, f) else all {
-    registered' = f.in(Set("ok", "unsynced", "crash_after_save")),
-    storage' = (storage or not(f == "save_fails" or (f == "unsynced" and not(KEEP_WHEN_REPLACED)))),
-    mounted' = mounted, holding' = holding, ended' = ended, busy' = busy, directory' = directory, made' = made, dir_owner' = dir_owner,
-    code' = if (f.in(Set("save_fails", "unsynced"))) 13 else 0, last' = { op: "add", owner: 0, flag: f } }
-
-  // flag: ok, mount_fails, crash_after_mount
-  action unlock(p, f) = all { not(p.in(holding)),
-    if (not(registered)) refuse(11, "unlock", p, f)
-    else if (busy) refuse(12, "unlock", p, f)
-    else if (not(storage)) refuse(13, "unlock", p, f)
-    else if (mounted != 0) refuse(11, "unlock", p, f)
-    else val creates = not(directory)
-      val left_over = f == "mount_fails" and not(CLEAN_FAILED_MOUNT)
-      all {
-      mounted' = if (f == "mount_fails") 0 else p,
-      holding' = if (f == "ok") holding.union(Set(p)) else holding,
-      ended' = if (f == "crash_after_mount") ended.set(p, Crashed) else if (f == "mount_fails") ended.set(p, Not_Mounted) else ended.set(p, Never),
-      directory' = (directory or f != "mount_fails" or left_over),
-      made' = made.set(p, f != "mount_fails" and creates),
-      dir_owner' = if (creates and (f != "mount_fails" or left_over)) p else if (dir_owner == p) 0 else dir_owner,
-      registered' = registered, storage' = storage, busy' = busy,
-      code' = if (f == "mount_fails") 13 else 0, last' = { op: "unlock", owner: p, flag: f } } }
-
-  // flag: ok, lock_freed (the other process finishes while the owner waits), unmount_fails, crash
-  action leave(p, f) = all { p.in(holding),
-    val blocked = busy and not(f == "lock_freed" and RETRY_AT_EXIT)
-    all {
-      registered' = registered, storage' = storage, holding' = holding.exclude(Set(p)),
-      busy' = (busy and f != "lock_freed"),
-      last' = { op: "leave", owner: p, flag: f },
-      if (f == "crash") all { mounted' = mounted, directory' = directory, made' = made, dir_owner' = dir_owner, ended' = ended.set(p, Crashed), code' = 0 }
-      else if (blocked) all { mounted' = mounted, directory' = directory, made' = made, dir_owner' = dir_owner, ended' = ended.set(p, Busy_Timeout), code' = 12 }
-      else if (mounted != 0 and f == "unmount_fails") all { mounted' = mounted, directory' = directory, made' = made, dir_owner' = dir_owner, ended' = ended.set(p, Unmount_Failed), code' = 13 }
-      else {
-        val gone = made.get(p) and CLEAN_AT_EXIT
-        all { mounted' = 0, directory' = (directory and not(gone)), dir_owner' = if (gone) 0 else dir_owner,
-          made' = made.set(p, false), ended' = ended.set(p, Released), code' = 0 } } } }
-
-  action lock_folder(f) =
-    if (not(registered)) refuse(11, "lock", 0, f) else if (busy) refuse(12, "lock", 0, f)
-    else if (mounted != 0 and f == "unmount_fails") refuse(13, "lock", 0, f)
-    else all { mounted' = 0, registered' = registered, storage' = storage, holding' = holding, ended' = ended, busy' = busy,
-      directory' = directory, made' = made, dir_owner' = dir_owner, code' = 0, last' = { op: "lock", owner: 0, flag: f } }
-
-  // flag: ok, keep, save_fails, unsynced, crash_between (after the first of the two effects)
-  action remove(f) =
-    if (not(registered)) refuse(11, "remove", 0, f) else if (busy) refuse(12, "remove", 0, f)
-    else if (CHECK_BEFORE_REMOVE and mounted != 0) refuse(11, "remove", 0, f)
-    else if (f == "save_fails") refuse(13, "remove", 0, f)
-    else all {
-      registered' = (f == "crash_between" and not(SAVE_BEFORE_DELETE)),
-      storage' = (storage and (f.in(Set("keep", "unsynced")) or (f == "crash_between" and SAVE_BEFORE_DELETE))),
-      mounted' = mounted, holding' = holding, ended' = ended, busy' = busy, directory' = directory, made' = made, dir_owner' = dir_owner,
-      code' = if (f == "unsynced") 13 else 0, last' = { op: "remove", owner: 0, flag: f } }
-
-  action other(on) = all { busy != on, busy' = on, registered' = registered, storage' = storage, mounted' = mounted, holding' = holding,
-    ended' = ended, directory' = directory, made' = made, dir_owner' = dir_owner, code' = 0, last' = { op: "other", owner: 0, flag: if (on) "take" else "free" } }
-
-  // The user or the system detaches the volume.
-  action detach = all { mounted != 0, mounted' = 0, registered' = registered, storage' = storage, holding' = holding, ended' = ended,
-    busy' = busy, directory' = directory, made' = made, dir_owner' = dir_owner, code' = 0, last' = { op: "detach", owner: 0, flag: "" } }
-
-  action step = any {
-    { nondet f = Set("ok", "save_fails", "unsynced", "crash_before_save", "crash_after_save").oneOf() add(f) },
-    { nondet p = OWNERS.oneOf() nondet f = Set("ok", "mount_fails", "crash_after_mount").oneOf() unlock(p, f) },
-    { nondet p = OWNERS.oneOf() nondet f = Set("ok", "lock_freed", "unmount_fails", "crash").oneOf()
-      all { f != "lock_freed" or busy, leave(p, f) } },
-    { nondet f = Set("ok", "unmount_fails").oneOf() lock_folder(f) },
-    { nondet f = Set("ok", "keep", "save_fails", "unsynced", "crash_between").oneOf() remove(f) },
-    { nondet on = Set(true, false).oneOf() other(on) },
-    detach,
-  }
-
-  // Encrypted data of a registered folder is never deleted.
-  val record_has_storage = registered implies storage
-  // Storage is never deleted under a live mount.
-  val no_live_delete = mounted != 0 implies storage
-  // An owner that ended by itself leaves its mount only for a reported reason:
-  // detaching failed, or another process held the lock until the deadline.
-  val no_silent_leak = OWNERS.forall(p => (mounted == p and not(p.in(holding))) implies ended.get(p).in(Set(Busy_Timeout, Unmount_Failed, Crashed)))
-  // If the lock becomes free during the wait, the folder is closed.
-  val freed_closes = (last.op == "leave" and last.flag == "lock_freed") implies mounted == 0
-  // A mount directory that an owner created goes away with a clean end and after a failed mount.
-  val directory_removed = OWNERS.forall(p => (dir_owner == p and ended.get(p).in(Set(Released, Not_Mounted))) implies not(directory))
-  val safe = and { record_has_storage, no_live_delete, no_silent_leak, freed_closes, directory_removed }
-
-  // Witnesses, each must be violated.
-  val never_second_owner = holding.size() < 2
-  val never_foreign_close = not(last.op == "leave" and last.owner == 1 and ended.get(1) == Released and 2.in(holding) and mounted == 0)
-  val never_orphan_storage = registered or not(storage)
-  val never_kept_directory = not(directory and ended.get(1) == Released and holding == Set() and mounted == 0)
-  val never_leak = not(mounted != 0 and holding == Set())
-}
-```
+These texts passed the checks described above. The kernel proof was the starting point for `proofs/ArchiveKernelProofs.lean`, which is the current source.
 
 ### Lean draft
 

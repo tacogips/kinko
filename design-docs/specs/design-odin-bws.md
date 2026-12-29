@@ -23,9 +23,9 @@ Text marked **confirmed** was tested for this document. See [What was confirmed]
 | Path | Content | Imports from this repository |
 |---|---|---|
 | `src/provider` | `contract.odin` (types), `classify.odin` (failure classes), `choose.odin` (leaves, provider choice), `doctor.odin` (doctor types) | `app`, `fault`, `gostd`, `process`, `secret`, `sync/model` |
-| `src/process` | `lookup.odin`, `env.odin`, `windows_rules.odin`, `start_*.odin`, `signal_*.odin`, `status.odin`, `spawn_*.odin`, `capture_unix.odin`, `capture_windows.odin`. Written by the `process` package | `fault`, `gostd`, `secret`, `process/kernel` |
+| `src/process` | `lookup_*.odin`, `env.odin`, `process.odin`, `status.odin`, `spawn_unix.odin`, `unix_ops.odin`, `capture.odin`, `capture_unix.odin`, and later `piped_unix.odin` and `helper_path.odin`. Written by the `process` package | `fault`, `gostd`, `secret`, `process/kernel` |
 | `src/process/kernel` | `package capture`: pure rules for one captured child. Extracted to Lean | none |
-| `src/bws` | `config.odin`, `config_file.odin`, `config_file_{unix,windows}.odin`, `url.odin`, `ip.odin`, `environment.odin`, `client.odin`, `response.odin`, `redact.odin`, `adapter.odin`, `transport.odin`, `sdk_gate.odin`, `project.odin`, `open.odin`, `doctor.odin`, `doctor_output.odin` | `provider`, `process`, `app`, `fault`, `gostd`, `secret`, `storage`, `bws/kernel`, `bws/format` |
+| `src/bws` | `config.odin`, `config_file.odin`, `config_file_unix.odin`, `url.odin`, `ip.odin`, `environment.odin`, `client.odin`, `response.odin`, `redact.odin`, `adapter.odin`, `transport.odin`, `sdk_gate.odin`, `project.odin`, `open.odin`, `doctor.odin`, `doctor_output.odin` | `provider`, `process`, `app`, `fault`, `gostd`, `secret`, `storage`, `bws/kernel`, `bws/format` |
 | `src/bws/kernel` | `package transport`: transport choice and exposure rule. Extracted to Lean | none |
 
 `src/cli/providers.odin` holds the provider table and is the only place that names both the engine and `bws`.
@@ -37,7 +37,7 @@ Import rules. `verify:packages` checks direct imports against the [import table]
 - `src/bws/format` imports `src/sync/model` and `src/sync/kernel`, but not `src/sync`. Nothing below `src/bws` imports `src/cli`, `src/admin`, `src/shell` or slap.
 - Both kernels import nothing.
 
-Core packages: `core:crypto/sha2`, `core:crypto` (random bytes, `zero_explicit`), `core:encoding/hex`, `core:strings`, `core:time`, `core:sys/posix`, `core:sys/windows`. No `core:os` process procedure is used.
+Core packages: `core:crypto/sha2`, `core:crypto` (random bytes, `zero_explicit`), `core:encoding/hex`, `core:strings`, `core:time`, `core:sys/posix`. No `core:os` process procedure is used.
 
 ## The provider boundary
 
@@ -281,21 +281,6 @@ bws uses `stdout_limit` = 256 MiB. Go has no limit.
 
 One difference to Go is deliberate. Go waits for the end of both streams even after it killed the child. A grandchild that keeps a pipe open can then block kinko forever, with the mutation lock held. In Odin the deadline ends the call and the result is a timeout (**confirmed** on both sides).
 
-### Windows
-
-`Request.stdin` must be nil here. Otherwise nothing is started, and the result is `Start` with `standard input for a captured child is not supported on Windows`, see the [contract](design-odin-migration.md#child-processes).
-
-`capture_windows.odin` uses `CreateProcessW` with the resolved path, the handle list, the environment block and the rules of the secrets-shell design. The same kernel decides.
-
-1. `CreatePipe` twice without security attributes, so no end is inheritable. Open `NUL` for reading in the same way. Then set `HANDLE_FLAG_INHERIT` with `SetHandleInformation` on the two write ends and on `NUL` only. The read ends never have it.
-2. Right after `CreateProcessW` returns, also after a failure, save `GetLastError`, then close `NUL` and both write ends in kinko, and overwrite the UTF-16 command line and environment block. With a write end left open in kinko, `PeekNamedPipe` would never report `ERROR_BROKEN_PIPE`, and every call would run into its deadline. Close the thread handle too.
-3. Loop without a thread. For each open pipe call `PeekNamedPipe`, then `ReadFile` for at most the bytes it reported. `ERROR_BROKEN_PIPE` from either means closed. If a pass read something, start the next pass at once.
-4. If a pass read nothing, pause for 1 ms, doubled up to 10 ms and never longer than the remaining time; a read resets it. While the child runs, the pause is `WaitForSingleObject(process, ms)`; `WAIT_OBJECT_0` feeds `EXITED`, and `GetExitCodeProcess` gives the code. After `EXITED` the pause is `Sleep(ms)`: the handle of an ended process stays signalled, so waiting for it would return at once and the loop would use a whole core while a grandchild holds a pipe.
-5. On a failure use the order of macOS and Linux: `WaitForSingleObject(process, 0)`, feed the failure, and if `must_kill` holds call `TerminateProcess`, feed `KILLED`, call `WaitForSingleObject(process, INFINITE)` and feed `EXITED`. `TerminateProcess` fails with `ERROR_ACCESS_DENIED` if the child ended in the meantime. Ignore its result and wait and feed `EXITED` in this case too; the first failure stays.
-6. Close the process handle and both read ends on every path.
-
-The calls type-check for `windows_amd64`; nothing was run there.
-
 ## Configuration
 
 ### Precedence (E08, F24)
@@ -335,7 +320,6 @@ Read in this order. Each failure stops.
 
 Open with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`. Go uses a plain open, which would block on a FIFO. If a link appears between steps 1 and 2, `ELOOP` gives the text of step 3.
 
-On Windows Go never sees mode 0600, so it rejects every config file at step 4. Odin does the same: use `--bws-server-url`, variables or encrypted settings there.
 
 Parser, following `parseBWSConfig`:
 
@@ -426,7 +410,6 @@ Each call, also `--version`, makes a new directory `kinko-bws-<random>` in `TMPD
 
 - `mkdir` with mode 0700 and a random decimal suffix, up to 10,000 tries on `EEXIST`. Then `.bws` with 0700 and `.bws/config` with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600. Use `chmod` on the first directory as Go does.
 - Failure: `prepare isolated BWS environment: <path error>`. The version check uses the same procedure and text.
-- On Windows the parent directory comes from `GetTempPathW`, and `SYSTEMROOT` is added by the environment rules of the secrets-shell design.
 - Remove with a walk that does not follow links. `bws` may have written state files there.
 - Environment, in this order: `BWS_ACCESS_TOKEN`, `HOME` (the directory), `BWS_CONFIG_FILE`, `BWS_PROFILE=default`, then `PATH`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `SSL_CERT_FILE`, `SSL_CERT_DIR` if the parent has a nonempty value. Nothing else.
 
@@ -722,18 +705,18 @@ Checked on macOS arm64 with Odin `dev-2026-12` and Go 1.27.3. The programs were 
 | `select_transport` with stubs, clone of the cleanup ID | Small Odin tests with `-vet` and fatal bad memory |
 | Fixture on two file systems | A hard link from the build output to `/tmp` fails with `EXDEV`. A symbolic link works, and `argv[0]` is the path of the link |
 | Limits in Go | Config lines of 65,534 to 65,537 bytes with and without LF, loopback addresses, `strconv.Atoi` at the limits, and 14 URL errors with `@` in several places |
-| Declarations for Linux and Windows | Type-check for `linux_amd64` and `windows_amd64`, including the pipes, the pause and the clean up after `CreateProcessW`. Not run |
+| Declarations for Linux | Type-check for `linux_amd64`. Not run |
 | Go with a grandchild on the pipe | A 300 ms deadline returned after 2 s: success if the child had exited, else `signal: killed` |
 | URL port, Odin prototype against the Go code | 300,000 generated URLs. All results and error texts equal |
 | `unicode.to_lower` | Equal to Go for all code points |
 | Config parser, JSON decoding texts, redaction, identities, URL table | Taken from output of the Go code. Texts of file errors, lookup errors and response checks were read in the source |
 | Doctor | 19 cases run in Go with a script as `bws`. Read in the source only: `format=N`, a path map error, an output error, and the canary steps after the capability check |
 | Preflight texts | Oracle, with temporary directories |
-| Quint model | TLC, whole state space: 1,697 states, no violation. Five witnesses reached |
+| Quint model | With TLC, which the project no longer uses, whole state space: 1,697 states, no violation. Five witnesses reached |
 | Lean | Both proof files pass `raven-lean prove` |
 | Mutants | 13 of 13 in Quint and 7 of 7 in Lean rejected. The theorem added for the exit before a failure also rejects `must_kill` without its check of `reaped` |
 
-Not checked: any code on Linux or Windows, the replay adapter, the real `bws` program, and the canary steps.
+Not checked: any code on Linux, the replay adapter, the real `bws` program, and the canary steps.
 
 ## Tests
 
@@ -742,7 +725,6 @@ Not checked: any code on Linux or Windows, the replay adapter, the real `bws` pr
 `tests/fake_bws` is an Odin program. The test task builds it once below `.raven`. The fixture makes a fresh directory with one name for each scenario: `stub-success`, `stub-stateful`, `stub-garbage`, `stub-nonzero`, `stub-slow`, `stub-remote`, `stub-partial` and `stub-partial-delete`. It finds the scenario and its files from `argv[0]`, because kinko passes the resolved path there and nothing else reaches the child. The oracle can use the same program.
 
 - On macOS and Linux the names are symbolic links to the absolute path of the program. Hard links, as in Go, fail with `EXDEV` when `.raven` and `TMPDIR` are on different file systems, as on the development machine. A copy would work, but on Linux a program that was just written can fail with `ETXTBSY` while another test thread starts a child.
-- On Windows links need a privilege. There the fixture copies the program once per directory as `stub-success.exe` and hard-links the other names, also with `.exe`, to this copy. The program removes `.exe` before it reads the scenario.
 - Files: `calls.log` (one `call` per start), `mutations.log` (`create NAME`, `edit ID`, `delete`), `remote.json`, `state.json`.
 - Exit codes: 9 if the token is not `fixture-kinko-token` or `KINKO_BWS_ACCESS_TOKEN` or `PARENT_ONLY_MARKER` is set; 5 without the four output arguments; 7 for a malformed create or edit; 8 for too few arguments; 6 for an unknown command; 4 for a simulated failure.
 - Follow `buildStubBWS` for the answers. `slow` sleeps 2 seconds.
@@ -783,7 +765,7 @@ T08 keeps the ownership rules: snapshot of existing IDs, prefix `kinko-real-test
 - A failed allocation at each step of a call leaves no directory, child or descriptor.
 - A canary with a scripted provider that fails at each step, an empty project and a failing random source. The cleanup ID is compared after both batches are destroyed.
 - `select_transport`: each row of its table with stubs, an adapter without the assignment, and a count of `close` calls of both providers through `open`.
-- A child that ended while a grandchild holds a pipe: no signal, the deadline is kept, and the process time of kinko stays below 50 ms. On Windows this is the test against the busy loop.
+- A child that ended while a grandchild holds a pipe: no signal, the deadline is kept, and the process time of kinko stays below 50 ms.
 - `choose`: every rule and every leaf text, with a second fake descriptor that supports only `Push` and `Pull` and whose provider has only `Read`; tokens and config values of white space alone. cli-delivery's `sync_provider_choice_test.odin` covers the same through the CLI. The planner tests of sync-plan should use it too.
 - A scan of argv, environment and all outputs of every fake call for the fixture values. A value may appear only in argv of `create` and `edit` under `cli-legacy`.
 - Differential scenarios in `tests/scenarios/bws/`: the doctor cases, with password input and a script or the fake as `KINKO_BWS_BIN`, and the preflight texts.
@@ -807,7 +789,7 @@ T08 keeps the ownership rules: snapshot of existing IDs, prefix `kinko-real-test
 
 Witnesses, which must be violated: a value was exposed, a result was unclear, a pipe outlived a child that ended well and no signal was sent, a write with too much output was unclear, and a later write had no second warning.
 
-Verify with `raven-quint verify specs/bws_call.qnt --main bws_call --invariant safe --backend tlc`. It picks a free port.
+Run the registered checks with `python -B scripts/package_checks.py run bws --only quint`.
 
 **Replay adapter**, `replay/bws_call/main.odin`. `begin` calls the real adapter through the `Provider` procedures. Its runner is `process.unix_runner(&ops)`, which is the real `run_captured_unix`. The adapter fills `process.Unix_Ops` from the variable `event` of the trace; `ctx` points to its cursor. `write` is never called, because `bws` has no input, and `close` does nothing. The output limit of the client is 1 KiB here. A cursor points to the next event of the call:
 

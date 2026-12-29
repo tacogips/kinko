@@ -1,6 +1,6 @@
 {
   "name": "backup-with-stray-file",
-  "platforms": ["darwin", "linux", "windows"],
+  "platforms": ["darwin", "linux"],
   "keychain": false,
   "secrets": ["harness-fixture-pw"],
   "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"},

@@ -22,6 +22,7 @@ Host :: struct {
 }
 Hook :: struct { data: rawptr, before: proc(data: rawptr, step: durable.Do) -> bool }
 Common :: struct { provider: string, args: []provider_api.Option, selector: sync.Selector, json: bool }
+Given :: enum u8 { Force, On_Conflict, Resolve, Delete, Yes, Resume, Max_Retries, Retry_Max_Delay }
 Direction_Options :: struct {
 	using common: Common,
 	operation: model.Operation,
@@ -33,6 +34,7 @@ Direction_Options :: struct {
 	retry: durable.Policy,
 	resume: durable.Resume,
 	progress: Progress_Mode,
+	given: bit_set[Given; u8],
 }
 Bootstrap_Options :: struct {
 	using common: Common,
@@ -63,7 +65,7 @@ settings_of :: proc(h: ^Host, o: Common, s: ^Snapshot) -> provider_api.Settings 
 }
 
 @(private)
-choose :: proc(h: ^Host, o: Common, leaf: provider_api.Leaf, s: ^Snapshot, offline := false) -> (^provider_api.Descriptor, fault.Error) {
+choose :: proc(h: ^Host, o: Common, leaf: provider_api.Leaf, s: ^Snapshot, offline := false, direction: ^Direction_Options = nil) -> (^provider_api.Descriptor, fault.Error) {
 	a := context.allocator
 	if offline && o.provider == "" {
 		for &row in h.providers {
@@ -72,6 +74,7 @@ choose :: proc(h: ^Host, o: Common, leaf: provider_api.Leaf, s: ^Snapshot, offli
 		return nil, provider_api.leaf_error(h.providers, leaf, a)
 	}
 	settings := settings_of(h, o, s)
+	settings.leaf = leaf
 	d, source, err := provider_api.choose(h.providers, leaf, o.provider, &settings, a)
 	if err.kind != .None do return nil, err
 	for &row, i in h.providers {
@@ -81,6 +84,12 @@ choose :: proc(h: ^Host, o: Common, leaf: provider_api.Leaf, s: ^Snapshot, offli
 	}
 	if d.check_args != nil {
 		if invalid := d.check_args(o.args, a); invalid.kind != .None do return nil, invalid
+	}
+	if d.check_leaf != nil {
+		if invalid := d.check_leaf(leaf, o.args, a); invalid.kind != .None do return nil, invalid
+	}
+	if direction != nil {
+		if invalid := refused_options(d, direction, a); invalid.kind != .None do return nil, invalid
 	}
 	if source == .Only_Configured {
 		text, ae := strings.concatenate({"Using sync provider ", d.name, ", the only one configured.\n"}, a)
@@ -92,8 +101,10 @@ choose :: proc(h: ^Host, o: Common, leaf: provider_api.Leaf, s: ^Snapshot, offli
 }
 
 @(private)
-open_provider :: proc(h: ^Host, o: Common, s: ^Snapshot, d: ^provider_api.Descriptor, purpose: provider_api.Purpose) -> (provider_api.Provider, fault.Error) {
+open_provider :: proc(h: ^Host, o: Common, s: ^Snapshot, d: ^provider_api.Descriptor, purpose: provider_api.Purpose, leaf: provider_api.Leaf) -> (provider_api.Provider, fault.Error) {
 	settings := settings_of(h, o, s)
+	settings.leaf = leaf
+	if d.exchange do settings.private = private_view(s)
 	p, problem := d.open(&settings, purpose, context.allocator)
 	return p, problem.err
 }

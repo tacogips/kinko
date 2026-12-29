@@ -7,7 +7,6 @@ import "core:testing"
 
 import "../../../src/admin"
 import "../../../src/app"
-import "../../../src/gostd"
 
 @(test)
 zoneinfo_matches_go :: proc(t: ^testing.T) {
@@ -75,46 +74,35 @@ zoneinfo_handles_defaults_and_three_footer_rules :: proc(t: ^testing.T) {
 	testing.expect(t, !valid)
 }
 
-when ODIN_OS != .Windows {
-	@(test)
-	zone_source_uses_the_environment_snapshot :: proc(t: ^testing.T) {
-		env: app.Environment
-		zone := admin.local_zone(&env, EPOCH)
-		testing.expect(t, admin.format_local(EPOCH, zone) != "")
-		blank := [1]string{"TZ="}
-		env.vars = blank[:]
-		testing.expect_value(t, admin.local_zone(&env, EPOCH).name, "UTC")
-		named := [1]string{"TZ=:GMT"}
-		env.vars = named[:]
-		testing.expect_value(t, admin.local_zone(&env, EPOCH).name, "GMT")
-		cwd, err := os.get_working_directory(context.temp_allocator)
-		if !testing.expect(t, err == nil) do return
-		absolute := [1]string{fmt.tprintf("TZ=:%s/tests/vectors/zoneinfo/Australia-Sydney.tzif", cwd)}
-		env.vars = absolute[:]
-		testing.expect_value(t, admin.local_zone(&env, EPOCH).name, "AEDT")
-	}
+@(test)
+zone_source_uses_the_environment_snapshot :: proc(t: ^testing.T) {
+	env: app.Environment
+	zone := admin.local_zone(&env, EPOCH)
+	testing.expect(t, admin.format_local(EPOCH, zone) != "")
+	blank := [1]string{"TZ="}
+	env.vars = blank[:]
+	testing.expect_value(t, admin.local_zone(&env, EPOCH).name, "UTC")
+	named := [1]string{"TZ=:GMT"}
+	env.vars = named[:]
+	testing.expect_value(t, admin.local_zone(&env, EPOCH).name, "GMT")
+	cwd, err := os.get_working_directory(context.temp_allocator)
+	if !testing.expect(t, err == nil) do return
+	absolute := [1]string{fmt.tprintf("TZ=:%s/tests/vectors/zoneinfo/Australia-Sydney.tzif", cwd)}
+	env.vars = absolute[:]
+	testing.expect_value(t, admin.local_zone(&env, EPOCH).name, "AEDT")
 }
 
 @(test)
 explosion_path_and_token_match_go :: proc(t: ^testing.T) {
-	cases := [?]struct{path, base: string, windows, want: bool}{
-		{"/tmp/key", "/", false, true},
-		{"/tmpfoo", "/tmp", false, false},
-		{"/tmp/..x", "/tmp", false, false},
-		{"tmp/file", "/tmp", false, false},
-		{"tmp/file", ".", false, true},
-		{`C:\Foo\Bar`, `c:\`, true, true},
-		{`C:\Foo\Bar`, `c:\FOO`, true, true},
-		{`C:\Foo\Bar`, `D:\Foo`, true, false},
-		{`\\host\share\sub`, `\\HOST\SHARE`, true, true},
+	cases := [?]struct{path, base: string, want: bool}{
+		{"/tmp/key", "/", true},
+		{"/tmpfoo", "/tmp", false},
+		{"/tmp/..x", "/tmp", false},
+		{"tmp/file", "/tmp", false},
+		{"tmp/file", ".", true},
 	}
 	for test in cases {
-		name, base := 0, 0
-		if test.windows {
-			name = gostd.volume_name_len_windows(test.path)
-			base = gostd.volume_name_len_windows(test.base)
-		}
-		testing.expect_value(t, admin.is_within(test.path, test.base, name, base, test.windows), test.want)
+		testing.expect_value(t, admin.is_within(test.path, test.base), test.want)
 	}
 	token := admin.explosion_token("/tmp/kinko-kat")
 	testing.expect_value(t, string(token[:]), "D66EBAFCE936")

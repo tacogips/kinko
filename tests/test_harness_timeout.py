@@ -19,7 +19,6 @@ class HarnessTest(unittest.TestCase):
                 h.run([sys.executable, "-c", "raise SystemExit(7)"])
             self.assertEqual(failure.exception.code, 7)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX process groups")
     def test_timeout_releases_descendant_lock(self):
         import fcntl
 

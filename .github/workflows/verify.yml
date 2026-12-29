@@ -37,10 +37,18 @@ jobs:
           veil_path="$(mise exec -- python -B scripts/package_checks.py veil-path)"
           printf 'TMPDIR=%s\n' "$build_tmp" >> "$GITHUB_ENV"
           printf 'path=%s\n' "$veil_path" >> "$GITHUB_OUTPUT"
+      - name: Prepare the native Rust toolchain for the helper checks
+        shell: bash
+        run: |
+          raven_home="$(cd .raven && pwd -P)"
+          rust_version="$(mise exec -- python -B -c 'import tomllib; print(tomllib.load(open("helper/kinko-iroh/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          RUSTUP_HOME="$raven_home/rust/rustup" CARGO_HOME="$raven_home/rust/cargo" \
+            rustup toolchain install "$rust_version" --profile minimal --no-self-update
+      - run: mise run helper:prepare
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.veil.outputs.path }}
-          key: veil-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'scripts/package_checks.py', 'specs/**/*.qnt', 'tests/checks/*.json', 'tests/vectors/foundation/quint-definedness.json') }}
+          key: veil-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'scripts/package_checks.py', 'scripts/check_run.py', 'specs/**/*.qnt', 'tests/checks/*.json', 'tests/vectors/foundation/quint-definedness.json') }}
       - run: mise run test
         env:
           # Hosted runners use the checked-in oracle vectors.
@@ -63,58 +71,52 @@ jobs:
         with:
           cache: false
       - run: mise run vet
-      - run: mise run test:slap
-      - run: mise run test:parity
-      - run: mise run smoke
-        env:
-          KINKO_DEV_ROOT: ${{ runner.temp }}/kinko-smoke
-      - name: Build and run static musl binaries
-        shell: bash
-        run: |
-          scratch="$(mktemp -d "$RUNNER_TEMP/kinko-musl.XXXXXXXX")"
-          trap 'rm -rf -- "$scratch"' EXIT
-          mise exec -- scripts/build-target.sh linux amd64 "$scratch/kinko"
-          mise exec -- scripts/build-target.sh linux amd64 "$scratch/errno_vectors" tests/errno_vectors
-          file "$scratch/errno_vectors" | grep -F 'statically linked'
-          "$scratch/errno_vectors"
-          export KINKO_DATA_DIR="$scratch/data" KINKO_CONFIG="$scratch/bootstrap.toml"
-          test "$("$scratch/kinko" --kinko-dir "$KINKO_DATA_DIR" --config "$KINKO_CONFIG" version)" = "$(cat VERSION)"
 
   archives:
-    name: Release archives
+    name: Archives (${{ matrix.kind }})
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        kind: [release, homebrew]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+          submodules: recursive
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
         with:
           cache: false
+      - name: Prepare the Rust toolchain for archive targets
+        shell: bash
+        run: |
+          mise run builds:prepare
+          raven_home="$(cd .raven && pwd -P)"
+          rust_version="$(mise exec -- python -B -c 'import tomllib; print(tomllib.load(open("helper/kinko-iroh/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          RUSTUP_HOME="$raven_home/rust/rustup" CARGO_HOME="$raven_home/rust/cargo" \
+            rustup toolchain install "$rust_version" --profile minimal --no-self-update \
+              --target aarch64-unknown-linux-musl --target x86_64-unknown-linux-musl
+      - run: mise run helper:prepare
       - name: Stage and verify archives
+        if: matrix.kind == 'release'
         shell: bash
         run: |
           export RELEASE_DIR="$RUNNER_TEMP/kinko-release"
-          scratch="$(mktemp -d "$RUNNER_TEMP/kinko-version.XXXXXXXX")"
-          trap 'rm -rf -- "$scratch"' EXIT
           mise exec -- scripts/build-release.sh
-          mise exec -- python -B tests/release_scripts.py --check-release "$RELEASE_DIR" --native-output "$scratch/kinko"
-          export KINKO_DATA_DIR="$scratch/data" KINKO_CONFIG="$scratch/bootstrap.toml"
-          test "$("$scratch/kinko" --kinko-dir "$KINKO_DATA_DIR" --config "$KINKO_CONFIG" version)" = "$(cat VERSION)"
+          mise exec -- python -B tests/release_scripts.py --check-release "$RELEASE_DIR"
       - name: Stage and verify Homebrew archives
+        if: matrix.kind == 'homebrew'
         shell: bash
         run: |
           export RELEASE_DIR="$RUNNER_TEMP/kinko-homebrew"
-          mise exec -- scripts/build-homebrew-release.sh darwin-arm64 darwin-x64 linux-arm64 linux-x64
+          mise exec -- scripts/build-homebrew-release.sh darwin-arm64 linux-arm64 linux-x64
           mise exec -- scripts/render-homebrew-formula.sh "$(cat VERSION)"
           mise exec -- python -B tests/release_scripts.py --check-homebrew "$RELEASE_DIR"
           ruby -c "$RELEASE_DIR/Formula/kinko.rb"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-archives
-          path: |
-            ${{ runner.temp }}/kinko-release/
-            ${{ runner.temp }}/kinko-homebrew/
+          name: archives-${{ matrix.kind }}
+          path: ${{ runner.temp }}/kinko-${{ matrix.kind }}/
           if-no-files-found: error
 
   secrets:

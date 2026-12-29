@@ -148,6 +148,11 @@ seal_blob :: proc(sys: ^storage.System, key, plain: []byte, aad: string, allocat
 }
 
 open_blob :: proc(key: []byte, blob: string, aad: string, allocator: mem.Allocator) -> ([]byte, fault.Error) {
+	return open_bound(key, blob, aad, false, allocator)
+}
+
+@(private)
+open_bound :: proc(key: []byte, blob, aad: string, need_aad: bool, allocator: mem.Allocator) -> ([]byte, fault.Error) {
 	a := allocator
 	if len(key) == 0 do return nil, valid_aes_key(key, a)
 	doc: gostd.Json_Document
@@ -178,7 +183,8 @@ open_blob :: proc(key: []byte, blob: string, aad: string, allocator: mem.Allocat
 	bound, be := decode_base64(b.aad, a)
 	if be.kind != .None do return nil, be
 	defer delete(bound, a)
-	if len(bound) != 0 && aad != "" && crypto.compare_constant_time(bound, transmute([]byte)aad) == 0 {
+	if need_aad && len(bound) == 0 do return nil, decryption_failed()
+	if len(bound) != 0 && (need_aad || aad != "") && crypto.compare_constant_time(bound, transmute([]byte)aad) == 0 {
 		return nil, decryption_failed()
 	}
 	err = valid_aes_key(key, a)

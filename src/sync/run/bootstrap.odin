@@ -339,7 +339,7 @@ sync_bootstrap :: proc(h: ^Host, o: Bootstrap_Options) -> fault.Error {
 		d, err = choose(h, o.common, .Bootstrap, &s)
 		if err.kind != .None do return err
 	}
-	p, open_err := open_provider(h, o.common, &s, d, .Bootstrap)
+	p, open_err := open_provider(h, o.common, &s, d, .Bootstrap, .Bootstrap)
 	defer close_provider(&p)
 	if open_err.kind != .None do return open_err
 	c, maps_err := context_for(&s, &p, o.path_maps, a)

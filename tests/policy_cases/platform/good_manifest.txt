@@ -1,0 +1,2 @@
+src/archive/manifest.odin
+windows := true

@@ -1,6 +1,6 @@
 # kinko
 
-`kinko` is a local encrypted environment-variable manager written in Odin. The Odin release has been run and tested on macOS arm64. The macOS amd64 and Linux amd64 and arm64 builds have been cross-checked by the compiler and packaged. Native execution on those three targets is pending.
+`kinko` is a local encrypted environment-variable manager written in Odin. The project runs its verification on macOS arm64. Linux amd64 and arm64 builds are compiler-checked and packaged. The project does not run them for verification.
 
 ## Warning: Alpha Version
 
@@ -21,17 +21,84 @@
   and can always be manually locked.
 - Session wrap keys are stored in OS keychain backends (not in vault files).
 
+## Sync providers
+
+`kinko sync` ships with two providers, `iroh` and Bitwarden Secrets Manager
+(`bws`). For online sync, `--provider` takes precedence over the encrypted
+`sync.provider` setting. If neither is set, kinko uses the sole configured
+provider and names it on stderr. If zero or both are configured, the command
+fails and lists the choices.
+
+For a new setup between your own devices, choose `iroh` for an end-to-end
+encrypted transfer with no account or server-side copy. Choose `bws` if the
+devices cannot be online together, you need a stored copy or deletion
+propagation, or your team already uses Bitwarden. After `kinko peer id` on a
+device already configured for BWS, select `--provider=bws` on push and pull or
+set it once with `kinko config set sync.provider bws`.
+
+### Transfer between devices with iroh
+
+On the receiving device, unlock the vault and run `kinko peer id`. On the
+sending device, unlock its vault, then run these commands with the receiver's
+public ID.
+
+```bash
+kinko peer allow laptop RECEIVER_ID
+kinko sync push --provider=iroh --to laptop
+```
+
+Copy the value after `ticket=` from the sender and pull on the receiving
+device.
+
+```bash
+kinko sync pull --provider=iroh --from TICKET
+```
+
+Both devices must stay online with their commands running until the send
+ends. The ticket is valid for one send and only the allowed receiver can
+use it. It contains public information, including the sender's device ID
+and addresses, so share it privately. Use `kinko peer list` to review
+allowed devices and `kinko peer revoke NAME` to remove one.
+
+`--timeout` accepts durations from `1s` through `1h` and defaults to `10m`
+for the sender's wait and `1m` for the receiver's connection attempt. A push
+with `--dry-run` previews without issuing a ticket. A pull with `--dry-run`
+uses up the send and previews without writing to the vault.
+
+`iroh` supports push and pull for additions and updates. It has no deletions,
+sync status, baseline, resume, automatic retry, or maintenance commands.
+Different values for the same entry conflict unless you choose a resolution.
+Start a new push to get a fresh ticket for another pull. A transfer is no
+substitute for a backup.
+
+An iroh public relay can help the devices connect by default. A relay sees
+device IDs, network addresses, when the transfer takes place, and how much
+data moves. The content is encrypted end to end. Use
+`kinko config set sync.iroh.relay VALUE` with `default`, `none`, or an
+`https://` relay URL. Custom URLs require an ASCII hostname or IPv4 address.
+kinko rejects IPv6 literals and Punycode hostnames. With `none`, a transfer may
+fail across networks.
+
+A vault backup includes the device identity and allowed devices. Restoring it
+can bring back a peer you revoked after the backup. Restoring it onto a second
+device also gives that device the same identity, so both can receive sends
+intended for that ID. On the copy that needs a new identity, run
+`kinko config set sync.iroh.v1 ""` to clear the identity and allow list, then
+`kinko peer id` to create a new ID.
+
+A missing, incompatible, or failed `kinko-iroh` helper is reported with exit
+code 16. The [archive installation instructions](#release-archives) show
+where the helper goes.
+
 ## Bitwarden Secrets Manager synchronization
 
-`kinko sync` synchronizes encrypted-vault secret entries with one Bitwarden
-Secrets Manager project. Every sync command that reads cross-scope data asks
-for the vault password again and holds the vault mutation lock for a consistent
-snapshot. Secret values and access tokens are excluded from plans, progress,
-JSON output, checkpoints, and cleanup manifests.
+The `bws` provider synchronizes encrypted-vault entries with one Bitwarden
+Secrets Manager project. BWS sync commands that read across scopes ask for
+the vault password again and hold the vault mutation lock for a consistent
+snapshot. Secret values and access tokens are excluded from plans,
+progress, JSON output, checkpoints, and cleanup manifests.
 
-For online sync, `--provider` takes precedence over the encrypted
-`sync.provider` setting. If both are omitted and exactly one provider is
-configured, kinko names it on stderr and uses it. This release ships `bws`.
+`KINKO_BWS_*` environment variables configure the `bws` provider only.
 
 The compatibility defaults remain unchanged: an unfiltered `sync push` or
 `sync pull` selects all profiles, local path scopes, and shared entries;
@@ -392,10 +459,9 @@ sequenceDiagram
 
 The root `VERSION` file supplies the build version shown by `kinko version`.
 
-The Odin release drops Windows support on amd64 and arm64. Release archives use
-`kinko_<version>_<os>_<arch>.tar.gz`. The macOS arm64 archive has been run and
-tested on macOS arm64. The macOS amd64 and Linux amd64 and arm64 builds have been
-cross-checked by the compiler and packaged. They have yet to run natively.
+The Odin release drops Intel Macs and Windows. Release archives use
+`kinko_<version>_<os>_<arch>.tar.gz`. The project runs and tests the macOS arm64
+archive. It compiles and packages Linux amd64 and arm64 without native execution.
 
 Before the first push with this release, reset baselines for entries that a
 previous release marked as remote-only during a push or skipped during conflict
@@ -404,9 +470,10 @@ overwrite. Preview with `kinko sync reset --provider=bws --baseline` and the
 appropriate `--select-key`, `--select-profile`, or `--select-path` selectors.
 Repeat with `--yes` to apply, then review `kinko sync push --provider=bws --dry-run`.
 
-From macOS, stage and verify the four archives with the pinned toolchain.
+From macOS arm64, stage and verify the three archives with the pinned toolchain.
 
 ```bash
+mise run helper:prepare
 mise exec -- scripts/build-release.sh
 (cd .raven/release && shasum -a 256 -c SHA256SUMS)
 ```
@@ -417,6 +484,14 @@ used by the formula.
 
 ## Install
 
+### Release archives
+
+Extract `kinko_<version>_<os>_<arch>.tar.gz` and copy the executable
+`kinko_<version>_<os>_<arch>` and `kinko-iroh` into the same directory.
+You can rename the main executable to `kinko`. Keep the helper's name.
+It is only required for `iroh` transfers. The archive also contains
+`THIRD_PARTY_LICENSES` and `RUST_LIBRARY_LICENSES.html`.
+
 ### Homebrew
 
 ```bash
@@ -425,18 +500,26 @@ brew install kinko
 kinko version
 ```
 
-The Homebrew formula is maintained in `tacogips/homebrew-tap` and installs the latest published GitHub Release artifact for the current platform.
+The Homebrew formula is maintained in `tacogips/homebrew-tap`. Its separate
+archive contains `bin/kinko`, `libexec/kinko-iroh`, `README.md`, and the
+same two license files.
 
 ## Build and test
 
 ```bash
 mise install
 mise run build
+mise run helper:prepare
 mise run test
 ```
 
-`mise run build` prints the path to the checkout's executable. The development
-tasks use isolated data and bootstrap paths. `mise run dev-e2e` exercises the
+`mise run build` prints the path to the checkout's executable. The helper
+uses the Rust version in `helper/kinko-iroh/rust-toolchain.toml`. Staging
+Linux archives requires both Linux musl standard libraries for that
+toolchain.
+
+The development tasks use isolated data and bootstrap paths.
+`mise run dev-e2e` exercises the
 checkout CLI with a temporary vault and the host's session keychain.
 `mise run prove`, `mise run model`, and `mise run replay` check the Lean
 proofs, Quint models, and replay adapters. The local full gate uses the Go
@@ -815,6 +898,12 @@ kinko path prune-missing [--all-profiles] [--yes|-y] [--json]
 kinko config show|set <key> <value>
 kinko doctor
 kinko migration [--yes|-y] [--json]
+kinko peer id
+kinko peer allow NAME ID
+kinko peer list
+kinko peer revoke NAME
+kinko sync push --provider=iroh --to NAME [--timeout DURATION] [--dry-run]
+kinko sync pull --provider=iroh --from TICKET [--timeout DURATION] [--dry-run]
 kinko sync push --provider=bws [--force] [--dry-run] [--project-id <id>] [--json]
 kinko sync pull --provider=bws [--force] [--dry-run] [--project-id <id>] [--json]
 kinko export [shell] [--shared-only] [--with-scope-comments] [--exclude <k1,k2>]...
@@ -837,10 +926,14 @@ Note:
 
 ## BWS transport security
 
-kinko opens no network connections. The `bws` program makes all TLS
-connections with its own trust store. Keep `bws` updated. kinko pins the
+kinko itself opens no network connections. For sync it starts `bws` or its
+helper `kinko-iroh`, which do. The `bws` program makes its TLS connections
+with its own trust store. Keep `bws` updated. kinko pins the
 endpoints it passes to `bws` and accepts only HTTPS endpoints.
 
 ### Security review follow-up
 
-Default `sync push` and `sync pull` use the secured V2 runtime, including endpoint validation and state/path-mapping rules. Mutations require a value-safe provider or explicit `--bws-transport=cli-legacy --allow-secret-argv` acknowledgement. See [the security review](design-docs/specs/design-security-review-2026-11.md) for fixed findings and remaining improvements.
+BWS push and pull use the secured V2 runtime, including endpoint validation
+and state/path-mapping rules. Mutations require a value-safe transport or
+explicit `--bws-transport=cli-legacy --allow-secret-argv` acknowledgement.
+See [the security review](design-docs/specs/design-security-review-2026-11.md).

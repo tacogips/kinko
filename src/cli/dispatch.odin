@@ -9,6 +9,7 @@ import "../archive"
 import "../fault"
 import "../folder"
 import "../input"
+import "../peer"
 import "../secrets"
 import "../shell"
 import "../storage"
@@ -92,6 +93,7 @@ dispatch :: proc(s: ^Services, rt: ^app.Runtime, p: ^Parsed, sync_options: Sync_
 	admin_host := admin.Host{rt, s.env, {s, mount_check}, s.backing}
 	secrets_host := secrets.Host{rt, s.env, flag_changed(p, "path"), explicit_long_flag(rt.raw_args, "profile"), s.backing}
 	folder_host := folder.Host{rt, s.env, s.folders, s.backing}
+	peer_host := peer.Host{rt, s.env, s.backing}
 	archive_host := archive.Host{rt, s.env.sys, s.backing}
 
 	switch cmd in p.command {
@@ -129,6 +131,10 @@ dispatch :: proc(s: ^Services, rt: ^app.Runtime, p: ^Parsed, sync_options: Sync_
 	case Copy_Shared_To_Local: return secrets.copy(&secrets_host, {.Shared_To_Local, cmd.key, "", cmd.overwrite})
 	case Move_Local_To_Shared: return secrets.move(&secrets_host, {.Local_To_Shared, cmd.key, cmd.overwrite, cmd.yes})
 	case Move_Shared_To_Local: return secrets.move(&secrets_host, {.Shared_To_Local, cmd.key, cmd.overwrite, cmd.yes})
+	case Peer_Allow: return peer.allow(&peer_host, cmd.name, cmd.id)
+	case Peer_Id: return peer.show_id(&peer_host)
+	case Peer_List: return peer.list(&peer_host)
+	case Peer_Revoke: return peer.revoke(&peer_host, cmd.name)
 	case Profile_List: return secrets.profile_list(&secrets_host)
 	case Path_Prune_Missing: return secrets.prune_missing(&secrets_host, {cmd.all_profiles, cmd.yes, cmd.json})
 	case Export: return shell.export_scopes(&secrets_host, {cmd.shell, cmd.with_scope_comments, cmd.shared_only, transmute([]string)cmd.exclude[:]})

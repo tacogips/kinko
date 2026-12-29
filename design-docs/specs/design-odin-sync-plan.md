@@ -340,7 +340,7 @@ to_local         :: proc(logical: string, maps: []model.Path_Map, a: mem.Allocat
 - Maps given on the command line replace the stored ones completely.
 - Decode: unknown members are ignored, `null` means none. The type names in errors are `kinko.syncPathMap` and `[]kinko.syncPathMap`, for example `json: cannot unmarshal number into .0 of type kinko.syncPathMap`. Prefixes: `decode encrypted sync path maps: `, `validate encrypted sync path maps: `.
 - `to_logical` uses the longest root that contains the path. A root contains itself and everything below it. The logical path is the anchor, or the anchor, `/` and the rest of the path after the root. Root `/` has no extra separator.
-- `to_local` finds the anchor and appends a separator and the rest. The separator inside local paths is `\` on Windows and `/` elsewhere; a logical path always uses `/`, so both procedures convert.
+- `to_local` finds the anchor and appends a separator and the rest. Local and logical paths both use `/`, so nothing is converted.
 - Checked paths have no `.` and `..`, so `to_local` needs no cleaning and its result cannot leave the root. The Go check `logical path escapes its mapped root` cannot fail; use an assertion.
 - Nothing here touches the file system.
 
@@ -352,8 +352,6 @@ to_local         :: proc(logical: string, maps: []model.Path_Map, a: mem.Allocat
 | Starts with a letter and `:`, or with `\\` | `path uses unsupported platform volume syntax` |
 | `gostd.is_abs_path` is false | `path must be absolute` |
 | `gostd.clean_path` changes it | `path must already be cleaned` |
-
-On Windows this refuses all normal paths: `C:\x` and `\\srv\share\x` by the second check, `/work/project` and `\work` by the third, because they have no volume. So path scopes cannot be synchronized there. Go behaves the same; only the device form `\??\c:\x` passes in both. Shared entries work. Keep this and say so in the README.
 
 ## Local entries
 
@@ -721,10 +719,10 @@ A baseline that Go stored through D1 or D3 looks like any other and cannot be de
 
 ## Platform notes
 
-- No system call, thread, time or random source is used. The same code runs on macOS, Linux and Windows.
-- `check_local` uses `gostd.is_abs_path` and `gostd.clean_path`, which select the rules of the platform. On Windows a POSIX path such as `/work/project` gives `path must be absolute`, never `path must already be cleaned`.
-- Path maps from another platform are safe to decode: a root of the other platform is refused with a clear text, `path uses unsupported platform volume syntax` or `path must be absolute`.
-- The selection of the platform rules lives in `gostd`. The tests of the `_windows` versions belong to that package; here one test per platform checks the four texts.
+- No system call, thread, time or random source is used. The same code runs on macOS and Linux.
+- `check_local` uses `gostd.is_abs_path` and `gostd.clean_path`.
+- Path maps written by an older kinko on Windows are safe to decode: such a root is refused with a clear text, `path uses unsupported platform volume syntax` or `path must be absolute`.
+- The path rules live in `gostd`. One test here checks the four texts.
 
 ## Tests
 
@@ -799,7 +797,7 @@ The `sync-run` package writes these scenarios into `tests/scenarios/sync-run/`, 
 Three witnesses must be violated: a conflict occurs, an entry disappears on both sides, ownership outlives its baseline.
 
 ```sh
-raven-quint verify specs/sync_plan.qnt --main sync_plan --invariant safe --backend tlc
+python -B scripts/package_checks.py run sync-plan --only quint
 ```
 
 The checkpoint, crashes and unclear results are sync-run's model.
@@ -875,15 +873,14 @@ Small programs outside the repository, deleted afterwards:
 | Glob port in Odin | 1,000,000 random pairs of pattern and name, 144,155 with a malformed pattern: no difference to Go |
 | Kernel passes `raven-ir check` | Yes, no obligations. A field must not be called `local`: Lean reserves the word |
 | Lean proofs | All pass with Lean 4.36.0. All five mutants are rejected |
-| Quint model with the extracted kernel, including refused rules | TLC: 27,268 states, depth 13, no violation. Four of five mutants found, all three witnesses violated |
+| Quint model with the extracted kernel, including refused rules | With TLC, which the project no longer uses: 27,268 states, depth 13, no violation. Four of five mutants found, all three witnesses violated |
 | Go digests of the pull vectors, with and without `intended_*` | Printed by Go; `validateSyncPlanShape` accepts the plan with the three fields |
 | Offline status, reset of format 1, online status without a listing and with zero records | Go output is as described under [Status](#status) and [format 1](#state-format-1-f27) |
 | Unusual ownership keys | Go decodes them; both later checks quote the raw key |
 | Go merges a checkpoint into format 1 without a context | The result cannot be read again. So Odin refuses this |
-| Windows path rules of Go 1.27.3, run on macOS | `/work/project` is not absolute; `\??\c:\x` is absolute and clean |
 | SHA-256 speed in Odin | Table above; no own implementation is needed |
 
-Not run: the Odin planner itself, the JSON writer, the replay adapter and Windows. The sanitizer build of the glob program did not link on this machine (a missing `asan` symbol), so it ran without it. No slap behaviour was in question.
+Not run: the Odin planner itself, the JSON writer, and the replay adapter. The sanitizer build of the glob program did not link on this machine (a missing `asan` symbol), so it ran without it. No slap behaviour was in question.
 
 ## Shared interfaces
 

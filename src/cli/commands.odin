@@ -320,6 +320,10 @@ Command :: union {
 	Move_Shared_To_Local,
 	Password_Change,
 	Path_Prune_Missing,
+	Peer_Allow,
+	Peer_Id,
+	Peer_List,
+	Peer_Revoke,
 	Profile_List,
 	Restore,
 	Set,
@@ -435,6 +439,12 @@ ROOT_NODE := Node{type = Root, arity = {.None, 0, ""}, kids = {
 	}},
 	{type = Path, arity = {.None, 0, ""}, kids = {
 		{type = Path_Prune_Missing, arity = {.None, 0, ""}, parse = parse_leaf(Path_Prune_Missing)},
+	}},
+	{type = Peer, arity = {.None, 0, ""}, kids = {
+		{type = Peer_Allow, operands = " NAME ID", arity = {.Exact, 2, ""}, parse = parse_leaf(Peer_Allow)},
+		{type = Peer_Id, arity = {.None, 0, ""}, parse = parse_leaf(Peer_Id)},
+		{type = Peer_List, arity = {.None, 0, ""}, parse = parse_leaf(Peer_List)},
+		{type = Peer_Revoke, operands = " NAME", arity = {.Exact, 1, ""}, parse = parse_leaf(Peer_Revoke)},
 	}},
 	{type = Profile, arity = {.None, 0, ""}, kids = {
 		{type = Profile_List, arity = {.None, 0, ""}, parse = parse_leaf(Profile_List)},

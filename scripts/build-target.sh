@@ -104,9 +104,54 @@ PY
 
 validate_release_target() {
   case "$1:$2" in
-    darwin:amd64|darwin:arm64|linux:amd64|linux:arm64) ;;
+    darwin:arm64|linux:amd64|linux:arm64) ;;
     *) printf 'unsupported release target: %s/%s\n' "$1" "$2" >&2; return 1 ;;
   esac
+}
+
+# The options are consumed by both scripts that source this file.
+# shellcheck disable=SC2034
+parse_archive_options() {
+  archive_package=src
+  helper_dir=
+  local package_set=0
+  while [[ "${1:-}" == --package || "${1:-}" == --helper-dir ]]; do
+    if [[ -z "${2:-}" || "$2" == --* ]]; then
+      printf '%s requires a path\n' "$1" >&2
+      return 2
+    fi
+    case "$1" in
+      --package) archive_package="$2"; package_set=1 ;;
+      --helper-dir) helper_dir="$2" ;;
+    esac
+    shift 2
+  done
+  if [[ -n "$helper_dir" ]]; then
+    if [[ "$package_set" == 0 ]]; then
+      printf '%s\n' '--helper-dir requires --package' >&2
+      return 2
+    fi
+    helper_dir="$(cd -- "$helper_dir" && pwd -P)" || return
+  fi
+  archive_targets=("$@") archive_target_count=$#
+}
+
+build_helper() {
+  python -IB "$delivery_scripts/build-helper.py" --target "$1" "$2" "$3"
+}
+
+archive_helper() {
+  local platform="$1" arch="$2" output="$3" fixtures="$4"
+  if [[ -z "$fixtures" ]]; then
+    build_helper "$platform" "$arch" "$output" >&2 || return
+  else
+    output="$fixtures/${platform}_${arch}/kinko-iroh"
+    if [[ ! -f "$output" || -L "$output" || ! -x "$output" ]]; then
+      printf 'expected an executable helper fixture: %s\n' "$output" >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$output"
 }
 
 build_target() (

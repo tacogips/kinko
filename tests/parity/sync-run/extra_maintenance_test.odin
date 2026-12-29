@@ -176,10 +176,8 @@ TestPruneStopsAtEachFailedSaveAndCanFinishRemainingWork :: proc(t: ^testing.T) {
 		for step in ([?]storage.Step{.Create, .Chmod, .Write, .Sync_File, .Close, .Rename}) {
 			prune_save_failure(t, at, step)
 		}
-		when ODIN_OS != .Windows {
-			prune_save_failure(t, at, .Open_Dir)
-			prune_save_failure(t, at, .Sync_Dir)
-		}
+		prune_save_failure(t, at, .Open_Dir)
+		prune_save_failure(t, at, .Sync_Dir)
 	}
 }
 
@@ -312,60 +310,4 @@ TestPushOfOneNewEntryWithThousandUnchangedUsesThreeListsAndThreeSaves :: proc(t:
 	testing.expect_value(t, calls.list, 3)
 	testing.expect_value(t, calls.create, 1)
 	testing.expect_value(t, writes.seen, 3)
-}
-
-@(test)
-TestReconcileFillsMissingBaselineLocalPathFromConfiguredMap :: proc(t: ^testing.T) {
-	s: Test_Run
-	defer teardown(&s)
-	if !setup(t, &s) do return
-	paths, path_err := fake.fake_bws_paths(s.bench.root, s.a)
-	defer fake.destroy_paths(&paths, s.a)
-	if !no_error(t, path_err) || !bind_fake(t, &s, paths.stateful) do return
-	context.allocator = s.a
-	settings := provider.Settings{env = s.bench.rt.env, options = LEGACY_ARGS[:], runner = s.host.runner,
-		stderr = s.bench.rt.stderr, backing = s.host.backing}
-	p, problem := s.desc.open(&settings, .Maintain, s.a)
-	if !no_error(t, problem.err) do return
-	defer p.close(p.data)
-	dir := s.bench.rt.env.cwd
-	maps := [1]model.Path_Map{{"work", dir}}
-	maps_json, encode_err := json.marshal(maps[:], allocator = s.a)
-	if !testing.expect(t, encode_err == nil) do return
-	digest, digest_err := sync.path_map_digest(maps[:], s.a)
-	if !no_error(t, digest_err) do return
-	c := model.Context{machine = engine.MACHINE, boundary = p.boundary, path_maps = maps[:], path_map_digest = digest}
-	id := model.Identity{provider = c.boundary.identity, realm = c.boundary.realm, machine = c.machine,
-		profile = "dev", scope = model.SCOPE_PATH, path = "logical:work", key = "MAPPED"}
-	name, note, intended := s.desc.format.intended(id, s.a)
-	if !no_error(t, intended) do return
-	batch, created := p.create(p.data, {identity = id, name = name, metadata = note, value = engine.VALUES[1]}, s.a)
-	defer provider.destroy_batch(&batch)
-	if !no_error(t, created.err) || !testing.expect_value(t, len(batch.records), 1) do return
-	rows, observe_err := s.desc.format.observe(&c, batch.records, s.a)
-	if !no_error(t, observe_err) || !testing.expect_value(t, len(rows), 1) do return
-
-	disk: run.Snapshot
-	defer run.close_snapshot(&disk)
-	if !no_error(t, load_disk(&s, &disk)) do return
-	if !testing.expect(t, vault.put_secret(&disk.data, {"dev", dir, false}, id.key, engine.VALUES[1]) == nil) do return
-	_, vault_err := vault.save_vault(&s.sys, s.bench.rt.opts.data_dir, &disk.dek, &disk.data, s.host.backing)
-	if !no_error(t, vault_err) || !no_error(t, run.save_entry(&s.host, &disk, sync.PATH_MAP_KEY, string(maps_json), s.a)) do return
-	run.close_snapshot(&disk)
-	if !no_error(t, load_disk(&s, &disk)) do return
-	pin := rows[0].pin
-	change := model.Change{id = rows[0].id, what = .Record, baseline = {
-		id = rows[0].id, identity = id, boundary = pin.boundary, record_id = pin.id,
-		name = pin.name, revision = pin.revision, value_sha256 = pin.value_sha256,
-	}}
-	blob, write_err := s.desc.format.write_state(&disk.stored, &model.Edit{ctx = &c, changes = {change}}, s.a)
-	if !no_error(t, write_err) || !no_error(t, run.save_entry(&s.host, &disk, disk.state_key, blob, s.a)) do return
-	run.close_snapshot(&disk)
-	authenticate(&s)
-	common := run.Common{provider = s.desc.name, selector = s.selector, args = READ_ARGS[:]}
-	if !no_error(t, run.sync_reconcile(&s.host, {common = common, yes = true})) do return
-	if !no_error(t, load_disk(&s, &disk)) do return
-	stored, read_err := s.desc.format.read_state(&disk.stored, &c, s.a)
-	if !no_error(t, read_err) || !testing.expect_value(t, len(stored.baselines), 1) do return
-	testing.expect_value(t, stored.baselines[0].local_path, dir)
 }

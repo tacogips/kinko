@@ -1,0 +1,4 @@
+helper/kinko-iroh/Cargo.lock
+[[package]]
+name = "test"
+source = "git+https://example.org/bitwarden/sdk"

@@ -18,7 +18,7 @@ import differential as harness
 import oracle
 
 
-CASE_FIELDS = harness.COMMON_FIELDS + " setup run reset lines warmup runs program go_ns timeout startup"
+CASE_FIELDS = harness.COMMON_FIELDS + " setup run reset lines warmup runs program go_ns labels no_reference timeout startup"
 
 
 def parts_schema(value):
@@ -54,14 +54,27 @@ def validate_case(case):
         harness.check_type(case["program"], str, "program")
         harness.require(case["program"], "empty program name")
         harness.require(not case.keys() & {"setup", "run"}, "program replaces setup and run")
-        times = harness.mapping(case.get("go_ns"), "go_ns")
-        harness.require(times, "program needs recorded Go times")
-        for name, value in times.items():
-            harness.require(bool(name) and not any(ch in name for ch in "\t\r\n"), "invalid benchmark label")
-            harness.check_type(value, int, "Go timing")
-            harness.require(value > 0, "Go timing must be positive")
+        keys = case.keys() & {"go_ns", "labels", "no_reference"}
+        harness.require(keys in ({"go_ns"}, {"labels", "no_reference"}),
+                        "program requires go_ns or both labels and no_reference")
+        if "go_ns" in case:
+            times = harness.mapping(case["go_ns"], "go_ns")
+            for value in times.values():
+                harness.check_type(value, int, "Go timing")
+                harness.require(value > 0, "Go timing must be positive")
+            labels = list(times)
+        else:
+            labels = case["labels"]
+            harness.strings(labels, "labels")
+            harness.check_type(case["no_reference"], str, "no_reference")
+            harness.require(case["no_reference"].strip(), "no_reference must give a reason")
+        harness.require(labels and len(set(labels)) == len(labels), "expected distinct benchmark labels")
+        for name in labels:
+            harness.require(bool(name.strip()) and not any(ch in name for ch in "\t\r\n"),
+                            "invalid benchmark label")
     else:
-        harness.require("run" in case and "go_ns" not in case, "expected a command run or program with go_ns")
+        harness.require("run" in case and not case.keys() & {"go_ns", "labels", "no_reference"},
+                        "expected a command run or program")
         harness.check_type(case.get("setup", []), list, "setup")
         for step in case.get("setup", []):
             harness.validate_step(step, roles=False)
@@ -86,7 +99,6 @@ def generate(spec, expand):
 
 def copy_path(source, target):
     if harness.is_link(source):
-        harness.require(not source.is_junction(), "benchmark reset does not copy Windows junctions")
         target.symlink_to(os.readlink(source), target_is_directory=source.is_dir())
     elif source.is_dir():
         shutil.copytree(source, target, symlinks=True)
@@ -194,7 +206,7 @@ def parse_timings(data, expected):
         label = name.decode("utf-8")
         harness.require(label not in timings, "duplicate in-process timing")
         timings[label] = int(ns)
-    harness.require(timings.keys() == expected.keys(), "in-process labels differ from go_ns")
+    harness.require(timings.keys() == set(expected), "in-process labels differ from the registration")
     return timings
 
 
@@ -219,11 +231,7 @@ def startup_samples(name, programs, warmup, count, timeout):
         # The fake derives its log directory from argv[0].
         executable = area / binary.name
         env = {"BWS_ACCESS_TOKEN": "fixture-kinko-token"}
-        if os.name == "nt":
-            shutil.copy2(binary, executable)
-            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-        else:
-            executable.symlink_to(binary)
+        executable.symlink_to(binary)
         for index in range(warmup + count):
             started = time.perf_counter_ns()
             result = subprocess.run([executable, "--version"], cwd=area, env=env, capture_output=True,
@@ -278,7 +286,7 @@ def benchmark(case, programs, *, reference_only=False, quick=False):
                     before = line_counts(trial, line_names)
                     result = deviations.step(label, trial, step, programs_to_run[label])
                     after = line_counts(trial, line_names)
-                    elapsed = (parse_timings(result.stdout, case["go_ns"]) if in_process else
+                    elapsed = (parse_timings(result.stdout, case.get("labels", case.get("go_ns"))) if in_process else
                                {case["name"]: max(1, round(result.seconds * 1_000_000_000))})
                     if index >= warmup:
                         samples[label].add(elapsed, result, line_names,
@@ -306,7 +314,9 @@ def report(case, samples, sizes, emit):
             median, p95, minimum = stats(values)
             line = (f"  {label} {name}: median {median:.0f} ns, p95 {p95} ns, min {minimum} ns "
                     f"({len(values)} samples)")
-            if label == "Odin":
+            if label == "Odin" and "no_reference" in case:
+                line += f", {case['no_reference']}"
+            elif label == "Odin":
                 baseline = (statistics.median(samples["Go"].timing[name]) if "Go" in samples else recorded[name])
                 line += f", {median / baseline:.3f}x Go"
                 if median > baseline:

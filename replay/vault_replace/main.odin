@@ -13,7 +13,7 @@ Replay :: struct {
 	op: storage.Replace_Op,
 	injected: storage.Step,
 	injecting, crashed, power_loss: bool,
-	file_synced, dir_synced, windows_committed: bool,
+	file_synced, dir_synced: bool,
 }
 
 Coverage :: struct { next_action, failure, crash, loss, unsynced: bool }
@@ -63,13 +63,6 @@ failure_step :: proc(phase: storage.Replace_Phase) -> storage.Step {
 
 apply_step :: proc(s: ^Replay, action: Action) -> bool {
 	if s.power_loss do return false
-	if s.windows_committed {
-		if _, loss := action.(Action_PowerLoss); loss {
-			s.power_loss = true
-			coverage.loss = true
-		}
-		return true
-	}
 	switch act in action {
 	case Action_Init: return false
 	case Action_PowerLoss:
@@ -91,10 +84,6 @@ apply_step :: proc(s: ^Replay, action: Action) -> bool {
 		} else {
 			if phase == .Staged do s.op.phase = .Rename
 			storage.replace_step(&s.sys, &s.op)
-		}
-		when ODIN_OS == .Windows {
-			// Write-through rename is the final production step on Windows.
-			s.windows_committed = s.op.phase == .Done
 		}
 		if phase == .Sync_File && s.op.err.kind == .None do s.file_synced = true
 		if phase == .Sync_Dir && s.op.err.kind == .None do s.dir_synced = true
@@ -173,13 +162,6 @@ compare :: proc(s: ^Replay, expected: Expected, diffs: ^[dynamic]q.Field_Diff) -
 		if ae != nil do return false
 		staged = read_actual(s, p)
 	}
-	if s.windows_committed {
-		ok := q.check_field(diffs, "target", e.target, read_actual(s, s.target))
-		ok = q.check_field(diffs, "staged", e.staged, staged) && ok
-		// The model still has POSIX directory steps, including possible
-		// failures there. Windows has already reported its final outcome.
-		return q.check_field(diffs, "write-through outcome", "replaced", outcome) && ok
-	}
 	ok := q.check_field(diffs, "phase", e.phase, phase)
 	ok = q.check_field(diffs, "target", e.target, read_actual(s, s.target)) && ok
 	ok = q.check_field(diffs, "staged", e.staged, staged) && ok
@@ -208,7 +190,7 @@ main :: proc() {
 	code := q.run_cli(driver)
 	if code == 0 && !coverage_check.check({
 		{"next_action", coverage.next_action}, {"failure", coverage.failure}, {"crash", coverage.crash},
-		{"loss", coverage.loss}, {"unsynced", coverage.unsynced || ODIN_OS == .Windows},
+		{"loss", coverage.loss}, {"unsynced", coverage.unsynced},
 	}) {
 		code = 2
 	}

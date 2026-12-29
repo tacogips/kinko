@@ -8,11 +8,6 @@ import "../gostd"
 import "model"
 
 PATH_MAP_KEY :: "sync.paths.v1"
-when ODIN_OS == .Windows {
-	PATH_SEPARATOR :: '\\'
-} else {
-	PATH_SEPARATOR :: '/'
-}
 
 // The map borrows value.
 parse_path_map :: proc(value: string, a: mem.Allocator) -> (model.Path_Map, fault.Error) {
@@ -100,7 +95,7 @@ path_map_digest :: proc(maps: []model.Path_Map, a: mem.Allocator) -> (model.Dige
 root_contains :: proc(root, path: string) -> bool {
 	if root == path do return true
 	return len(root) > 0 && len(path) > len(root) && strings.has_prefix(path, root) &&
-		(root[len(root)-1] == PATH_SEPARATOR || path[len(root)] == PATH_SEPARATOR)
+		(root[len(root)-1] == '/' || path[len(root)] == '/')
 }
 
 to_logical :: proc(local: string, maps: []model.Path_Map, a: mem.Allocator) -> (string, fault.Error) {
@@ -118,14 +113,9 @@ mapped_logical :: proc(local: string, maps: []model.Path_Map, a: mem.Allocator) 
 	if best.root == "" do return "", model.quoted_error("local path %s is not covered by a sync path map", local, a)
 	if best.root == local do return join_text(a, {best.anchor})
 	tail := local[len(best.root):]
-	if tail[0] == PATH_SEPARATOR do tail = tail[1:]
+	if tail[0] == '/' do tail = tail[1:]
 	logical, err := join_text(a, {best.anchor, "/", tail})
 	if err.kind != .None do return "", err
-	when ODIN_OS == .Windows {
-		for &b in transmute([]byte)logical {
-			if b == PATH_SEPARATOR do b = '/'
-		}
-	}
 	if invalid := model.check_logical(logical); invalid.kind != .None {
 		delete(logical, a)
 		return "", fault.wrap(invalid, "derived logical path is invalid", a)
@@ -150,15 +140,9 @@ mapped_local :: proc(logical: string, maps: []model.Path_Map, a: mem.Allocator) 
 		if m.anchor != anchor do continue
 		if tail == "" do return join_text(a, {m.root})
 		separator := "/"
-		when ODIN_OS == .Windows do separator = "\\"
-		if m.root[len(m.root)-1] == PATH_SEPARATOR do separator = ""
+		if m.root[len(m.root)-1] == '/' do separator = ""
 		path, err := join_text(a, {m.root, separator, tail})
 		if err.kind != .None do return "", err
-		when ODIN_OS == .Windows {
-			for &b in (transmute([]byte)path)[len(m.root):] {
-				if b == '/' do b = PATH_SEPARATOR
-			}
-		}
 		assert(root_contains(m.root, path))
 		return path, {}
 	}

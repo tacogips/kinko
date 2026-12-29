@@ -190,21 +190,43 @@ regular_source :: proc(a: mem.Allocator, path: string, kind: storage.File_Kind, 
 }
 
 @(private)
-read_source :: proc(sys: ^storage.System, source: Source, a: mem.Allocator) -> (data: []byte, seconds: i64, err: fault.Error) {
+read_source :: proc(sys: ^storage.System, source: Source, a: mem.Allocator) -> ([]byte, i64, fault.Error) {
 	path := source.path
 	info, stat_err := storage.lstat(sys, path, a)
 	if stat_err.kind != .None do return nil, 0, wrap_path(a, stat_err, fault.EXIT_IO, "stat backup source ", path)
 	if kind_err := regular_source(a, path, info.kind, false); kind_err.kind != .None do return nil, 0, kind_err
+
+	file: storage.File
+	if err := storage.open_regular(sys, path, &file, a); err.kind != .None {
+		return nil, 0, wrap_path(a, err, fault.EXIT_IO, "read backup source ", path)
+	}
+	data, seconds, err := read_open_source(sys, &file, source, info, a)
+	close_err := storage.file_close(sys, &file, a)
+	if err.kind != .None {
+		fault.destroy(&close_err)
+		return nil, 0, err
+	}
+	if close_err.kind != .None {
+		wipe(data)
+		delete(data, a)
+		return nil, 0, wrap_path(a, close_err, fault.EXIT_IO, "read backup source ", path)
+	}
+	return data, seconds, {}
+}
+
+@(private)
+read_open_source :: proc(sys: ^storage.System, file: ^storage.File, source: Source, expected: storage.Stat, a: mem.Allocator) -> ([]byte, i64, fault.Error) {
+	path := source.path
+	info, stat_err := storage.file_stat(sys, file, a)
+	if stat_err.kind != .None do return nil, 0, wrap_path(a, stat_err, fault.EXIT_IO, "stat backup source ", path)
+	if info.kind != .Regular || info.device != expected.device || info.inode != expected.inode {
+		return nil, 0, message(a, fault.EXIT_IO, {"backup source changed while it was read: ", path})
+	}
 	if info.size > MAX_ENTRY_SIZE do return nil, 0, entry_size_error(source.name, a)
-	arena: secret.Arena
-	secret.arena_init(&arena, a)
-	defer secret.arena_destroy(&arena)
-	read_bytes, read_err := storage.read_file(sys, path, secret.arena_allocator(&arena))
+	data, end, read_err := storage.file_read_sized(sys, file, int(info.size), a)
 	if read_err.kind != .None do return nil, 0, wrap_path(a, read_err, fault.EXIT_IO, "read backup source ", path)
-	if len(read_bytes) > MAX_ENTRY_SIZE do return nil, 0, entry_size_error(source.name, a)
-	owned, ae := slice.clone(read_bytes, a)
-	if ae != nil do return nil, 0, fault.out_of_memory(fault.EXIT_IO)
-	return owned, info.mtime_seconds, {}
+	if end != .Exact do return nil, 0, message(a, fault.EXIT_IO, {"backup source changed while it was read: ", path})
+	return data, info.mtime_seconds, {}
 }
 
 collect :: proc(sys: ^storage.System, data_dir, config_path: string, allocator: mem.Allocator) -> ([]Entry, fault.Error) {

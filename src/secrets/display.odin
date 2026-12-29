@@ -122,16 +122,13 @@ display_paths :: proc(scopes: map[string]vault.Scope, a: mem.Allocator) -> ([]Di
 	if alloc_err != nil do return nil, fault.out_of_memory()
 	seen := make(map[string]string, a) // safety: this overload only sets the allocator
 	for raw, i in raw_paths {
-		normalized, state := normalize_stored_path(raw, NATIVE_PATH, a)
+		normalized, state := normalize_stored_path(raw, a)
 		switch state {
-		case .Empty, .Relative, .Invalid:
+		case .Empty, .Relative:
 			return nil, display_path_error(raw, state)
 		case .No_Memory:
 			return nil, fault.out_of_memory()
 		case .Absolute:
-		}
-		when ODIN_OS == .Windows {
-			if strings.index_byte(app.normalize_path_input(raw), 0) >= 0 do return nil, display_path_error(raw, .Invalid)
 		}
 		if previous, found := seen[normalized]; found do return nil, display_collision(previous, raw, normalized)
 		if _, ae := map_insert(&seen, normalized, raw); ae != nil do return nil, fault.out_of_memory()
@@ -141,27 +138,15 @@ display_paths :: proc(scopes: map[string]vault.Scope, a: mem.Allocator) -> ([]Di
 	return paths, {}
 }
 
-Path_Rules :: enum { Posix, Windows }
-NATIVE_PATH :: Path_Rules.Windows when ODIN_OS == .Windows else Path_Rules.Posix
-Stored_Path :: enum { Absolute, Empty, Relative, Invalid, No_Memory }
+Stored_Path :: enum { Absolute, Empty, Relative, No_Memory }
 
 // The caller owns the normalized path on success. The other states return no path.
-normalize_stored_path :: proc(raw: string, rules: Path_Rules, a: mem.Allocator) -> (string, Stored_Path) {
+normalize_stored_path :: proc(raw: string, a: mem.Allocator) -> (string, Stored_Path) {
 	path := app.normalize_path_input(raw)
 	if path == "" do return "", .Empty
-	absolute := gostd.is_abs_path_windows(path) if rules == .Windows else gostd.is_abs_path_posix(path)
-	if !absolute do return "", .Relative
-	if rules == NATIVE_PATH && strings.index_byte(path, 0) < 0 {
-		result, err := gostd.abs_path("", path, a)
-		switch err {
-		case .None: return result, .Absolute
-		case .Out_Of_Memory: return "", .No_Memory
-		case .Invalid: return "", .Invalid
-		}
-	}
+	if !gostd.is_abs_path(path) do return "", .Relative
 	// Preserve NUL for prune to classify without a system call.
-	clean := gostd.clean_path_windows if rules == .Windows else gostd.clean_path_posix
-	result, err := clean(path, a)
+	result, err := gostd.clean_path(path, a)
 	if err != nil do return "", .No_Memory
 	return result, .Absolute
 }
@@ -176,7 +161,6 @@ display_path_error :: proc(raw: string, state: Stored_Path) -> fault.Error {
 	#partial switch state {
 	case .Empty: parts = {"cannot render all scopes: stored path ", quoted, " is invalid"}
 	case .Relative: parts = {"cannot render all scopes: stored path ", quoted, " is relative; only normalized absolute paths are supported"}
-	case: parts = {"cannot render all scopes: normalize stored path ", quoted, ": invalid argument"}
 	}
 	text, ae := strings.concatenate(parts, a)
 	if ae != nil do return fault.out_of_memory()

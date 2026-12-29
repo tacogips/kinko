@@ -13,7 +13,6 @@ import "../../fixture"
 
 VECTORS :: #load("../../vectors/foundation/go1.27.3.json", string)
 SPAN_VECTORS :: #load("../../vectors/foundation/go1.27.3-spans.json", string)
-WINDOWS_CLEAN :: #load("../../vectors/foundation/windows-clean.json", string)
 
 @(test)
 go_text_vectors :: proc(t: ^testing.T) {
@@ -427,40 +426,6 @@ go_print_table_checksum :: proc(t: ^testing.T) {
 }
 
 @(test)
-windows_paths_match_go :: proc(t: ^testing.T) {
-	doc: gostd.Json_Document
-	defer gostd.json_destroy(&doc)
-	err := gostd.json_parse(&doc, transmute([]byte)string(WINDOWS_CLEAN), context.allocator)
-	defer gostd.json_error_destroy(&err)
-	if !testing.expect(t, err.kind == .None, err.text) do return
-	for entry in doc.root.members {
-		result, alloc_err := gostd.clean_path_windows(entry.name, context.allocator)
-		defer delete(result, context.allocator)
-		testing.expect(t, alloc_err == nil)
-		testing.expect(t, result == entry.value.text, entry.name)
-	}
-	testing.expect(t, gostd.is_abs_path_windows(`\\?\C:\a`))
-	testing.expect(t, gostd.is_abs_path_windows(`//host/share`))
-	testing.expect(t, !gostd.is_abs_path_windows(`\a`))
-	testing.expect(t, !gostd.is_abs_path_windows(`C:a`))
-	directories := [?][2]string{
-		{`C:\a\b`, `C:\a`},
-		{`//host/share/a`, `\\host\share\`},
-		{`//host/share`, `\\host\share`},
-		{`//?/C:/a/b`, `\\?\C:\a`},
-		{`/??/c:`, `\??\c:`},
-		{`foo:bar\baz`, `foo:bar`},
-		{`ab:c/d`, `ab:c`},
-	}
-	for pair in directories {
-		result, alloc_err := gostd.dir_path_windows(pair[0], context.allocator)
-		defer delete(result, context.allocator)
-		testing.expect(t, alloc_err == nil)
-		testing.expect_value(t, result, pair[1])
-	}
-}
-
-@(test)
 time_and_errno_edges :: proc(t: ^testing.T) {
 	buf: [gostd.ERRNO_TEXT_MIN]byte
 	testing.expect_value(t, gostd.DARWIN_ERRORS[106], "interface output queue is full")
@@ -468,14 +433,12 @@ time_and_errno_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, gostd.LINUX_ERRORS[41], "")
 	testing.expect_value(t, gostd.LINUX_ERRORS[58], "")
 	testing.expect_value(t, gostd.DARWIN_ERRORS[2], "no such file or directory")
-	when ODIN_OS != .Windows {
-		testing.expect_value(t, gostd.errno_text(-2147483648, buf[:]), "errno -2147483648")
-		testing.expect_value(t, gostd.errno_text(2, buf[:]), "no such file or directory")
-		p, err := gostd.abs_path("/lexical/alias", "../missing/.", context.allocator)
-		defer delete(p, context.allocator)
-		testing.expect(t, err == .None)
-		testing.expect_value(t, p, "/lexical/missing")
-	}
+	testing.expect_value(t, gostd.errno_text(-2147483648, buf[:]), "errno -2147483648")
+	testing.expect_value(t, gostd.errno_text(2, buf[:]), "no such file or directory")
+	p, err := gostd.abs_path("/lexical/alias", "../missing/.", context.allocator)
+	defer delete(p, context.allocator)
+	testing.expect(t, err == nil)
+	testing.expect_value(t, p, "/lexical/missing")
 	time: [35]byte
 	testing.expect_value(t, gostd.format_rfc3339(-1, true, time[:]), "1969-12-31T23:59:59.999999999Z")
 	testing.expect_value(t, gostd.format_rfc3339(0, true, time[:]), "1970-01-01T00:00:00Z")

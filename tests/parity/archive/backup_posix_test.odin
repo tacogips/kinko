@@ -1,4 +1,3 @@
-#+build !windows
 #+test
 package parity_archive
 
@@ -81,6 +80,58 @@ backup_destination_accepts_search_only_parent :: proc(t: ^testing.T) {
 	path := backup_to(t, &f, dest)
 	defer delete(path, A())
 	if path != "" do expect_private(t, path)
+}
+
+@(test)
+backup_destination_rejects_parent_without_search_permission :: proc(t: ^testing.T) {
+	f: Fixture
+	prepare(t, &f)
+	defer finish(&f)
+	parent := join(t, f.root, "unsearchable")
+	defer delete(parent, A())
+	dest := join(t, parent, "exports")
+	defer delete(dest, A())
+	if !testing.expect_value(t, os.make_directory(parent), nil) do return
+	if !testing.expect_value(t, os.chmod(parent, {.Read_User, .Write_User}), nil) do return
+	out, stderr: bytes.Buffer
+	bytes.buffer_init_allocator(&out, 0, 0, A())
+	defer bytes.buffer_destroy(&out)
+	bytes.buffer_init_allocator(&stderr, 0, 0, A())
+	defer bytes.buffer_destroy(&stderr)
+	err := invoke(&f, PASSWORD + "\n", &out, &stderr, archive.Backup_Options{dest, STDIN_PASSWORD})
+	testing.expect_value(t, os.chmod(parent, {.Read_User, .Write_User, .Execute_User}), nil)
+	_ = expect_code(t, err, fault.EXIT_IO, "Failed to create backup destination directory.")
+	testing.expect_value(t, bytes.buffer_to_string(&out), "")
+	absent(t, dest)
+}
+
+@(test)
+backup_destination_rejects_existing_directory_without_search_permission :: proc(t: ^testing.T) {
+	f: Fixture
+	prepare(t, &f)
+	defer finish(&f)
+	if !testing.expect_value(t, os.make_directory(f.out), nil) do return
+	{
+		if !testing.expect_value(t, os.chmod(f.out, {.Read_User, .Write_User}), nil) do return
+		defer {
+			testing.expect_value(t, os.chmod(f.out, {.Read_User, .Write_User, .Execute_User}), nil)
+		}
+		out, stderr: bytes.Buffer
+		bytes.buffer_init_allocator(&out, 0, 0, A())
+		defer bytes.buffer_destroy(&out)
+		bytes.buffer_init_allocator(&stderr, 0, 0, A())
+		defer bytes.buffer_destroy(&stderr)
+
+		err := invoke(&f, PASSWORD + "\n", &out, &stderr, archive.Backup_Options{f.out, STDIN_PASSWORD})
+		_ = expect_code(t, err, fault.EXIT_IO, "Failed to create backup destination directory.")
+		testing.expect_value(t, bytes.buffer_to_string(&out), "")
+	}
+	names, err := storage.list_dir(nil, f.out, A())
+	defer {
+		for name in names do delete(name, A())
+		delete(names, A())
+	}
+	if expect_code(t, err, 0) do testing.expect_value(t, len(names), 0)
 }
 
 @(test)

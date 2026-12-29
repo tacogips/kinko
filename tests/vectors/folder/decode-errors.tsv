@@ -1,0 +1,103 @@
+document	go_error_or_stored_records
+{"folders":[true]}	json: cannot unmarshal bool into folderConfigPayload.folders.0 of type kinko.FolderRecord
+{"folders":[1]}	json: cannot unmarshal number into folderConfigPayload.folders.0 of type kinko.FolderRecord
+{"folders":["word"]}	json: cannot unmarshal string into folderConfigPayload.folders.0 of type kinko.FolderRecord
+{"folders":[[]]}	json: cannot unmarshal array into folderConfigPayload.folders.0 of type kinko.FolderRecord
+{"folders":[{"NAME":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.NAME of type string
+{"folders":[{"path":{}}]}	json: cannot unmarshal object into Go struct field folderConfigPayload.folders.0.path of type string
+{"folders":[{"created_at":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.created_at of type time.Time
+{"folders":[null]}	{"folders":[{"name":"","profile":"","path":"","backend":"","folder_id":"","created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}]}
+{"FOLDERS":[true]}	json: cannot unmarshal bool into folderConfigPayload.FOLDERS.0 of type kinko.FolderRecord
+{"FOLDERS":[1]}	json: cannot unmarshal number into folderConfigPayload.FOLDERS.0 of type kinko.FolderRecord
+{"FOLDERS":["word"]}	json: cannot unmarshal string into folderConfigPayload.FOLDERS.0 of type kinko.FolderRecord
+{"FOLDERS":[[]]}	json: cannot unmarshal array into folderConfigPayload.FOLDERS.0 of type kinko.FolderRecord
+{"FOLDERS":[{"NAME":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.FOLDERS.0.NAME of type string
+{"FOLDERS":[{"path":{}}]}	json: cannot unmarshal object into Go struct field folderConfigPayload.FOLDERS.0.path of type string
+{"FOLDERS":[{"created_at":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.FOLDERS.0.created_at of type time.Time
+{"FOLDERS":[null]}	{"folders":[{"name":"","profile":"","path":"","backend":"","folder_id":"","created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}]}
+[]	json: cannot unmarshal array into Go value of type kinko.folderConfigPayload
+true	json: cannot unmarshal bool into Go value of type kinko.folderConfigPayload
+1	json: cannot unmarshal number into Go value of type kinko.folderConfigPayload
+"word"	json: cannot unmarshal string into Go value of type kinko.folderConfigPayload
+{"folders":{}}	json: cannot unmarshal object into Go struct field folderConfigPayload.folders of type []kinko.FolderRecord
+{"FOLDERS":{}}	json: cannot unmarshal object into Go struct field folderConfigPayload.FOLDERS of type []kinko.FolderRecord
+{"folders":[{},{},true]}	json: cannot unmarshal bool into folderConfigPayload.folders.2 of type kinko.FolderRecord
+{"FOLDERS":[null,null,null,null,null,null,null,null,null,null,null,null,[]]}	json: cannot unmarshal array into folderConfigPayload.FOLDERS.12 of type kinko.FolderRecord
+{"folderſ":[false]}	json: cannot unmarshal bool into folderConfigPayload.folderſ.0 of type kinko.FolderRecord
+{"folderſ":[{"ſ":1,"PATH":true}]}	json: cannot unmarshal bool into Go struct field folderConfigPayload.folderſ.0.PATH of type string
+{"\u0066olders":[[],null]}	json: cannot unmarshal array into folderConfigPayload.folders.0 of type kinko.FolderRecord
+{"\u0066olders":[{"\u004eAME":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.NAME of type string
+{"folderſ":0}	json: cannot unmarshal number into Go struct field folderConfigPayload.folderſ of type []kinko.FolderRecord
+{"folders":[{"bacKend":0}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.bacKend of type string
+{"folders":[{"name":5,"created_at":"nope"}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.name of type string
+{"folders":[{"created_at":"nope","name":5}]}	parsing time "nope" as "2006-01-02T15:04:05Z07:00": cannot parse "nope" as "2006"
+{"folders":[{"name":5}],"FOLDERS":[{"created_at":"nope"}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.name of type string
+{"folders":[{"name":5}],"broken":]}	invalid character ']' looking for beginning of value
+{"folders":[{"created_at":"nope"}],"broken":]}	invalid character ']' looking for beginning of value
+{"folders":[{"updated_at":false}]} trailing	invalid character 't' after top-level value
+{"folders":[{"unknown":{"deeper":[null,]}}]}	invalid character ']' looking for beginning of value
+{"folders":[{"updated_at":"2024-02-29T01:02:03Zextra"}]}	parsing time "2024-02-29T01:02:03Zextra": extra text: "extra"
+{"folders":[{"name":[]}]}	json: cannot unmarshal array into Go struct field folderConfigPayload.folders.0.name of type string
+{"folders":[{"created_at":"2024-02-29T01:24:23+0900"}]}	parsing time "2024-02-29T01:24:23+0900" as "2006-01-02T15:04:05Z07:00": cannot parse "+0900" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:24:60Z"}]}	parsing time "2024-02-29T01:24:60Z": second out of range
+{"folders":[{"created_at":"2024-02-29t01:24:23Z"}]}	parsing time "2024-02-29t01:24:23Z" as "2006-01-02T15:04:05Z07:00": cannot parse "t01:24:23Z" as "T"
+{"folders":[{"created_at":"2024-02-29 01:24:23Z"}]}	parsing time "2024-02-29 01:24:23Z" as "2006-01-02T15:04:05Z07:00": cannot parse " 01:24:23Z" as "T"
+{"folders":[{"created_at":"2024-02-29T01:24:23.Z"}]}	parsing time "2024-02-29T01:24:23.Z" as "2006-01-02T15:04:05Z07:00": cannot parse ".Z" as "Z07:00"
+{"folders":[{"created_at":"2024-2-29T01:24:23Z"}]}	parsing time "2024-2-29T01:24:23Z" as "2006-01-02T15:04:05Z07:00": cannot parse "2-29T01:24:23Z" as "01"
+{"folders":[{"created_at":"2023-02-29T01:24:23Z"}]}	parsing time "2023-02-29T01:24:23Z": day out of range
+{"folders":[{"name":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.name of type string
+{"folders":[{"profile":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.profile of type string
+{"folders":[{"path":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.path of type string
+{"folders":[{"backend":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.backend of type string
+{"folders":[{"folder_id":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.folder_id of type string
+{"folders":[{"updated_at":5}]}	json: cannot unmarshal number into Go struct field folderConfigPayload.folders.0.updated_at of type time.Time
+{"folders":[{"created_at":""}]}	parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"
+{"folders":[{"created_at":"202"}]}	parsing time "202" as "2006-01-02T15:04:05Z07:00": cannot parse "202" as "2006"
+{"folders":[{"created_at":"20x4-02-29T01:02:03Z"}]}	parsing time "20x4-02-29T01:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "20x4-02-29T01:02:03Z" as "2006"
+{"folders":[{"created_at":"2024/02-29T01:02:03Z"}]}	parsing time "2024/02-29T01:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "/02-29T01:02:03Z" as "-"
+{"folders":[{"created_at":"2024-2-29T01:02:03Z"}]}	parsing time "2024-2-29T01:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "2-29T01:02:03Z" as "01"
+{"folders":[{"created_at":"2024-00-29T01:02:03Z"}]}	parsing time "2024-00-29T01:02:03Z": month out of range
+{"folders":[{"created_at":"2024-13-29T01:02:03Z"}]}	parsing time "2024-13-29T01:02:03Z": month out of range
+{"folders":[{"created_at":"2024-02/29T01:02:03Z"}]}	parsing time "2024-02/29T01:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "/29T01:02:03Z" as "-"
+{"folders":[{"created_at":"2024-02-2T01:02:03Z"}]}	parsing time "2024-02-2T01:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "2T01:02:03Z" as "02"
+{"folders":[{"created_at":"2024-02-00T01:02:03Z"}]}	parsing time "2024-02-00T01:02:03Z": day out of range
+{"folders":[{"created_at":"2023-02-29T01:02:03Z"}]}	parsing time "2023-02-29T01:02:03Z": day out of range
+{"folders":[{"created_at":"1900-02-29T01:02:03Z"}]}	parsing time "1900-02-29T01:02:03Z": day out of range
+{"folders":[{"created_at":"2024-04-31T01:02:03Z"}]}	parsing time "2024-04-31T01:02:03Z": day out of range
+{"folders":[{"created_at":"2024-02-29t01:02:03Z"}]}	parsing time "2024-02-29t01:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "t01:02:03Z" as "T"
+{"folders":[{"created_at":"2024-02-29 01:02:03Z"}]}	parsing time "2024-02-29 01:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse " 01:02:03Z" as "T"
+{"folders":[{"created_at":"2024-02-29Tx1:02:03Z"}]}	parsing time "2024-02-29Tx1:02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "x1:02:03Z" as "15"
+{"folders":[{"created_at":"2024-02-29T24:02:03Z"}]}	parsing time "2024-02-29T24:02:03Z": hour out of range
+{"folders":[{"created_at":"2024-02-29T01/02:03Z"}]}	parsing time "2024-02-29T01/02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "/02:03Z" as ":"
+{"folders":[{"created_at":"2024-02-29T1/02:03Z"}]}	parsing time "2024-02-29T1/02:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "/02:03Z" as ":"
+{"folders":[{"created_at":"2024-02-29T01:2:03Z"}]}	parsing time "2024-02-29T01:2:03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "2:03Z" as "04"
+{"folders":[{"created_at":"2024-02-29T01:60:03Z"}]}	parsing time "2024-02-29T01:60:03Z": minute out of range
+{"folders":[{"created_at":"2024-02-29T01:02/03Z"}]}	parsing time "2024-02-29T01:02/03Z" as "2006-01-02T15:04:05Z07:00": cannot parse "/03Z" as ":"
+{"folders":[{"created_at":"2024-02-29T01:02:3Z"}]}	parsing time "2024-02-29T01:02:3Z" as "2006-01-02T15:04:05Z07:00": cannot parse "3Z" as "05"
+{"folders":[{"created_at":"2024-02-29T01:02:60Z"}]}	parsing time "2024-02-29T01:02:60Z": second out of range
+{"folders":[{"created_at":"2024-02-30T01:02:03Zextra"}]}	parsing time "2024-02-30T01:02:03Zextra": extra text: "extra"
+{"folders":[{"created_at":"2024-02-30T01:02:03+25:61"}]}	parsing time "2024-02-30T01:02:03+25:61": time zone offset minute out of range
+{"folders":[{"created_at":"2024-02-29T01:02:03+25:61"}]}	parsing time "2024-02-29T01:02:03+25:61": time zone offset minute out of range
+{"folders":[{"created_at":"2024-02-29T01:02:03x25:61"}]}	parsing time "2024-02-29T01:02:03x25:61": time zone offset minute out of range
+{"folders":[{"created_at":"2024-02-29T01:02:03+24:61"}]}	parsing time "2024-02-29T01:02:03+24:61": time zone offset minute out of range
+{"folders":[{"created_at":"2024-02-29T01:02:03+25:60"}]}	parsing time "2024-02-29T01:02:03+25:60": time zone offset hour out of range
+{"folders":[{"created_at":"2024-02-29T01:02:03+25:x1"}]}	parsing time "2024-02-29T01:02:03+25:x1": time zone offset hour out of range
+{"folders":[{"created_at":"2024-02-29T01:02:03-25:00Z"}]}	parsing time "2024-02-29T01:02:03-25:00Z": time zone offset hour out of range
+{"folders":[{"created_at":"2024-02-29T01:02:03+x5:61"}]}	parsing time "2024-02-29T01:02:03+x5:61" as "2006-01-02T15:04:05Z07:00": cannot parse "+x5:61" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03x24:60"}]}	parsing time "2024-02-29T01:02:03x24:60" as "2006-01-02T15:04:05Z07:00": cannot parse "x24:60" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03+0000"}]}	parsing time "2024-02-29T01:02:03+0000" as "2006-01-02T15:04:05Z07:00": cannot parse "+0000" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03+0900"}]}	parsing time "2024-02-29T01:02:03+0900" as "2006-01-02T15:04:05Z07:00": cannot parse "+0900" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03+09:1"}]}	parsing time "2024-02-29T01:02:03+09:1" as "2006-01-02T15:04:05Z07:00": cannot parse "+09:1" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03z"}]}	parsing time "2024-02-29T01:02:03z" as "2006-01-02T15:04:05Z07:00": cannot parse "z" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03.Z"}]}	parsing time "2024-02-29T01:02:03.Z" as "2006-01-02T15:04:05Z07:00": cannot parse ".Z" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03"}]}	parsing time "2024-02-29T01:02:03" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03x00:00extra"}]}	parsing time "2024-02-29T01:02:03x00:00extra" as "2006-01-02T15:04:05Z07:00": cannot parse "x00:00extra" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03Zextra"}]}	parsing time "2024-02-29T01:02:03Zextra": extra text: "extra"
+{"folders":[{"created_at":"2024-02-29T01:02:03+00:00extra"}]}	parsing time "2024-02-29T01:02:03+00:00extra": extra text: "extra"
+{"folders":[{"created_at":"2024-02-29T01:02:03ZZ"}]}	parsing time "2024-02-29T01:02:03ZZ": extra text: "Z"
+{"folders":[{"created_at":"2024-02-29T01:02:03.1Zextra"}]}	parsing time "2024-02-29T01:02:03.1Zextra": extra text: "extra"
+{"folders":[{"created_at":"2024-02-29T01:02:03,123z"}]}	parsing time "2024-02-29T01:02:03,123z" as "2006-01-02T15:04:05Z07:00": cannot parse "z" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03.12345678901234567890"}]}	parsing time "2024-02-29T01:02:03.12345678901234567890" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "Z07:00"
+{"folders":[{"created_at":"2024-02-29T01:02:03Z\"\\\u0000é"}]}	parsing time "2024-02-29T01:02:03Z\"\\\x00\xc3\xa9": extra text: "\"\\\x00\xc3\xa9"
+{"folders":[{"created_at":"\u00e9"}]}	parsing time "\xc3\xa9" as "2006-01-02T15:04:05Z07:00": cannot parse "\xc3\xa9" as "2006"
+{"folders":[{"created_at":"2024-02-29T01:02:03Z�"}]}	parsing time "2024-02-29T01:02:03Z\xef\xbf\xbd": extra text: "\xef\xbf\xbd"

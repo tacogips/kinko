@@ -18,14 +18,12 @@ TestNormalizeSyncSelectorDeterministicAndRejectsMalformedInput :: proc(t: ^testi
 	default, default_err := sync.make_selector({}, a)
 	testing.expect_value(t, default_err.text, "")
 	testing.expect_value(t, model.digest_text(&default.digest), "48f707e07124319aadde7d5a99a7acdf56e2dd25332060088e3aeb10aa6966b7")
-	when ODIN_OS != .Windows {
-		escaped, escape_err := sync.make_selector({
-			include_profiles = {"a\x01b", "pé\u2028"}, include_keys = {"B", "glob:A<&>*"},
-			exclude_paths = {"logical:work/a", "local:/w/x"},
-		}, a)
-		testing.expect_value(t, escape_err.text, "")
-		testing.expect_value(t, model.digest_text(&escaped.digest), "4c5eb3e1b77538df1d4c7d3ff4dd6011424a315245abda493ece3ac346467803")
-	}
+	escaped, escape_err := sync.make_selector({
+		include_profiles = {"a\x01b", "pé\u2028"}, include_keys = {"B", "glob:A<&>*"},
+		exclude_paths = {"logical:work/a", "local:/w/x"},
+	}, a)
+	testing.expect_value(t, escape_err.text, "")
+	testing.expect_value(t, model.digest_text(&escaped.digest), "4c5eb3e1b77538df1d4c7d3ff4dd6011424a315245abda493ece3ac346467803")
 	invalid := [?]sync.Selector_Options{
 		{shared = "invalid"}, {include_keys = {"glob:["}}, {include_keys = {"invalid-key"}},
 		{include_profiles = {"glob:a/b"}}, {include_paths = {"work/project"}},

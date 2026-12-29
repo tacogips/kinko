@@ -1,0 +1,2 @@
+mise.toml
+[null, "[toolchain]\nchannel = \"1.99.1\""]

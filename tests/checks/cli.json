@@ -10,7 +10,7 @@
       "name": "kinko"
     }
   ],
-  "uses": ["fake_bws"],
+  "uses": ["fake_bws", "child_helper", "cli_parse"],
   "tests": [
     {
       "package": "tests/parity/cli",
@@ -22,10 +22,6 @@
     }
   ],
   "scripts": [
-    [
-      "python",
-      "-B",
-      "tests/parity/cli/differential_gate.py"
-    ]
+    {"argv": ["python", "-B", "tests/parity/cli/differential_gate.py"], "shards": true}
   ]
 }

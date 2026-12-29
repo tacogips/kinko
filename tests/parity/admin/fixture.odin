@@ -21,7 +21,7 @@ import "../../fixture/vaults"
 
 Fixture :: struct {
 	bench: fixture.Bench,
-	vars: [4]string,
+	vars: [3]string,
 	sys: storage.System,
 	clock: vaults.Fake_System,
 	store: stores.Fake_Store,
@@ -41,7 +41,7 @@ setup :: proc(t: ^testing.T, f: ^Fixture, initialized := true) -> bool {
 	if f.bench.root == "" do return false
 	rt := &f.bench.rt
 	a := context.temp_allocator
-	f.vars = {fmt.tprintf("HOME=%s", f.bench.root), fmt.tprintf("USERPROFILE=%s", f.bench.root),
+	f.vars = {fmt.tprintf("HOME=%s", f.bench.root),
 		fmt.tprintf("TMPDIR=%s", f.bench.root), "TZ=UTC"}
 	rt.env.vars = f.vars[:]
 	rt.opts.keychain_preflight = "off"

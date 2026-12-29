@@ -10,13 +10,6 @@ read_terminal_line :: proc(file: ^os.File, out: ^secret.Secret) -> fault.Error {
 	truncate(out, 0)
 	b: [1]byte
 	defer wipe(b[:])
-	when ODIN_OS == .Windows {
-		newline :: '\r'
-		ignored :: '\n'
-	} else {
-		newline :: '\n'
-		ignored :: '\r'
-	}
 	for {
 		n, err := terminal_read_byte(file, &b[0])
 		if err.kind != .None {
@@ -28,9 +21,9 @@ read_terminal_line :: proc(file: ^os.File, out: ^secret.Secret) -> fault.Error {
 			return {}
 		}
 		switch b[0] {
-		case newline:
+		case '\n':
 			return {}
-		case ignored:
+		case '\r':
 		case 0x08:
 			if out.used > 0 do truncate(out, out.used - 1)
 		case:

@@ -5,9 +5,7 @@ import "core:crypto"
 import "core:mem"
 import "core:strconv"
 import "core:strings"
-@(require) import "core:sys/posix"
-@(require) import win "core:sys/windows"
-@(require) import "core:unicode/utf16"
+import "core:sys/posix"
 
 import "../app"
 import "../fault"
@@ -182,104 +180,37 @@ slurp_import_file :: proc(file: Import_File, path: string, content: ^secret.Secr
 	}
 }
 
-when ODIN_OS == .Windows {
-	@(private)
-	Import_File :: win.HANDLE
+@(private)
+Import_File :: posix.FD
 
-	@(private)
-	open_import_file :: proc(path: string, a: mem.Allocator) -> (Import_File, fault.Error) {
-		if len(path) == max(int) do return nil, fault.out_of_memory(13)
-		wide, ae := make([]u16, len(path) + 1, a)
-		if ae != nil do return nil, fault.out_of_memory(13)
-		defer delete(wide, a)
-		utf16.encode_string(wide, path)
-		extended, ee := extended_import_path(wide, a)
-		if ee != nil do return nil, fault.out_of_memory(13)
-		defer delete(extended, a)
-		name := cstring16(raw_data(extended if extended != nil else wide))
-		file := win.CreateFileW(name, win.GENERIC_READ, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, nil,
-			win.OPEN_EXISTING, win.FILE_FLAG_BACKUP_SEMANTICS, nil)
-		if file == win.INVALID_HANDLE_VALUE do return nil, import_file_os_error("open", path, i32(win.GetLastError()))
-		return file, {}
+@(private)
+open_import_file :: proc(path: string, a: mem.Allocator) -> (Import_File, fault.Error) {
+	name, ae := strings.clone_to_cstring(path, a)
+	if ae != nil do return -1, fault.out_of_memory(13)
+	defer delete(name, a)
+	for {
+		file := posix.open(name, {.CLOEXEC})
+		if file >= 0 do return file, {}
+		code := posix.errno()
+		if code != .EINTR do return -1, import_file_os_error("open", path, i32(code))
 	}
+}
 
-	@(private)
-	extended_import_path :: proc(wide: []u16, a: mem.Allocator) -> ([]u16, mem.Allocator_Error) {
-		// Resolve long paths before adding the verbatim prefix. Keep device paths verbatim.
-		if len(wide) >= 4 && wide[0] == '\\' &&
-			((wide[1] == '\\' && (wide[2] == '?' || wide[2] == '.')) || (wide[1] == '?' && wide[2] == '?')) &&
-			wide[3] == '\\' {
-			return nil, nil
-		}
-		name := cstring16(raw_data(wide))
-		needed := win.GetFullPathNameW(name, 0, nil, nil)
-		if needed < 248 do return nil, nil
-		prefix := [8]u16{'\\', '\\', '?', '\\', 'U', 'N', 'C', '\\'}
-		full, ae := make([]u16, len(prefix) + int(needed), a)
-		if ae != nil do return nil, ae
-		n := win.GetFullPathNameW(name, needed, cstring16(raw_data(full[len(prefix):])), nil)
-		if n == 0 || n >= needed {
-			delete(full, a)
-			return nil, nil
-		}
-		path := full[len(prefix):][:n + 1]
-		if n >= 2 && path[0] == '\\' && path[1] == '\\' {
-			copy(full[:], prefix[:])
-			copy(full[len(prefix):], path[2:])
-		} else {
-			copy(full[:], prefix[:4])
-			copy(full[4:], path)
-		}
-		return full, nil
+@(private)
+read_import_file_chunk :: proc(file: Import_File, buf: []byte) -> (int, i32) {
+	for {
+		n := posix.read(file, raw_data(buf), uint(len(buf)))
+		if n >= 0 do return int(n), 0
+		code := posix.errno()
+		if code != .EINTR do return 0, i32(code)
 	}
+}
 
-	@(private)
-	read_import_file_chunk :: proc(file: Import_File, buf: []byte) -> (int, i32) {
-		n: win.DWORD
-		if win.ReadFile(file, raw_data(buf), win.DWORD(len(buf)), &n, nil) do return int(n), 0
-		code := win.GetLastError()
-		if code == win.ERROR_HANDLE_EOF || code == win.ERROR_BROKEN_PIPE do return 0, 0
-		return 0, i32(code)
-	}
-
-	@(private)
-	close_import_file :: proc(file: Import_File) -> i32 {
-		if !win.CloseHandle(file) do return i32(win.GetLastError())
-		return 0
-	}
-} else {
-	@(private)
-	Import_File :: posix.FD
-
-	@(private)
-	open_import_file :: proc(path: string, a: mem.Allocator) -> (Import_File, fault.Error) {
-		name, ae := strings.clone_to_cstring(path, a)
-		if ae != nil do return -1, fault.out_of_memory(13)
-		defer delete(name, a)
-		for {
-			file := posix.open(name, {.CLOEXEC})
-			if file >= 0 do return file, {}
-			code := posix.errno()
-			if code != .EINTR do return -1, import_file_os_error("open", path, i32(code))
-		}
-	}
-
-	@(private)
-	read_import_file_chunk :: proc(file: Import_File, buf: []byte) -> (int, i32) {
-		for {
-			n := posix.read(file, raw_data(buf), uint(len(buf)))
-			if n >= 0 do return int(n), 0
-			code := posix.errno()
-			if code != .EINTR do return 0, i32(code)
-		}
-	}
-
-	@(private)
-	close_import_file :: proc(file: Import_File) -> i32 {
-		// After EINTR the descriptor may already have been closed and reused.
-		if posix.close(file) != .OK do return i32(posix.errno())
-		return 0
-	}
+@(private)
+close_import_file :: proc(file: Import_File) -> i32 {
+	// After EINTR the descriptor may already have been closed and reused.
+	if posix.close(file) != .OK do return i32(posix.errno())
+	return 0
 }
 
 @(private)

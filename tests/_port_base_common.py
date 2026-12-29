@@ -107,20 +107,16 @@ class Harness:
     def _execute(self, argv: list[str], env, stdout, stderr=None) -> int:
         # Quint launches a JVM. Kill the whole private group before reaping its
         # leader so a timeout cannot leave Apalache running or its port bound.
-        grouped = os.name == "posix"
         with subprocess.Popen(
-            argv, env=base_env(env), stdout=stdout, stderr=stderr, start_new_session=grouped
+            argv, env=base_env(env), stdout=stdout, stderr=stderr, start_new_session=True
         ) as proc:
             try:
                 return proc.wait(timeout=CMD_TIMEOUT)
             except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-                if grouped:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                else:
-                    proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 if isinstance(exc, KeyboardInterrupt):
                     raise
                 raise TestFailure(f"command timed out after {CMD_TIMEOUT}s: {' '.join(argv)}") from None

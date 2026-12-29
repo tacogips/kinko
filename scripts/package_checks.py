@@ -2,9 +2,9 @@
 
 import argparse
 import ast
-from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stdout
-from contextvars import ContextVar, copy_context
+from collections import Counter, defaultdict
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
+from contextvars import ContextVar
 import fcntl
 from hashlib import sha256
 import json
@@ -20,10 +20,16 @@ import stat
 import subprocess
 import sys
 import tempfile
-from threading import Condition, Event, Lock
+from threading import Event, Lock
 from time import monotonic, time
+from types import GeneratorType
 from typing import NamedTuple
 
+from check_run import (
+    ACTIVE_RUN, COMMAND_KIND, CURRENT, DECLARED_NEEDS, GROUP_FINISH, REPLAY_STOP,
+    CheckError, CheckRun, Needs, ReplayStopped, append_report, command_needs, compare_reports,
+    digest, report_path, require, stable_json, tree_digest,
+)
 from odin_paths import _root
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,16 +37,14 @@ KINDS = ("check", "imports", "programs", "tests", "lean", "quint", "replay", "sc
 VET = ["-vet", "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access",
        "-vet-style", "-vet-semicolon", "-vet-tabs", "-ignore-unknown-attributes"]
 TEST_FLAGS = ["-vet", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-ignore-unknown-attributes"]
-# These scripts launch exhaustive verification or optimized builds without exposing their flags here.
-HEAVY_SCRIPTS = {"tests/parity/sync-run/check_witnesses.py", "tests/release_scripts.py",
-                 "tests/test_package_checks.py"}
 SPACE_INDENTED_REPLAYS = {"replay/vault_lock", "replay/vault_replace"}
 NAME = re.compile(r"[a-z][a-z0-9_-]*\Z")
 SYMBOL = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\Z")
-ACTIVE_RUN = ContextVar("active_run", default=None)
-COMMAND_KIND = ContextVar("command_kind", default="")
-EXCLUSIVE = ContextVar("exclusive", default=False)
-REPLAY_STOP = ContextVar("replay_stop", default=None)
+COMMAND_LOG = ContextVar("command_log", default=None)
+EXPLORED = ContextVar("explored_states", default=None)
+DEFINEDNESS = ContextVar("definedness", default=None)
+RESOURCES = frozenset({"keychain", "disk-image", "veil", "machine"})
+TARGETS = ("darwin_arm64", "linux_amd64", "linux_arm64")
 OUTPUT_LOCK = Lock()
 QUINT_VERSION = "0.35.0"
 QUINT_SHELL_PATH = re.compile(r"[A-Za-z0-9/._+@,-]+")
@@ -53,19 +57,6 @@ PARTIAL_OPERATORS = frozenset({
     "get", "set", "setBy", "nth", "head", "tail", "slice", "replaceAt",
     "idiv", "imod", "ipow", "getOnlyElement", "chooseSome", "unwrap", "assert",
 })
-
-
-class CheckError(Exception):
-    pass
-
-
-class ReplayStopped(Exception):
-    pass
-
-
-def require(condition, message):
-    if not condition:
-        raise CheckError(message)
 
 
 def read_json(path):
@@ -147,7 +138,8 @@ def validate(data, path, root=ROOT):
             elif key == "uses":
                 program_name(item)
             elif key == "tests":
-                fields(item, "package", "sanitize threads")
+                fields(item, "package", "sanitize threads needs")
+                registration_needs(item, machine=False)
                 package_path(item["package"], root)
                 if "threads" in item:
                     number(item["threads"], 0)
@@ -167,19 +159,105 @@ def validate(data, path, root=ROOT):
             elif key in ("quint", "replay"):
                 validate_model(key, item, root)
             elif key == "scripts":
-                for arg in array(item):
-                    require(type(arg) is str and "\0" not in arg, f"invalid command argument {arg!r}")
-                nonempty(item[0])
-                for arg in item:
-                    if arg.endswith((".py", ".sh")) and not arg.startswith("-"):
-                        pathname(arg, root)
+                validate_script(item, root)
     return data
 
 
+def arguments(argv, root=None):
+    require(type(argv) is list and argv, "expected a nonempty argument array")
+    for arg in argv:
+        require(type(arg) is str and "\0" not in arg, f"invalid command argument {arg!r}")
+        if root is not None and arg.endswith((".py", ".sh")) and not arg.startswith("-"):
+            pathname(arg, root)
+    nonempty(argv[0])
+    return argv
+
+
+def registration_needs(item, *, machine=True):
+    names = array(item["needs"]) if "needs" in item else []
+    require(all(type(name) is str and name in RESOURCES for name in names)
+            and len(names) == len(set(names)), f"invalid resources: {names!r}")
+    require("machine" not in names or (machine and len(names) == 1), "machine must stand alone")
+    slots = item.get("slots", 1)
+    require(type(slots) is int and 1 <= slots <= 6, "slots must be an integer from 1 to 6")
+    require("heavy" not in item or item["heavy"] is True, "heavy must be true or absent")
+    return Needs(slots, item.get("heavy", False), frozenset(names))
+
+
+def script_object(item):
+    return {"argv": item} if type(item) is list else item
+
+
+def scenario_module():
+    if str(ROOT / "tests") not in sys.path:
+        sys.path.insert(0, str(ROOT / "tests"))
+    import differential
+    return differential
+
+
+def validate_script(item, root):
+    item = script_object(item)
+    fields(item, "argv", "needs heavy slots shards")
+    argv = arguments(item["argv"], root)
+    needs = registration_needs(item).resources
+    if "shards" in item:
+        require(item["shards"] is True and "needs" not in item, "shards must be true and requires per-shard needs")
+    require("scripts/bench.py" not in argv or "machine" in needs, "scripts/bench.py requires machine")
+    require(not any(arg.startswith("tests/hdiutil/") for arg in argv) or "disk-image" in needs,
+            "tests/hdiutil requires disk-image")
+    if "tests/differential.py" in argv:
+        paths = []
+        for index, arg in enumerate(argv):
+            if arg.startswith("--scenarios="):
+                paths.append(root / arg.partition("=")[2])
+            elif arg == "--scenarios":
+                for token in argv[index + 1:]:
+                    if token.startswith("-"):
+                        break
+                    paths.append(root / token)
+        if not paths:
+            require("--scenarios" not in argv, "--scenarios requires a path")
+            paths.append(root / "tests/scenarios")
+        differential = scenario_module()
+        try:
+            for scenario in differential.discover(paths, recursive=True):
+                case = differential.load_json(scenario)
+                differential.validate_scenario(case)
+                missing = differential.scenario_needs(case) - needs
+                require(not missing, f"{scenario.name} also requires {', '.join(sorted(missing))}")
+        except ValueError as exc:
+            raise CheckError(str(exc)) from exc
+
+
+def validate_shards(output):
+    def unique(pairs):
+        require(len(dict(pairs)) == len(pairs), "duplicate shard field")
+        return dict(pairs)
+
+    shards = json.loads(output, object_pairs_hook=unique)
+    identifiers = set()
+    for shard in array(shards):
+        fields(shard, "id args", "needs heavy slots")
+        name = nonempty(shard["id"])
+        require(name not in identifiers, f"repeated shard id {name!r}")
+        identifiers.add(name)
+        require(type(shard["args"]) is list, "shard args must be an array")
+        arguments(["shard", *shard["args"]])
+        registration_needs(shard, machine=False)
+    return shards
+
+
 def validate_program(item, root):
-    fields(item, "package name")
+    fields(item, "name", "package build heavy slots needs")
     program_name(item["name"])
-    package_path(item["package"], root)
+    require(("package" in item) != ("build" in item), "expected exactly one of package and build")
+    if "package" in item:
+        fields(item, "name package")
+        package_path(item["package"], root)
+    else:
+        arguments(item["build"], root)
+        require("--release" not in item["build"], "build must omit --release")
+        registration_needs(item, machine=False)
 
 
 def validate_model(key, item, root):
@@ -294,6 +372,14 @@ def check_uses(checked, programs, root=ROOT):
 
 
 def write_block(block):
+    local = COMMAND_LOG.get()
+    if local is not None:
+        local.append(block)
+        return
+    emit_block(block)
+
+
+def emit_block(block):
     with OUTPUT_LOCK:
         print(block, end="", flush=True)
 
@@ -305,169 +391,9 @@ def worker_count(value):
     return int(value)
 
 
-def heavy_check(kind, argv):
-    return (kind in ("lean", "quint") or "-o:speed" in argv
-            or any(arg.startswith("-sanitize:") for arg in argv)
-            or (kind == "scripts" and not HEAVY_SCRIPTS.isdisjoint(argv)))
-
-
-class CheckRun:
-    """Own the process slots, child groups and compile results for one invocation."""
-
-    def __init__(self, jobs):
-        self.jobs = jobs
-        self.condition = Condition()
-        self.children = {}
-        self.slots = 0
-        self.heavy = 0
-        self.exclusive_waiters = 0
-        self.stopped = False
-        self.compiles = {}
-        self.timings = {}
-
-    def execute(self, argv, cwd, env, log, timeout=None):
-        kind = COMMAND_KIND.get()
-        exclusive = EXCLUSIVE.get()
-        replay_stop = REPLAY_STOP.get()
-        heavy = heavy_check(kind, argv)
-        weight = self.jobs if exclusive else min(self.jobs, 2 if heavy else 1)
-        with self.condition:
-            self.exclusive_waiters += int(exclusive)
-            try:
-                self.condition.wait_for(lambda: self.stopped or (replay_stop is not None and replay_stop.is_set()) or (
-                    self.slots + weight <= self.jobs
-                    and (not heavy or self.heavy < 2)
-                    and (exclusive or not self.exclusive_waiters)
-                ))
-                require(not self.stopped, "check run interrupted")
-                if replay_stop is not None and replay_stop.is_set():
-                    raise ReplayStopped()
-                started = monotonic()
-                child = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE,
-                                         stderr=subprocess.STDOUT, process_group=0)
-                self.children[child] = replay_stop
-                self.slots += weight
-                self.heavy += int(heavy)
-            finally:
-                self.exclusive_waiters -= int(exclusive)
-                self.condition.notify_all()
-        try:
-            if self.jobs == 1:
-                log(f"$ {shlex.join(argv)}\n")
-            try:
-                output, _ = child.communicate(timeout=timeout) if timeout else child.communicate()
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    child.kill()
-                output, _ = child.communicate()
-                suffix = f"\ncheck timed out after {timeout} seconds\n".encode()
-                return subprocess.CompletedProcess(argv, 124, output + suffix)
-            except KeyboardInterrupt:
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    child.kill()
-                child.communicate()
-                raise
-            return subprocess.CompletedProcess(argv, child.returncode, output)
-        finally:
-            with self.condition:
-                elapsed = monotonic() - started
-                count, total = self.timings.get(kind, (0, 0.0))
-                self.timings[kind] = (count + 1, total + elapsed)
-                del self.children[child]
-                self.slots -= weight
-                self.heavy -= int(heavy)
-                self.condition.notify_all()
-
-    def compile(self, argv, cwd, env, build, log):
-        key = (tuple(argv), cwd.resolve(), tuple(sorted((os.environ if env is None else env).items())))
-        with self.condition:
-            pending = self.compiles.get(key)
-            if pending is None:
-                pending = self.compiles[key] = Future()
-                first = True
-            else:
-                first = False
-        if first:
-            try:
-                pending.set_result(build())
-            except BaseException as error:
-                pending.set_exception(error)
-        else:
-            log(f"Reused {shlex.join(argv)}\n")
-        return pending.result()
-
-    def stop_replay(self, stop):
-        with self.condition:
-            if stop.is_set():
-                return
-            stop.set()
-            try:
-                for child, active in self.children.items():
-                    if active is stop and child.poll() is None:
-                        try:
-                            os.killpg(child.pid, signal.SIGTERM)
-                        except (ProcessLookupError, PermissionError):
-                            # Darwin may report EPERM if the leader exits after poll().
-                            pass
-            finally:
-                self.condition.notify_all()
-
-    def interrupt(self):
-        with self.condition:
-            self.stopped = True
-            leaders = {child.pid for child in self.children}
-            self.condition.notify_all()
-        if not leaders:
-            return
-
-        # Some test helpers create a process group for a PTY or image fixture.
-        # Capture their groups before interrupting the parents, which can reap them.
-        groups = set(leaders)
-        listing = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="],
-                                 capture_output=True, text=True, check=False)
-        children = {}
-        for line in listing.stdout.splitlines():
-            pid, parent, group = map(int, line.split())
-            children.setdefault(parent, []).append((pid, group))
-        pending = list(leaders)
-        while pending:
-            for pid, group in children.get(pending.pop(), []):
-                groups.add(group)
-                pending.append(pid)
-        groups.discard(os.getpgrp())
-
-        def send(group, signum):
-            try:
-                os.killpg(group, signum)
-                return True
-            except (ProcessLookupError, PermissionError):
-                return False
-
-        groups = {group for group in groups if send(group, signal.SIGINT)}
-        with self.condition:
-            self.condition.wait_for(lambda: not self.children, timeout=10)
-        for group in groups:
-            send(group, signal.SIGKILL)
-
-
-@contextmanager
-def check_workers(session):
-    pool = ThreadPoolExecutor(max_workers=session.jobs)
-    try:
-        yield pool
-    except BaseException:
-        session.interrupt()
-        raise
-    finally:
-        pool.shutdown(cancel_futures=session.stopped)
-
-
 def run(argv, cwd=ROOT, env=None, *, expect="ok", capture=False, theorem_location=None,
         timeout=None, log=write_block):
+    require(not GROUP_FINISH.get(), "a group completion cannot start a command")
     session = ACTIVE_RUN.get()
     argv = [os.fspath(arg) for arg in argv]
     if session is not None and argv[:2] == ["odin", "check"] and expect == "ok" and not capture and timeout is None:
@@ -498,8 +424,6 @@ def run_command(argv, cwd, env, expect, capture, theorem_location, timeout, log)
             except KeyboardInterrupt:
                 session.interrupt()
                 raise
-            if session.jobs == 1:
-                command = ""
     except OSError as exc:
         log(f"{command}{exc}\n")
         raise CheckError(f"could not run {shlex.join(argv)}: {exc}") from exc
@@ -537,42 +461,91 @@ def build_flags(root, release):
 
 
 def version_env(root, release, env):
-    if not release:
-        return env
     build_root = Path(env["ODIN_BUILD_ROOT"]) if env.get("ODIN_BUILD_ROOT") else _root()
-    return dict(env, ODIN_BUILD_ROOT=os.fspath(build_root / "release"))
+    return dict(env, ODIN_BUILD_ROOT=str((build_root / "release" if release else build_root).resolve()))
+
+
+def program_flags(entry, root, release):
+    flags = build_flags(root, release)
+    if release and (root / entry["package"]).resolve() == root.resolve() / "src" and platform.system() == "Darwin":
+        flags.extend(("-minimum-os-version:13.0", "-extra-linker-flags:-Wl,-dead_strip_dylibs"))
+    return flags
 
 
 def build_program(entry, root=ROOT, release=False, env=None):
     env = version_env(root, release, dict(os.environ if env is None else env))
+    if "build" in entry:
+        argv = [*entry["build"], *(["--release"] if release else [])]
+        token = DECLARED_NEEDS.set(program_needs(entry, release))
+        try:
+            output = run(argv, cwd=root, env=env, capture=True)
+        finally:
+            DECLARED_NEEDS.reset(token)
+        prefix = "Program: "
+        lines = [line.removeprefix(prefix) for line in output.splitlines() if line.startswith(prefix)]
+        require(len(lines) == 1 and Path(lines[0]).is_absolute(),
+                f"{entry['name']}: expected exactly one absolute Program: path")
+        binary = Path(lines[0]).resolve(strict=True)
+        require(binary.is_relative_to(Path(env["ODIN_BUILD_ROOT"])) and binary.is_file()
+                and os.access(binary, os.X_OK), f"{entry['name']}: invalid built program {binary}")
+        return binary
     package = root / package_path(entry["package"], root)
-    flags = build_flags(root, release)
-    if release and entry["package"] == "src" and platform.system() == "Darwin":
-        flags.extend(("-minimum-os-version:13.0", "-extra-linker-flags:-Wl,-dead_strip_dylibs"))
+    flags = program_flags(entry, root, release)
     output = run([sys.executable, "-B", ROOT / "scripts/odin-build.py", "build", package,
                   *flags], cwd=root, env=env, capture=True)
     prefix = "Odin output directory: "
     locations = [line.removeprefix(prefix) for line in output.splitlines() if line.startswith(prefix)]
     require(len(locations) == 1, f"missing Odin output directory for {package}")
     name = package.stem if package.is_file() else package.name
-    binary = Path(locations[0]) / (name + (".exe" if os.name == "nt" else ""))
+    binary = Path(locations[0]) / name
     require(binary.is_absolute() and binary.is_file(), f"built program is missing: {binary}")
     return binary
 
 
+def program_needs(entry, release):
+    needs = registration_needs(entry, machine=False)
+    return needs._replace(heavy=True) if release else needs
+
+
+def test_variants(entry, release):
+    return [None] if release else [None, *entry.get("sanitize", [])]
+
+
+def test_flags(entry, release, sanitizer, root):
+    flags = list(dict.fromkeys([*build_flags(root, release), *TEST_FLAGS]))
+    if "threads" in entry:
+        flags.append(f"-define:ODIN_TEST_THREADS={entry['threads']}")
+    if sanitizer:
+        flags.extend(["-debug", f"-sanitize:{sanitizer}"])
+    return flags
+
+
+def test_count(output):
+    counts = re.findall(r"(?m)^Finished (\d+) tests? in ", output)
+    require(len(counts) == 1 and int(counts[0]) > 0, "expected exactly one nonzero Odin test count")
+    return int(counts[0])
+
+
+def test_variant(entry, release, env, sanitizer, root=ROOT):
+    flags = test_flags(entry, release, sanitizer, root)
+    test_env = version_env(root, release, env)
+    if sanitizer == "address":
+        test_env = dict(test_env, ASAN_OPTIONS="detect_stack_use_after_return=1")
+    output = run([sys.executable, "-B", ROOT / "scripts/odin-build.py", "test", entry["package"], *flags],
+                 cwd=root, env=test_env, capture=True)
+    if CURRENT.get() is not None:
+        effective("tests", package=entry["package"], sanitizer=sanitizer, flags=flags, count=test_count(output))
+
+
 def test_package(entry, release, env, root=ROOT):
-    variants = [None] if release else [None, *entry.get("sanitize", [])]
-    for sanitizer in variants:
-        flags = list(dict.fromkeys([*build_flags(root, release), *TEST_FLAGS]))
-        if "threads" in entry:
-            flags.append(f"-define:ODIN_TEST_THREADS={entry['threads']}")
-        test_env = version_env(root, release, env)
-        if sanitizer:
-            flags.extend(["-debug", f"-sanitize:{sanitizer}"])
-            if sanitizer == "address":
-                test_env = dict(test_env, ASAN_OPTIONS="detect_stack_use_after_return=1")
-        run([sys.executable, "-B", ROOT / "scripts/odin-build.py", "test", entry["package"], *flags],
-            cwd=root, env=test_env)
+    for sanitizer in test_variants(entry, release):
+        test_variant(entry, release, env, sanitizer, root)
+
+
+def effective(kind, **record):
+    job = CURRENT.get()
+    if job is not None:
+        job.effective.append(dict(kind=kind, **record))
 
 
 ODIN_PATH = r'"(?:\\.|[^"\\])*"|\x60[^\x60]*\x60'
@@ -776,26 +749,46 @@ def theorem_span(file, name):
     raise CheckError(f"unknown theorem {name} in {file}")
 
 
-def prove(entry, root=ROOT):
+def complete_phases(iterator):
+    for _ in iterator:
+        pass
+
+
+def lean_work(entry, root, mutant=None):
     kernel, extracted, proof = (entry[k] for k in ("kernel", "extracted", "proof"))
-    run([root / "bin/raven-ir", "check-lean", kernel, extracted], cwd=root)
-    run([root / "bin/raven-lean", "prove", proof], cwd=root)
-    for mutant in entry.get("mutants", []):
-        with private_tree(root) as private:
-            change(private, sorted((private / kernel).glob("*.odin")), mutant)
-            run([root / "bin/raven-ir", "extract-lean", kernel, "-o", extracted], cwd=private)
-            first, last = theorem_span(private / proof, mutant["theorem"])
-            run([root / "bin/raven-lean", "prove", proof], cwd=private,
+    scope = private_tree(root) if mutant else nullcontext(root)
+    with scope as cwd:
+        if mutant:
+            change(cwd, sorted((cwd / kernel).glob("*.odin")), mutant)
+            run([root / "bin/raven-ir", "extract-lean", kernel, "-o", extracted], cwd=cwd)
+            first, last = theorem_span(cwd / proof, mutant["theorem"])
+        else:
+            run([root / "bin/raven-ir", "check-lean", kernel, extracted], cwd=cwd)
+        yield Needs(heavy=True)
+        if mutant:
+            run([root / "bin/raven-lean", "prove", proof], cwd=cwd,
                 expect="theorem", theorem_location=(proof, first, last))
+            effective("lean", kernel=kernel, extracted=extracted, proof=proof,
+                      mutant=digest(mutant), theorem=mutant["theorem"], rejected=True)
+        else:
+            run([root / "bin/raven-lean", "prove", proof], cwd=cwd)
+            effective("lean", kernel=kernel, extracted=extracted, proof=proof)
+
+
+def prove(entry, root=ROOT):
+    complete_phases(lean_work(entry, root))
+    for mutant in entry.get("mutants", []):
+        complete_phases(lean_work(entry, root, mutant))
 
 
 def quint_cache(root=ROOT):
     # Use the physical Raven output for persistence. Only Quint needs an alias.
-    return (root / ".raven").resolve(strict=True) / "quint" / (
-        f"{QUINT_VERSION}-{platform.system().lower()}-{platform.machine()}")
+    return ((root / ".raven").resolve(strict=True) / "quint" /
+            f"{QUINT_VERSION}-{platform.system().lower()}-{platform.machine()}").resolve()
 
 
 def quint_home(cache):
+    cache = cache.resolve()
     # Quint passes paths to the shell, and its tool paths also appear in PATH.
     if QUINT_SHELL_PATH.fullmatch(str(cache)):
         return cache
@@ -880,7 +873,12 @@ def quint_workspace(root, *, prepare=False, need_veil=True):
         env = quint_environment(home, temporary)
         ready = home / ".kinko-ready"
         pinned = f"{QUINT_VERSION}\n{VEIL_LEAN}\n"
-        version = run([quint, "--version"], root, env, capture=True, timeout=30)
+        def read_version():
+            return run([quint, "--version"], root, env, capture=True, timeout=30)
+
+        session = ACTIVE_RUN.get()
+        version = (session.compile([str(quint), "--version"], root, {}, read_version, write_block)
+                   if session is not None else read_version())
         require(version.strip() == QUINT_VERSION, f"expected Quint {QUINT_VERSION}, got {version.strip()}")
         if prepare and not ready.exists():
             prepare_quint_installation(quint, home, env, root)
@@ -911,14 +909,15 @@ def lock_quint(lock, mode):
     if session is None:
         fcntl.flock(lock, mode)
         return
-    while True:
-        try:
-            fcntl.flock(lock, mode | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            with session.condition:
-                interrupted = session.condition.wait_for(lambda: session.stopped, timeout=0.2)
-                require(not interrupted, "check run interrupted while waiting for the Quint cache")
+    with session.lock_time():
+        while True:
+            try:
+                fcntl.flock(lock, mode | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                with session.condition:
+                    interrupted = session.condition.wait_for(lambda: session.stopped, timeout=0.2)
+                    require(not interrupted, "check run interrupted while waiting for the Quint cache")
 
 
 def keep_veil_checkers(home):
@@ -1000,6 +999,7 @@ def model_verdict(quint, arguments, engine, invariant, cwd, env, temporary):
                 and result.get("stage") == ("running" if engine == "rust" else "verifying"),
                 f"{engine} gave an error for {invariant}: {result.get('errors') or result.get('message')}")
         status = result.get("status")
+        EXPLORED.set(result.get("exploredStates") if engine == "veil" else None)
         if code == 0 and status == "ok":
             require(not result.get("violated"), f"{engine} reported conflicting verdicts for {invariant}")
             if engine == "veil":
@@ -1067,95 +1067,151 @@ def check_model_definedness(quint, root, cwd, env, temporary, arguments, reviews
     operators = sorted(set(partial_operators(modules)))
     if not operators:
         return
-    digest = sha256(json.dumps([arguments, modules], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    proof = reviews.get(digest) if reviews else None
+    syntax = sha256(json.dumps([arguments, modules], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    proof = reviews.get(syntax) if reviews else None
     if proof is None:
         proofs = read_json(root / "tests/vectors/foundation/quint-definedness.json")
-        proof = proofs.get(digest)
+        proof = proofs.get(syntax)
     require(type(proof) is dict and proof.get("operators") == operators and proof.get("argument"),
             f"unreviewed partial Quint operators {', '.join(operators)} in {' '.join(arguments)} "
-            f"(syntax digest {digest})")
-    write_block(f"Matched definedness review {digest[:12]} ({', '.join(operators)})\n")
+            f"(syntax digest {syntax})")
+    DEFINEDNESS.set(digest(dict(syntax=syntax, review=proof)))
+    write_block(f"Matched definedness review {syntax[:12]} ({', '.join(operators)})\n")
 
 
-def exhaustive_model(entry, invariant, module, cwd, root=ROOT):
-    arguments = [entry["spec"], "--main", module, "--step", entry.get("step", "step"), "--invariant", invariant]
+def property_arguments(entry, module, invariant):
+    return [entry["spec"], "--main", module, "--step", entry.get("step", "step"), "--invariant", invariant]
+
+
+def exhaustive_phases(entry, invariant, module, cwd, root):
+    args = property_arguments(entry, module, invariant)
     engine = entry.get("backend", "veil")
-    reviews = entry.get("definedness")
+    require(engine in ("tlc", "veil"), f"unknown exhaustive engine {engine!r}")
     if engine == "tlc":
         require("reason" in entry and nonempty(entry["reason"]).strip(), "TLC requires a model-specific reason")
         write_block(f"Exhaustive backend TLC for {module}.{invariant} because {entry['reason']}\n")
+    else:
+        write_block(f"Exhaustive backend Veil for {module}.{invariant}\n")
+    with quint_workspace(root, need_veil=False) as (quint, _, env, temporary):
+        check_model_definedness(quint, root, cwd, env, temporary, args, entry.get("definedness"))
+    yield Needs(heavy=True, resources=frozenset({"veil"}) if engine == "veil" else frozenset())
+    with quint_workspace(root, need_veil=engine == "veil") as (quint, home, env, temporary):
+        if engine == "veil":
+            return veil_verdict(quint, args, invariant, cwd, home, env, temporary)
         # TLC needs Java. Give it the caller's Java only for this explicit engine.
+        env["PATH"] = os.environ["PATH"]
+        if "JAVA_HOME" in os.environ:
+            env["JAVA_HOME"] = os.environ["JAVA_HOME"]
+        with socket.socket() as reserved:
+            reserved.bind(("127.0.0.1", 0))
+            port = reserved.getsockname()[1]
+        return model_verdict(quint, ["verify", *args, "--backend", "tlc",
+                                    "--server-endpoint", f"127.0.0.1:{port}"],
+                             engine, invariant, cwd, env, temporary)
+
+
+def exhaustive_model(entry, invariant, module, cwd, root=ROOT):
+    return finish_phases(exhaustive_phases(entry, invariant, module, cwd, root))
+
+
+def finish_phases(iterator):
+    while True:
+        try:
+            next(iterator)
+        except StopIteration as end:
+            return end.value
+
+
+def property_phases(entry, module, invariant, cwd, root, *, witness=False, mutant=None, scheduled=False):
+    engine = entry.get("backend", "veil")
+    limits = SIMULATION if witness else None
+    verdict = None
+    EXPLORED.set(None)
+    DEFINEDNESS.set(None)
+    if witness:
+        args = property_arguments(entry, module, invariant)
         with quint_workspace(root, need_veil=False) as (quint, _, env, temporary):
-            check_model_definedness(quint, root, cwd, env, temporary, arguments, reviews)
-            env["PATH"] = os.environ["PATH"]
-            if "JAVA_HOME" in os.environ:
-                env["JAVA_HOME"] = os.environ["JAVA_HOME"]
-            with socket.socket() as reserved:
-                reserved.bind(("127.0.0.1", 0))
-                port = reserved.getsockname()[1]
-            return model_verdict(quint, ["verify", *arguments, "--backend", "tlc",
-                                        "--server-endpoint", f"127.0.0.1:{port}"],
-                                 engine, invariant, cwd, env, temporary)
-    require(engine == "veil", f"unknown exhaustive engine {engine!r}")
-    write_block(f"Exhaustive backend Veil for {module}.{invariant}\n")
-    with quint_workspace(root) as (quint, home, env, temporary):
-        check_model_definedness(quint, root, cwd, env, temporary, arguments, reviews)
-        return veil_verdict(quint, arguments, invariant, cwd, home, env, temporary)
+            verdict = model_verdict(quint, ["run", *args, "--backend", "rust", *SIMULATION],
+                                    "rust", invariant, cwd, env, temporary)
+        if verdict == "violation":
+            engine = "rust"
+        else:
+            write_block(f"No simulated counterexample for {module}.{invariant}. "
+                        "Running the declared exhaustive backend.\n")
+            yield Needs(2)
+    if verdict != "violation":
+        if scheduled:
+            verdict = yield from exhaustive_phases(entry, invariant, module, cwd, root)
+        else:
+            verdict = exhaustive_model(entry, invariant, module, cwd, root)
+    expected = "violation" if witness else "ok"
+    require(verdict == expected, f"{module}.{invariant}: expected {expected}, got {verdict}")
+    effective("quint", spec=entry["spec"], main=module, step=entry.get("step", "step"),
+              property=invariant, engine=engine, verdict=verdict, simulation=limits,
+              explored=EXPLORED.get(), mutant=digest(mutant) if mutant else None,
+              definedness=DEFINEDNESS.get())
 
 
 def check_model_property(entry, module, invariant, cwd, root, *, witness=False):
-    if witness:
-        arguments = [entry["spec"], "--main", module, "--step", entry.get("step", "step"), "--invariant", invariant]
+    return finish_phases(property_phases(entry, module, invariant, cwd, root, witness=witness))
+
+
+def model_test_names(report):
+    require(type(report) is dict and report.get("stage") == "testing"
+            and all(report.get(key) == [] for key in ("errors", "failed", "ignored")),
+            "invalid Quint test report")
+    names = report.get("passed")
+    require(type(names) is list and names and all(type(name) is str and name for name in names),
+            "expected at least one passing Quint test")
+    return sorted(names)
+
+
+def model_freshness(entry, root):
+    spec = entry["spec"]
+    for ext in entry.get("extracted", []):
+        run([root / "bin/raven-ir", "check-quint", ext["kernel"], ext["file"]], cwd=root)
+        effective("quint", spec=spec, kernel=ext["kernel"], extracted=ext["file"])
+    if entry.get("tests"):
+        yield Needs(2)
         with quint_workspace(root, need_veil=False) as (quint, _, env, temporary):
-            status = model_verdict(quint, ["run", *arguments, "--backend", "rust", *SIMULATION],
-                                   "rust", invariant, cwd, env, temporary)
-        if status == "violation":
-            return
-        write_block(f"No simulated counterexample for {module}.{invariant}. Running the declared exhaustive backend.\n")
-    status = exhaustive_model(entry, invariant, module, cwd, root)
-    expected = "violation" if witness else "ok"
-    require(status == expected, f"{module}.{invariant}: expected {expected}, got {status}")
+            for index, module in enumerate(entry["tests"]):
+                report = temporary / f"tests-{index}.json"
+                run([quint, "test", spec, "--main", module, "--backend", "rust", "--out", report],
+                    root, env, timeout=MODEL_TIMEOUT)
+                if CURRENT.get() is not None:
+                    effective("quint", spec=spec, main=module, tests=model_test_names(read_json(report)))
+
+
+def model_property_work(entry, root, invariant, *, witness=False, mutant=None, scheduled=True):
+    spec = entry["spec"]
+    main = entry.get("main", Path(spec).stem)
+    source_mutant = mutant is not None and "main" not in mutant
+    with private_tree(root, writable=source_mutant) as private:
+        if mutant is not None and "main" in mutant:
+            main = mutant["main"]
+        if source_mutant:
+            if "kernel" in mutant:
+                ext = next(item for item in entry.get("extracted", []) if item["kernel"] == mutant["kernel"])
+                change(private, sorted((private / ext["kernel"]).glob("*.odin")), mutant)
+                run([root / "bin/raven-ir", "extract-quint", ext["kernel"], "-o", ext["file"]], cwd=private)
+            else:
+                change(private, [private / spec], mutant)
+            yield Needs(2)
+        if scheduled:
+            yield from property_phases(entry, main, invariant, private, root, witness=witness,
+                                       mutant=mutant, scheduled=True)
+        else:
+            check_model_property(entry, main, invariant, private, root, witness=witness)
 
 
 def verify_model(entry, root=ROOT):
-    spec = entry["spec"]
-    main = entry.get("main", Path(spec).stem)
-    extractions = entry.get("extracted", [])
-    for ext in extractions:
-        run([root / "bin/raven-ir", "check-quint", ext["kernel"], ext["file"]], cwd=root)
-    if entry.get("tests"):
-        with quint_workspace(root, need_veil=False) as (quint, _, env, _temporary):
-            for module in entry["tests"]:
-                run([quint, "test", spec, "--main", module, "--backend", "rust"],
-                    root, env, timeout=MODEL_TIMEOUT)
-
-    # Quint's exhaustive backends may write relative to their working directory.
-    # Keeping normal models in private working directories also isolates
-    # their output from concurrently running mutant and scaffold checks.
-    with private_tree(root, writable=False) as work:
-        check_model_property(entry, main, entry["invariant"], work, root)
-        for witness in entry.get("witnesses", []):
-            check_model_property(entry, main, witness, work, root, witness=True)
-        source_count = 0
-        source_seconds = 0.0
-        for mutant in entry.get("mutants", []):
-            if "main" in mutant:
-                check_model_property(entry, mutant["main"], mutant["breaks"], work, root, witness=True)
-                continue
-            started = monotonic()
-            with private_tree(root) as private:
-                if "kernel" in mutant:
-                    ext = next(item for item in extractions if item["kernel"] == mutant["kernel"])
-                    change(private, sorted((private / ext["kernel"]).glob("*.odin")), mutant)
-                    run([root / "bin/raven-ir", "extract-quint", ext["kernel"], "-o", ext["file"]], cwd=private)
-                else:
-                    change(private, [private / spec], mutant)
-                check_model_property(entry, main, mutant["breaks"], private, root, witness=True)
-            source_count += 1
-            source_seconds += monotonic() - started
-        if source_count:
-            write_block(f"{spec}: {source_count} source mutant(s) checked in {source_seconds:.2f}s\n")
+    complete_phases(model_freshness(entry, root))
+    complete_phases(model_property_work(entry, root, entry["invariant"], scheduled=False))
+    for witness in entry.get("witnesses", []):
+        complete_phases(model_property_work(entry, root, witness, witness=True, scheduled=False))
+    for mutant in entry.get("mutants", []):
+        complete_phases(model_property_work(entry, root, mutant["breaks"], witness=True,
+                                            mutant=mutant, scheduled=False))
 
 
 def shorten_trace(path):
@@ -1191,8 +1247,10 @@ def joined_replay_coverage(outputs):
             require(combined.keys() == seen.keys(), "inconsistent replay coverage categories")
             for name, hit in seen.items():
                 combined[name] |= hit
+    require(combined is not None, "no replay coverage reports")
     missing = sorted(name for name, hit in combined.items() if not hit)
     require(not missing, f"missing replay coverage: {', '.join(missing)}")
+    return sorted(combined)
 
 
 # Some legacy adapters exit 1 for decode, setup and comparison failures.
@@ -1220,111 +1278,135 @@ class ReplayShard(NamedTuple):
 
 
 def run_replay_shards(adapter, binary, traces, cwd, env, directory, jobs, *, coverage=None):
-    count = min(jobs, len(traces))
-    require(count > 0, "no replay traces")
-    session = ACTIVE_RUN.get()
-    stop = Event() if session is not None and coverage is None and count > 1 else None
+    # Standalone exercises use the same admission and judgement as suite groups.
+    session = ACTIVE_RUN.get() or CheckRun(jobs)
+    stop = Event() if coverage is None and len(traces) > 1 else None
+    count = min(6, len(traces)) if coverage != "1" else 1
+    shards = []
+    for index, part in enumerate(replay_partitions(traces, count)):
+        def work(part=part):
+            return replay_shard(adapter, binary, part, cwd, env, directory, coverage=coverage, stop=stop)
+
+        shards.append(session.submit((index,), ("standalone", "replay", adapter, str(index)), work, stop=stop))
+    session.wait()
+    results = []
+    for shard in shards:
+        if shard.error is not None:
+            raise shard.error
+        if shard.state == "passed":
+            log = shard.value.log
+            write_block(log)
+            results.append(shard.value)
+    return replay_results(results, coverage, binary)
+
+
+def replay_partitions(traces, count):
+    require(traces and len(traces) == len(set(traces)), "expected distinct replay traces")
+    require(1 <= count <= min(6, len(traces)), "invalid replay shard count")
+    parts = [traces[index::6] if count > 1 else traces for index in range(count)]
+    require(Counter(path for part in parts for path in part) == Counter(traces),
+            "replay shards must contain each trace exactly once")
+    return parts
+
+
+def trace_digest(traces):
+    return digest(sorted(digest(read_json(trace)["states"]) for trace in traces))
+
+
+def replay_shard(adapter, binary, traces, cwd, env, directory, *, coverage=None, stop=None):
+    argv = [binary, *traces]
+    blocks = []
+    with tempfile.TemporaryDirectory(dir=directory, prefix="shard-") as tmp:
+        shard_env = dict(env, TMPDIR=tmp + os.sep, TMP=tmp, TEMP=tmp)
+        if coverage is not None:
+            shard_env["KINKO_REPLAY_COVERAGE"] = coverage
+        token = REPLAY_STOP.set(stop)
+        try:
+            status, output = run(argv, cwd=cwd, env=shard_env, expect="result", log=blocks.append)
+        finally:
+            REPLAY_STOP.reset(token)
     divergence = r"^\[violation\](?:\s|$)"
     if adapter in REPLAY_MISMATCH:
         divergence += "|" + REPLAY_MISMATCH[adapter]
+    rejected = coverage is None and status == 1 and bool(re.search(divergence, output, re.MULTILINE))
+    session = ACTIVE_RUN.get()
+    cancelled = session is not None and session.cancelled_output.get()
+    if rejected and stop is not None:
+        session.stop_replay(stop)
+    if cancelled:
+        blocks.append("Shard stopped after another shard observed divergence\n")
+    return ReplayShard(argv, status, output, "".join(blocks), rejected, cancelled)
 
-    def shard(index):
-        argv = [binary, *traces[index::count]]
-        blocks = []
-        with tempfile.TemporaryDirectory(dir=directory, prefix="shard-") as tmp:
-            shard_env = dict(env, TMPDIR=tmp + os.sep, TMP=tmp, TEMP=tmp)
-            if coverage is not None:
-                shard_env["KINKO_REPLAY_COVERAGE"] = coverage
-            token = REPLAY_STOP.set(stop)
-            try:
-                status, output = run(argv, cwd=cwd, env=shard_env, expect="result", log=blocks.append)
-            except ReplayStopped:
-                blocks.append(f"$ {shlex.join(map(os.fspath, argv))}\n")
-                status, output = None, ""
-            except CheckError as error:
-                status, output = None, str(error)
-                if not blocks:
-                    blocks.append(f"$ {shlex.join(map(os.fspath, argv))}\n{output}\n")
-            finally:
-                REPLAY_STOP.reset(token)
-        rejected = coverage is None and status == 1 and bool(re.search(divergence, output, re.MULTILINE))
-        if rejected and stop is not None:
-            session.stop_replay(stop)
-        cancelled = stop is not None and stop.is_set() and (
-            (status is None and not output) or status == -signal.SIGTERM)
-        if cancelled:
-            blocks.append("Shard stopped after another shard observed divergence\n")
-        return ReplayShard(argv, status, output, "".join(blocks), rejected, cancelled)
 
-    if count == 1:
-        results = [shard(0)]
-    else:
-        with ThreadPoolExecutor(max_workers=count) as pool:
-            work = [pool.submit(copy_context().run, shard, index) for index in range(count)]
-            results = [future.result() for future in work]
-    for result in results:
-        write_block(result.log)
-
+def replay_results(results, coverage, binary):
     if coverage is not None:
         for result in results:
             require(result.status == 0, f"replay failed with exit {result.status}: "
                     f"{shlex.join(map(os.fspath, result.argv))}")
         if coverage == "report":
             try:
-                joined_replay_coverage(result.output for result in results)
+                return joined_replay_coverage(result.output for result in results)
             except (CheckError, ValueError) as exc:
                 commands = "\n    ".join(shlex.join(map(os.fspath, result.argv)) for result in results)
                 raise CheckError(f"{exc}; replay shard commands:\n    {commands}") from exc
-        return
-
+        return []
     for result in results:
         require(result.rejected or result.cancelled or result.status == 0,
                 f"expected replay divergence, got exit {result.status}: {shlex.join(map(os.fspath, result.argv))}")
     require(any(result.rejected for result in results),
             f"expected replay divergence, got exit 0 in every shard: {binary}")
     write_block("[violation] replay observed a mutant divergence\n")
+    return None
+
+
+def prepare_replay(entry, root, directory):
+    spec, adapter = entry["spec"], entry["adapter"]
+    codegen = (Path(adapter) / "raven.model.json").as_posix()
+    if (root / codegen).is_file():
+        run([root / "bin/raven-quint", "check-codegen", codegen], cwd=root)
+    else:
+        codegen = None
+    yield Needs(2)
+    with quint_workspace(root, need_veil=False) as (quint, _, env, _temporary):
+        run([quint, "run", spec, "--main", entry.get("main", Path(spec).stem),
+             "--step", entry.get("step", "step"), "--invariant", entry["invariant"],
+             "--backend", "rust", "--max-samples", str(entry.get("samples", entry["traces"])),
+             "--n-traces", str(entry["traces"]), "--max-steps", str(entry["steps"]),
+             "--seed", str(entry.get("seed", 42)), "--out-itf", directory / "trace-{seq}.itf.json"],
+            cwd=root, env=env, timeout=MODEL_TIMEOUT)
+    traces = sorted(directory.glob("*.itf.json"))
+    require(len(traces) == entry["traces"], f"expected {entry['traces']} traces, got {len(traces)}")
+    for trace in traces:
+        shorten_trace(trace)
+    traces.extend(root / path for path in entry.get("fixed", []))
+    return traces, codegen, trace_digest(traces)
 
 
 def verify_replay(entry, env, root=ROOT, *, binary):
-    if not (root / ".raven").is_dir():
-        run([root / "bin/raven", "builds", "prepare"], cwd=root, env=env)
-    spec, adapter = entry["spec"], entry["adapter"]
-    if (root / adapter / "raven.model.json").is_file():
-        run([root / "bin/raven-quint", "check-codegen", str(Path(adapter) / "raven.model.json")], cwd=root)
-    program = {"package": adapter}
-    session = ACTIVE_RUN.get()
-    jobs = session.jobs if session is not None else 1
-    with tempfile.TemporaryDirectory(dir=root / ".raven", prefix="check-replay-") as temporary:
-        directory = Path(temporary).resolve()
-        with quint_workspace(root, need_veil=False) as (quint, _, quint_env, _temporary):
-            run([quint, "run", spec, "--main", entry.get("main", Path(spec).stem),
-                 "--step", entry.get("step", "step"), "--invariant", entry["invariant"],
-                 "--backend", "rust", "--max-samples", str(entry.get("samples", entry["traces"])),
-                 "--n-traces", str(entry["traces"]), "--max-steps", str(entry["steps"]),
-                 "--seed", str(entry.get("seed", 42)), "--out-itf", directory / "trace-{seq}.itf.json"],
-                cwd=root, env=quint_env, timeout=MODEL_TIMEOUT)
-        traces = sorted(directory.glob("*.itf.json"))
-        require(len(traces) == entry["traces"], f"expected {entry['traces']} traces, got {len(traces)}")
-        for trace in traces:
-            shorten_trace(trace)
-        traces.extend(root / path for path in entry.get("fixed", []))
-        replay_env = {name: value for name, value in env.items() if name != "KINKO_REPLAY_COVERAGE"}
-        sharded = jobs > 1 and entry.get("coverage") == "sharded"
-        # Legacy adapters check aggregate coverage inside one process.
-        run_replay_shards(adapter, binary, traces, root, replay_env, directory,
-                          jobs if sharded else 1, coverage="report" if sharded else "1")
+    # Direct verification used by callers outside a registered check run.
+    with tempfile.TemporaryDirectory(dir=root / ".raven", prefix="check-replay-") as tmp:
+        directory = Path(tmp)
+        traces, _, _ = finish_phases(prepare_replay(entry, root, directory))
+        env = {key: value for key, value in env.items() if key != "KINKO_REPLAY_COVERAGE"}
+        sharded = entry.get("coverage") == "sharded"
+        count = min(6, len(traces)) if sharded else 1
+        coverage = "report" if sharded else "1"
+        results = [replay_shard(entry["adapter"], binary, part, root, env, directory, coverage=coverage)
+                   for part in replay_partitions(traces, count)]
+        replay_results(results, coverage, binary)
         for mutant in entry.get("mutants", []):
             with private_tree(root) as private:
                 change(private, [private / mutant["file"]], mutant)
-                private_env = dict(replay_env, ODIN_BUILD_ROOT=str(private / ".private-builds/odin"))
-                mutant_binary = build_program(program, private, env=private_env)
-                run_replay_shards(adapter, mutant_binary, traces, private, replay_env, directory, jobs)
+                private_env = dict(env, ODIN_BUILD_ROOT=str(private / ".private-builds/odin"))
+                program = build_program({"package": entry["adapter"]}, private, env=private_env)
+                results = [replay_shard(entry["adapter"], program, part, private, env, directory)
+                           for part in replay_partitions(traces, min(6, len(traces)))]
+                replay_results(results, None, program)
 
 
 def check_odin(path, programs):
     if path in SPACE_INDENTED_REPLAYS:
-        # Raven emits four-space indents. Normalize only its generated files
-        # in the vet copy so handwritten code still gets every style check.
+        # Only Raven's generated files need indentation normalization.
         with private_tree() as work:
             name = Path(path).name
             for part in ("adapter", "types"):
@@ -1336,160 +1418,421 @@ def check_odin(path, programs):
                         f"{source.name}: missing generated file header")
                 code = re.sub(r"(?m)^(?: {4})+", lambda match: "\t" * (len(match[0]) // 4), code)
                 source.write_text(code, encoding="utf-8")
-            # The imported Raven runtime has its own formatting conventions.
-            # All handwritten files in the adapter stay subject to strict vet.
             vet_odin(path, programs, cwd=work, extra_flags=("-vet-packages:main",))
         return
     vet_odin(path, programs)
 
 
 def vet_odin(path, programs, *, cwd=ROOT, extra_flags=()):
-    flags = [] if path in programs else ["-no-entry-point"]
+    flags = [*VET, *extra_flags]
+    if path not in programs:
+        flags.append("-no-entry-point")
     if path.endswith(".odin"):
         flags.append("-file")
     failures = []
-    for target in ([], ["-target:linux_amd64"], ["-target:linux_arm64"]):
+    for target in TARGETS:
         try:
-            run(["odin", "check", path, *VET, *extra_flags, *flags, *target], cwd=cwd)
+            run(["odin", "check", path, *flags, f"-target:{target}"], cwd=cwd)
+            effective("check", package=path, target=target, flags=flags)
         except CheckError as exc:
             failures.append(str(exc))
     require(not failures, "\n    ".join(failures))
 
 
-def exclusive_check(kind, entry):
-    if kind == "tests":
-        # These packages cover real wait deadlines, mount helpers or keychains.
-        return Path(entry["package"]).name in {"input", "process", "folder", "session", "cli", "acceptance"}
-    if kind == "scripts":
-        # Each of these tools can measure time or use an OS service.
-        if "scripts/dev-e2e.sh" in entry:
-            return True
-        return any(re.search(r"(?:bench|timeout|keychain|hdiutil|differential|test_input|"
-                             r"test_exchange|reference_check|oracle)", arg)
-                   for arg in entry if arg.endswith(".py"))
-    return False
+def build_identity(entry, root, release, env):
+    output = version_env(root, release, env)["ODIN_BUILD_ROOT"]
+    if "build" in entry:
+        return entry["name"], release, output
+    return (root / entry["package"]).resolve(), tuple(program_flags(entry, root, release)), output
 
 
-def schedule_checks(submit, checked, programs, kinds, release, check_all, env, workspace):
+def script_work(argv, shard, env, needs):
+    token = DECLARED_NEEDS.set(needs)
+    try:
+        output = run(argv, ROOT, env, capture=True)
+    finally:
+        DECLARED_NEEDS.reset(token)
+    records = []
+    for line in (output or "").splitlines():
+        if line.startswith("[effective]"):
+            require(line.startswith("[effective] "), "invalid [effective] record")
+            record = json.loads(line.removeprefix("[effective] "))
+            require(type(record) is dict, "expected an [effective] JSON object")
+            stable_json(record)
+            records.append(record)
+    effective("scripts", argv=argv, shard=shard, records=records)
+
+
+def schedule_replay(session, submit, entry, binary, helpers, env_for, workspace, order, identifier):
+    adapter = entry["adapter"]
+    label = (identifier, "replay", adapter)
+    shared = ExitStack()
+    trace_dir = workspace / ("replay-" + "-".join(map(str, order)))
+
+    def finish_entry(_members):
+        shared.close()
+
+    entry_group = session.group((*label, "cleanup"), finish_entry)
+    entry_group.order = (*order, 999)
+
+    def prepare():
+        directory = Path(shared.enter_context(tempfile.TemporaryDirectory(dir=workspace, prefix=trace_dir.name)))
+        data = yield from prepare_replay(entry, ROOT, directory)
+        return directory, data
+
+    traces_job = submit((*order, 0), (*label, "prepare"), prepare, group=entry_group)
+    count = min(6, entry["traces"] + len(entry.get("fixed", [])))
+    sharded = entry.get("coverage") == "sharded"
+
+    def add_variant(index, mutant=None):
+        owned = ExitStack()
+        stop = Event() if mutant else None
+        variant = "normal" if mutant is None else f"mutant {index}"
+        coverage = None if mutant else ("report" if sharded else "1")
+
+        def finish(members):
+            try:
+                failures = [member for member in members if member.state in ("skipped", "failed")]
+                if failures:
+                    return None
+                results = [member.value for member in shards if member.state == "passed"]
+                _, (_, codegen, offered) = traces_job.result()
+                program, _ = variant_binary.result() if mutant else (binary.result(), ROOT)
+                categories = replay_results(results, coverage, program)
+                if mutant:
+                    return dict(kind="replay", adapter=adapter, mutant=digest(mutant),
+                                trace_digest=offered, rejected=True)
+                return dict(kind="replay", adapter=adapter, codegen_checked=codegen,
+                            samples=entry.get("samples", entry["traces"]), steps=entry["steps"],
+                            seed=entry.get("seed", 42), traces=entry["traces"],
+                            fixed=len(entry.get("fixed", [])), trace_digest=offered, coverage=categories)
+            finally:
+                owned.close()
+
+        group = session.group((*label, variant, "result"), finish, entry_group)
+        group.order = (*order, index, 999)
+        variant_binary = binary
+        if mutant is not None:
+            def build():
+                private = owned.enter_context(private_tree(ROOT))
+                change(private, [private / mutant["file"]], mutant)
+                env = dict(env_for(helpers), ODIN_BUILD_ROOT=str(private / ".private-builds/odin"))
+                return build_program({"package": adapter}, private, env=env), private
+
+            variant_binary = submit((*order, index, 0), (*label, variant, "build"), build,
+                                    after=(traces_job, binary, *helpers.values()), group=group)
+
+        def shard(number):
+            directory, (traces, _, _) = traces_job.result()
+            parts = replay_partitions(traces, count if sharded or mutant else 1)
+            path, cwd = variant_binary.result() if mutant else (binary.result(), ROOT)
+            env = env_for(helpers)
+            env.pop("KINKO_REPLAY_COVERAGE", None)
+            result = replay_shard(adapter, path, parts[number], cwd, env, directory, coverage=coverage, stop=stop)
+            write_block(result.log)
+            return result
+
+        shards = [submit((*order, index, number + 1), (*label, variant, f"shard {number + 1}"),
+                         shard, number, after=(traces_job, variant_binary, *helpers.values()),
+                         group=group, stop=stop)
+                  for number in range(count if sharded or mutant else 1)]
+
+    add_variant(1)
+    for index, mutant in enumerate(entry.get("mutants", []), 2):
+        add_variant(index, mutant)
+
+
+def schedule_checks(session, checked, programs, kinds, release, check_all, env, workspace):
+    def submit(order, label, function, *args, **registration):
+        def work():
+            blocks = []
+            token = COMMAND_LOG.set(blocks)
+            try:
+                result = function(*args)
+                if isinstance(result, GeneratorType):
+                    return (yield from result)
+                return result
+            finally:
+                COMMAND_LOG.reset(token)
+                if blocks:
+                    emit_block(f"[{' '.join(label)}]\n" + "".join(blocks))
+        return session.submit(order, label, work, **registration)
+
     binaries = {}
+    reused = {}
+    build_env = dict(env, ODIN_BUILD_ROOT=str(workspace))
 
-    def normal_binary(identifier, package, label):
-        path = (ROOT / package).resolve()
-        if path not in binaries:
-            build_env = dict(env, ODIN_BUILD_ROOT=str(workspace / "programs"))
-            binaries[path] = submit(identifier, "programs", label, build_program,
-                                    {"package": package}, ROOT, release, build_env)
-        return binaries[path]
+    def normal_binary(order, identifier, entry, label):
+        key = build_identity(entry, ROOT, release, build_env)
+        record = (dict(name=entry["name"], build=entry["build"], release=release) if "build" in entry else
+                  dict(package=entry["package"], flags=list(key[1])))
+        if key not in binaries:
+            def build():
+                result = build_program(entry, ROOT, release, build_env)
+                effective("programs", **record)
+                return result
 
-    def with_programs(helpers, function, entry, binary=None, *, output=None):
-        job_env = dict(env, **{f"KINKO_TEST_{name.upper()}": str(future.result())
-                              for name, future in helpers.items()})
-        if function is run:
-            # Scripts using the oracle must see both their own builds and the
-            # registered helpers below the shared allowed output root.
-            job_env["KINKO_CHECK_PROGRAM_ROOT"] = str(output)
-            return function(entry, ROOT, job_env)
-        if function is test_package:
-            job_env["ODIN_BUILD_ROOT"] = str(output)
-            return function(entry, release, job_env)
-        return function(entry, job_env, binary=binary.result())
+            binaries[key] = submit(order, (identifier, "programs", label), build,
+                                   needs=program_needs(entry, release))
+            return binaries[key]
 
-    def prepare(identifier, data):
-        adapters = {Path(entry["adapter"]) for entry in data.get("replay", [])} if replay else set()
-        if not all_programs and not adapters:
-            return {}
-        names = [entry["name"] for entry in data.get("programs", [])
-                 if all_programs or Path(entry["package"]) in adapters] + data.get("uses", [])
-        return {name: normal_binary(identifier, programs[name][1]["package"], f"program {name}")
-                for name in dict.fromkeys(names)}
+        original = binaries[key]
+        alias = (identifier, label, key)
+        if alias not in reused:
+            def reuse():
+                with session.condition:
+                    session.reused += 1
+                template = original.commands[0]["argv"] if original.commands else [label]
+                write_block(f"Reused {shlex.join(template)}\n")
+                effective("programs", **record)
+                return original.result()
 
-    selected_paths = [path for data in checked.values() for path in data.get("check", [])]
+            reused[alias] = submit(order, (identifier, "programs", label), reuse, after=(original,))
+        return reused[alias]
+
+    def env_for(helpers, fallback=None):
+        job_env = dict(build_env, **{f"KINKO_TEST_{name.upper()}": str(job.result())
+                                      for name, job in helpers.items()})
+        if fallback is not None:
+            job_env["KINKO_CHECK_PROGRAM_ROOT"] = str(fallback)
+        return job_env
+
+    def imports():
+        paths = [path for data in checked.values() for path in data.get("check", [])]
+        verify_imports(paths, check_all=check_all)
+        effective("imports", packages=sorted(set(paths)))
+
     if "imports" in kinds:
-        submit("repository", "imports", "imports", verify_imports, selected_paths, check_all=check_all)
-    program_paths = {entry["package"] for _, entry in programs.values()}
-    all_programs = any(kind in kinds for kind in ("programs", "tests", "scripts"))
-    replay = "replay" in kinds
-    number = 0
-    for identifier, data in checked.items():
-        helpers = prepare(identifier, data)
-        for kind in kinds:
-            if kind not in ("check", "tests", "lean", "quint", "replay", "scripts"):
+        submit((0,), ("repository", "imports", "imports"), imports)
+    program_paths = {entry["package"] for _, entry in programs.values() if "package" in entry}
+    selected_programs = any(kind in kinds for kind in ("programs", "tests", "scripts"))
+    requested = set(kinds)
+
+    def add_script(identifier, root_order, entry, helpers):
+        config = script_object(entry)
+        argv = config["argv"]
+        label = (identifier, "scripts", shlex.join(argv))
+        after = tuple(helpers.values())
+        needs = registration_needs(config)
+        fallback = workspace / ("script-" + "-".join(map(str, root_order)))
+        if not config.get("shards"):
+            submit(root_order, label, lambda: script_work(argv, None, env_for(helpers, fallback), needs),
+                   needs=needs, after=after)
+            return
+
+        def list_work():
+            token = DECLARED_NEEDS.set(needs)
+            try:
+                listing = run([*argv, "--list-shards"], ROOT, env_for(helpers, fallback), capture=True)
+            finally:
+                DECLARED_NEEDS.reset(token)
+            for number, shard in enumerate(validate_shards(listing), 1):
+                shard_needs = registration_needs(shard, machine=False)
+                command = [*argv, *shard["args"]]
+                shard_root = fallback / str(number)
+                submit((*root_order, number), (*label, shard["id"]), script_work,
+                       command, shard["id"], env_for(helpers, shard_root), shard_needs,
+                       needs=shard_needs, after=(listing_job,))
+
+        listing_job = submit(root_order, (*label, "list"), list_work, needs=needs, after=after)
+
+    for package_number, (identifier, data) in enumerate(checked.items(), 1):
+        adapters = {entry["adapter"] for entry in data.get("replay", [])} if "replay" in requested else set()
+        names = [entry["name"] for entry in data.get("programs", [])
+                 if selected_programs or entry.get("package") in adapters]
+        if selected_programs or adapters:
+            names += data.get("uses", [])
+        helpers = {}
+        for number, name in enumerate(dict.fromkeys(names)):
+            entry = programs[name][1]
+            validate_program(entry, ROOT)
+            helpers[name] = normal_binary((package_number, 0, number), identifier, entry, name)
+        for kind_number, kind in enumerate(KINDS, 1):
+            if kind not in requested or kind in ("programs", "imports"):
                 continue
-            for entry in data.get(kind, []):
-                number += 1
-                output = workspace / str(number)
+            for number, entry in enumerate(data.get(kind, [])):
+                order = (package_number, kind_number, number)
                 if kind == "check":
-                    submit(identifier, kind, entry, check_odin, entry, program_paths)
+                    submit(order, (identifier, kind, entry), check_odin, entry, program_paths)
                 elif kind == "tests":
-                    submit(identifier, kind, entry["package"], with_programs, helpers, test_package, entry,
-                           output=output, exclusive=exclusive_check(kind, entry))
+                    for index, sanitizer in enumerate(test_variants(entry, release)):
+                        test_root = workspace / ("test-" + "-".join(map(str, (*order, index))))
+                        def test(item, sanitizer, test_root, helpers):
+                            test_variant(item, release, dict(env_for(helpers), ODIN_BUILD_ROOT=str(test_root)), sanitizer)
+
+                        label = (identifier, kind, entry["package"], sanitizer or "normal")
+                        needs = registration_needs(entry, machine=False)._replace(heavy=bool(sanitizer or release))
+                        submit((*order, index), label, test, entry, sanitizer, test_root, helpers,
+                               needs=needs, after=tuple(helpers.values()))
                 elif kind == "lean":
-                    submit(identifier, kind, entry["proof"], prove, entry)
+                    label = (identifier, kind, entry["proof"])
+                    submit(order, label, lean_work, entry, ROOT)
+                    for index, mutant in enumerate(entry.get("mutants", []), 1):
+                        submit((*order, index), (*label, f"mutant {index} {mutant['theorem']}"),
+                               lean_work, entry, ROOT, mutant)
                 elif kind == "quint":
-                    submit(identifier, kind, entry["spec"], verify_model, entry)
+                    label = (identifier, kind, entry["spec"])
+                    if entry.get("tests") or entry.get("extracted"):
+                        submit((*order, 0), (*label, "freshness and tests"), model_freshness, entry, ROOT)
+                    def property_work(model, invariant, witness, mutant):
+                        return model_property_work(model, ROOT, invariant, witness=witness, mutant=mutant)
+
+                    properties = [(entry["invariant"], False, None)]
+                    properties += [(witness, True, None) for witness in entry.get("witnesses", [])]
+                    properties += [(mutant["breaks"], True, mutant) for mutant in entry.get("mutants", [])]
+                    for index, (invariant, witness, mutant) in enumerate(properties, 1):
+                        extract = mutant is not None and "main" not in mutant
+                        submit((*order, index), (*label, f"{index} {invariant}"),
+                               property_work, entry, invariant, witness, mutant, needs=Needs(1 if extract else 2))
                 elif kind == "replay":
                     adapter = entry["adapter"]
-                    binary = normal_binary(identifier, adapter, f"program {adapter}")
-                    submit(identifier, kind, adapter, with_programs, helpers, verify_replay, entry, binary)
+                    binary = next((job for name, job in helpers.items()
+                                   if programs[name][1].get("package") == adapter), None)
+                    if binary is None:
+                        binary = normal_binary((*order, 0), identifier, {"package": adapter}, adapter)
+                    schedule_replay(session, submit, entry, binary, helpers, env_for, workspace, (*order, 1), identifier)
                 elif kind == "scripts":
-                    submit(identifier, kind, shlex.join(entry), with_programs, helpers, run, entry,
-                           output=output, exclusive=exclusive_check(kind, entry))
+                    add_script(identifier, order, entry, helpers)
+
+
+def report_normalizer(root, workspace):
+    replacements = []
+    for base, replacement in ((workspace, "{build}"), (root.resolve(), ""),
+                              ((root / ".raven").resolve(), "{tmp}"),
+                              (Path(tempfile.gettempdir()).resolve(), "{tmp}"),
+                              (Path("/private/tmp"), "{tmp}"), (Path("/tmp"), "{tmp}"),
+                              (Path.home(), "{tool}"), (Path("/opt/homebrew"), "{tool}")):
+        pattern = re.escape(str(base)) + r"(?=/|$)" + ("/?" if not replacement else "")
+        replacements.append((re.compile(pattern), replacement))
+
+    def normalize(value):
+        if isinstance(value, str):
+            for pattern, replacement in replacements:
+                value = pattern.sub(replacement, value)
+            if value.startswith("/"):
+                return "{tool}/" + Path(value).name
+            return value
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(normalize(item) for item in value)
+        if isinstance(value, dict):
+            return {key: normalize(item) for key, item in value.items()}
+        return value
+
+    return normalize
+
+
+def describe_run(session, outcomes, elapsed, workspace):
+    packages, kinds = defaultdict(Counter), defaultdict(Counter)
+    resources = Counter()
+    longest = []
+    commands = []
+    job_results = []
+    records = []
+    failures = []
+    chains = {}
+
+    def active_seconds(job):
+        return sum(phase["held"] for phase in job.phases)
+
+    def chain(job):
+        if job not in chains:
+            preceding = [chain(dep) for dep in job.after]
+            duration, path = max(preceding, default=(0, []), key=lambda pair: pair[0])
+            chains[job] = duration + active_seconds(job), [*path, str(job)]
+        return chains[job]
+
+    for item in outcomes:
+        result = {"label": str(item), "state": item.state}
+        if getattr(item, "started", 0):
+            result.update(first=item.started - session.started, last=item.ended - session.started, phases=item.phases)
+        if item.error is not None:
+            result["error"] = str(item.error)
+        job_results.append(result)
+        if item.error is not None:
+            details = "\n".join("    $ " + shlex.join(command["argv"]) for command in getattr(item, "commands", []))
+            failures.append(f"{item}: {item.error}" + ("\n" + details if details else ""))
+        if not hasattr(item, "commands"):
+            if isinstance(item.value, dict):
+                records.append(item.value)
+            continue
+        records.extend(item.effective)
+        package, kind, *_ = item.label
+        total = sum(command["run"] for command in item.commands)
+        lock = sum(command["lock"] for command in item.commands) + item.lock
+        values = Counter(run=total, dependency=item.dependency, lock=lock,
+                         admission=sum(item.admission.values()), commands=len(item.commands))
+        packages[package].update(values)
+        kinds[kind].update(values)
+        resources.update(item.admission)
+        if item.started:
+            first = item.started - session.started
+            last = item.ended - session.started
+            packages[package]["first"] = min(first, packages[package].get("first", first))
+            packages[package]["last"] = max(packages[package]["last"], last)
+            longest.append((active_seconds(item), str(item)))
+        for index, command in enumerate(item.commands):
+            commands.append(dict(command, job=str(item), start=command["start"] - session.started,
+                                 end=command["end"] - session.started,
+                                 dependency=item.dependency if index == 0 else 0))
+        chain(item)
+
+    cancelled = sum(item.state == "cancelled before start" for item in session.items)
+    utilization = 100 * session.slot_seconds / (elapsed * session.jobs) if elapsed else 0
+    resource_times = {name: dict(held=session.held[name], wait=resources[name])
+                      for name in sorted(session.held.keys() | resources.keys())}
+    critical = max(chains.values(), key=lambda pair: pair[0], default=(0, []))
+    top = sorted(longest, reverse=True)[:10]
+    for axis, rows in (("package", packages), ("kind", kinds), ("resource", resource_times)):
+        write_block(f"Elapsed by {axis}:\n" + "".join(
+            "  " + name + ": " + ", ".join(f"{key} {value:.2f}s" if key != "commands" else f"{value} commands"
+                                           for key, value in row.items()) + "\n"
+            for name, row in sorted(rows.items())))
+    write_block(f"Slots {utilization:.1f}%, reused {session.reused}, nested builds {session.nested}, "
+                f"shards cancelled before start {cancelled}\nLongest jobs:\n" +
+                "".join(f"  {duration:.2f}s {label}\n" for duration, label in top) +
+                f"Longest dependency chain: {critical[0]:.2f}s {' -> '.join(critical[1])}\n"
+                f"Total elapsed: {elapsed:.2f}s\n")
+    if failures:
+        print("Failed or skipped checks:\n" + "\n".join(f"  {failure}" for failure in failures), file=sys.stderr)
+    normalize = report_normalizer(ROOT, workspace)
+    return dict(commands=normalize(commands), outcomes=normalize(job_results),
+                effective=sorted(normalize(records), key=stable_json),
+                packages=packages, kinds=kinds, resources=resource_times, utilization=utilization,
+                reused=session.reused, nested_builds=session.nested, cancelled_before_start=cancelled,
+                longest=normalize(top), critical_path=normalize(critical), failures=normalize(failures))
 
 
 def run_checks(checked, programs, kinds, release, *, check_all=False, jobs=None):
     jobs = worker_count(os.environ.get("KINKO_CHECK_JOBS")) if jobs is None else jobs
-    session = CheckRun(jobs)
-    tasks = []
-    timings = {}
-    timing_lock = Lock()
-    started = monotonic()
+    report = report_path(os.environ.get("KINKO_CHECK_REPORT"), ROOT)
+    start_tree = tree_digest(ROOT) if report else None
+    load = os.getloadavg()
+    heavy_limit = int(os.environ.get("KINKO_CHECK_HEAVY_LIMIT", "2"))
+    require(heavy_limit in (1, 2), "KINKO_CHECK_HEAVY_LIMIT must be 1 or 2")
+    session = CheckRun(jobs, heavy_limit=heavy_limit)
     write_block(f"Package checks with {jobs} worker(s)\n")
     if not (ROOT / ".raven").is_dir():
         run([ROOT / "bin/raven", "builds", "prepare"])
-
-    def task(identifier, kind, exclusive, function, args, kwargs):
-        begin = monotonic()
-        active = ACTIVE_RUN.set(session)
-        command_kind = COMMAND_KIND.set(kind)
-        lock = EXCLUSIVE.set(exclusive)
-        try:
-            return function(*args, **kwargs)
-        finally:
-            EXCLUSIVE.reset(lock)
-            COMMAND_KIND.reset(command_kind)
-            ACTIVE_RUN.reset(active)
-            end = monotonic()
-            with timing_lock:
-                first, last = timings.get(identifier, (begin, end))
-                timings[identifier] = (min(begin, first), max(end, last))
-
-    with (tempfile.TemporaryDirectory(dir=ROOT / ".raven", prefix="pc-") as tmp,
-          check_workers(session) as pool):
-        workspace = Path(tmp).resolve()
-        env = dict(os.environ, ODIN_BUILD_ROOT=str(workspace))
-
-        def submit(identifier, kind, label, function, *args, exclusive=False, **kwargs):
-            future = pool.submit(task, identifier, kind, exclusive, function, args, kwargs)
-            tasks.append((identifier, kind, label, future))
-            return future
-
-        failures = []
-        schedule_checks(submit, checked, programs, kinds, release, check_all, env, workspace)
-        for identifier, kind, label, future in tasks:
-            try:
-                future.result()
-            except (CheckError, OSError, ValueError, KeyError) as exc:
-                failures.append(f"{identifier} {kind} {label}: {exc}")
-
-    write_block("Elapsed by package (overlapping wall times):\n" + "".join(
-        f"  {name}: {last - first:.2f}s\n" for name, (first, last) in sorted(timings.items())))
-    write_block("Elapsed by kind (sum of command times):\n" + "".join(
-        f"  {kind}: {seconds:.2f}s in {count} command(s)\n"
-        for kind, (count, seconds) in sorted(session.timings.items())))
-    write_block(f"Total elapsed: {monotonic() - started:.2f}s\n")
-    if failures:
-        print("Failed checks:\n" + "\n".join(f"  {failure}" for failure in failures), file=sys.stderr)
-    return int(bool(failures))
+    build_root = _root().resolve()
+    build_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=build_root, prefix="package-checks-") as tmp:
+        workspace = Path(tmp)
+        env = os.environ.copy()
+        env.pop("KINKO_CHECK_REPORT", None)
+        schedule_checks(session, checked, programs, kinds, release, check_all, env, workspace)
+        outcomes = session.wait()
+        elapsed = monotonic() - session.started
+        status = 130 if session.stopped else int(any(item.error is not None for item in outcomes))
+        details = describe_run(session, outcomes, elapsed, workspace)
+        if report:
+            end_tree = tree_digest(ROOT)
+            append_report(report, dict(schema=1, jobs=jobs, platform=f"{platform.system()}-{platform.machine()}",
+                                       tree=start_tree, tree_changed=start_tree != end_tree,
+                                       load={"start": load, "end": os.getloadavg()}, elapsed=elapsed,
+                                       exit=status, heavy_limit=heavy_limit, **details))
+    return status
 
 
 def main():
@@ -1503,6 +1846,9 @@ def main():
     job.add_argument("--only", choices=KINDS, action="append")
     job.add_argument("--release", action="store_true")
     sub.add_parser("list")
+    compare = sub.add_parser("compare")
+    compare.add_argument("left")
+    compare.add_argument("right")
     sub.add_parser("veil-path", help="print the physical Quint cache path for CI")
     sub.add_parser("prepare-veil", help="install the pinned Quint/Veil dependencies")
     program = sub.add_parser("program")
@@ -1510,6 +1856,8 @@ def main():
     program.add_argument("--release", action="store_true")
     args = parser.parse_args()
     try:
+        if args.action == "compare":
+            return compare_reports(args.left, args.right)
         if args.action == "veil-path":
             print(quint_cache())
             return 0
@@ -1528,14 +1876,16 @@ def main():
                 env = os.environ.copy()
                 if env.get("KINKO_CHECK_PROGRAM_ROOT"):
                     env["ODIN_BUILD_ROOT"] = env.pop("KINKO_CHECK_PROGRAM_ROOT")
+                if os.environ.get("KINKO_CHECK_PROGRAM_ROOT"):
+                    print(f"[nested build] {args.name}", file=sys.stderr)
                 session = CheckRun(1)
-                active = ACTIVE_RUN.set(session)
-                try:
-                    with check_workers(session) as pool:
-                        binary = pool.submit(copy_context().run, build_program, entry,
-                                             release=args.release, env=env).result()
-                finally:
-                    ACTIVE_RUN.reset(active)
+                job = session.submit((0,), ("repository", "programs", args.name),
+                                     lambda: build_program(entry, release=args.release, env=env),
+                                     needs=program_needs(entry, args.release))
+                session.wait()
+                if session.stopped:
+                    return 130
+                binary = job.result()
             print(binary)
             return 0
         selected = paths if args.action == "list" or args.all else [p for p in paths if p.stem == args.id]

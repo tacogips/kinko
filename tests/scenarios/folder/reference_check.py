@@ -5,8 +5,9 @@ import sys
 
 
 def main():
+    scenarios = sys.argv[1:] or ["tests/scenarios/folder"]
     return subprocess.call([sys.executable, "-B", "tests/differential.py", "--scenarios",
-                            "tests/scenarios/folder", "--reference-only"])
+                            *scenarios, "--reference-only"])
 
 
 if __name__ == "__main__":

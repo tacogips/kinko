@@ -4,9 +4,9 @@ Design of the command line, runtime contract, differential tests, CI and release
 
 ## Overview
 
-Shared names, owners, signatures, errors and test paths are fixed by the [migration contract](design-odin-migration.md). It wins where this document differs. The [platform decision](#decisions-and-deviations) supersedes the historical Windows design and probes below.
+Shared names, owners, signatures, errors and test paths are fixed by the [migration contract](design-odin-migration.md). Supported targets are macOS arm64 and Linux amd64 and arm64. See [Evidence per platform](#evidence-per-platform-d02-d03) for macOS runtime and Linux compiler and artifact checks.
 
-This document covers matrix rows C01-C06, C53-C57, E01, E03-E04, D01-D10, G01-G02, G12-G16 and suites T01, T10-T12, T31 and T48 (37 tests) of the [parity matrix](../../impl-plans/active/odin-migration-parity.md). The behaviour is that of Go `main` at `0e4fdef`, version 0.1.11. Go files named below are read with `git show main:PATH`.
+This document covers matrix rows C01-C06, C53-C57, E01, E03-E04, E09, F25, D01-D11, G01-G02, G06-G11, G12-G16, X06, suites T01, T05-T12, T31 and T48, and the audit findings A6 and A7 of the [parity matrix](../../impl-plans/active/odin-migration-parity.md). The behaviour is that of Go `main` at `0e4fdef`, version 0.1.11. Go files named below are read with `git show main:PATH`.
 
 Commands are slap structs. slap parses one command level and has its own error texts, so a kinko-side compatibility layer sits in front of it:
 
@@ -16,7 +16,9 @@ argv -> find walk -> traverse -> flag parser -> help/arity -> canonical argv -> 
 
 The layer decides what the arguments mean and produces every user-visible parse message. slap fills the typed struct from an argv that is already valid. An error from slap after that point is an internal defect, not a user error.
 
-Behaviour is byte compatible, including help and completion output. The one planned extension is the choice of a [sync provider](#sync-providers). Deviations are listed in [Decisions and deviations](#decisions-and-deviations).
+Two parts are open. `registration` adds the provider `iroh` and the group `peer` to the command line, and `delivery` builds and ships the helper program `kinko-iroh`. Everything else in this document is implemented and stays. In the manifest `registration` is the work package `peer-cli`. `delivery` is `iroh-helper` for `mise.toml` and the build scripts, `helper-delivery` for archives, formula, CI and the offline proof, and `release-evidence` for the user documentation, the comparison of the final archives, the rehearsal of the hosted test run and the packaged transfer.
+
+Behaviour is byte compatible, including help and completion output. The extensions are the choice of a [sync provider](#sync-providers), the group [`peer`](#peer) and three flags of `sync push` and `sync pull`. Deviations are listed in [Decisions and deviations](#decisions-and-deviations).
 
 ## Technical Details
 
@@ -31,7 +33,7 @@ Imports point downward only. `mise run verify:packages` compares every import wi
 | `src/fault/` | The one error type and the exit codes | `core:` |
 | `src/app/` | Runtime, streams, environment snapshot, terminal check | `core:`, `src/fault`, `src/gostd` |
 | `src/cli/kernel/` | Integer-only argument classification and digit bounds, extracted to Lean | nothing |
-| `src/cli/` | Command types, compatibility layer, help, completion, dispatch, global options | all above and the domain packages |
+| `src/cli/` | Command types, compatibility layer, help, completion, dispatch, global options | all above and the domain packages, now also `src/peer`. Only `providers.odin` may import `src/bws` and `src/iroh` |
 | `src/main.odin` | Builds the production services, runs, prints the error, exits | `src/cli`, domain packages |
 
 The `cli-parser` package writes everything that needs no domain package, with all slap structs. The `cli` package writes the rest. The last column names the writer.
@@ -43,10 +45,10 @@ Domain packages may import `src/fault`, `src/gostd` and `src/app`, never `src/cl
 | File | Go source | Content | Package |
 |---|---|---|---|
 | `names.odin` | `constants.go` | Command, hook, copy/move and shell names, `KINKO_HOOK_KEYS` | cli-parser |
-| `commands.odin`, `hook_commands.odin`, `sync_commands.odin` | `cobra_runtime.go`, `cobra_runtime_sync.go`, `cobra_hook.go` | slap structs, `Command` union, static `Node` tree | cli-parser |
+| `commands.odin`, `hook_commands.odin`, `sync_commands.odin`, `peer_commands.odin` | `cobra_runtime.go`, `cobra_runtime_sync.go`, `cobra_hook.go` | slap structs, `Command` union, static `Node` tree | cli-parser |
 | `compat.odin`, `walk.odin`, `canonical.odin`, `number.odin` | Cobra, pflag, `strconv` | Walks, flag parser, canonical argv, `parse_int` over the kernel | cli-parser |
 | `help.odin`, `complete.odin` | Cobra | Help renderer and `__complete` | cli-parser |
-| `defaults.odin`, `getwd*.odin` | `cobra_runtime.go`, `os.Getwd` | Environment snapshot, defaults, working directory | cli-parser |
+| `defaults.odin`, `getwd.odin`, `getwd_posix.odin` | `cobra_runtime.go`, `os.Getwd` | Environment snapshot, defaults, working directory | cli-parser |
 | `options.odin` | `cobra_runtime.go` | Finalize, preflight | cli |
 | `dispatch.odin` | `cobra_runtime.go`, `main.go` | `run` and the exhaustive command switch | cli |
 | `hook.odin` | `cobra_hook.go` | Hook dispatch | cli |
@@ -54,7 +56,7 @@ Domain packages may import `src/fault`, `src/gostd` and `src/app`, never `src/cl
 | `providers.odin`, `services.odin` | none | The provider table, `Services` | cli |
 | `version.odin` | `internal/build/build.go` | `KINKO_VERSION` | cli-parser |
 | `errors.odin` | `cli_error.go` | Constructors for CLI-only messages. The error type is in `src/fault` | cli-parser |
-| `platform_posix.odin`, `platform_windows.odin` | runtime behaviour | SIGPIPE, Explorer check | cli-parser |
+| `platform_posix.odin` | runtime behaviour | SIGPIPE | cli-parser |
 
 `/vendor/` is git-ignored except for the Raven submodule, so slap lives at the top level. `slap/UPSTREAM` records the revision and one SHA-256 per file; `tests/repository_policy.py` compares them. slap needs no patch.
 
@@ -69,7 +71,6 @@ Global_Options :: struct {
 Input :: struct {
 	file:    ^os.File, stream: io.Stream, // exactly one of the two is set
 	name:    string,        // Go's file name for error texts, "" for a test stream
-	console: Console_Input, // used on a Windows console only
 }
 Output :: struct {
 	file: ^os.File, stream: io.Stream, // exactly one of the two is set
@@ -89,12 +90,12 @@ Runtime :: struct {
 ```
 
 - The process streams have only `file`, test streams only `stream`. TTY checks and child inheritance use `file`; without one the stream is not a terminal, as in Go for a non-`*os.File`.
-- `main` sets the names `/dev/stdin`, `/dev/stdout` and `/dev/stderr` on all platforms, as Go does. Code that opens another file for `app.read` or `app.write` sets the name that Go passes to `os.OpenFile` or `os.NewFile`, for example `/dev/tty` or `CONIN$`.
-- An `Input` is passed by pointer and never copied after its first read, because `console` can hold input that is already read.
+- `main` sets the names `/dev/stdin`, `/dev/stdout` and `/dev/stderr` on all platforms, as Go does. Code that opens another file for `app.read` or `app.write` sets the name that Go passes to `os.OpenFile` or `os.NewFile`, for example `/dev/tty`.
+- An `Input` is passed by pointer.
 - Standard input is unbuffered here. A reader that needs a buffer owns it for the whole command, so no bytes meant for a child or a second prompt are lost.
 - Output is unbuffered, one write per message. All reads and writes go through `app.read` and `app.write`, see [Reading and writing](#reading-and-writing).
-- `env_lookup(env, name) -> (string, bool)` returns the first match of a name (case-insensitive on Windows). Nothing below `main` reads the process environment, so tests never call `setenv` and can run in parallel.
-- `home_dir(env) -> (string, fault.Error)` reads `HOME`, on Windows `USERPROFILE`, from `vars`. There is no separate home field, so a test that sets or removes the variable changes the result, as `os.UserHomeDir` does. Missing and empty both give `$HOME is not defined`, on Windows `%userprofile% is not defined`.
+- `env_lookup(env, name) -> (string, bool)` returns the first match of a name. Nothing below `main` reads the process environment, so tests never call `setenv` and can run in parallel.
+- `home_dir(env) -> (string, fault.Error)` reads `HOME` from `vars`. There is no separate home field, so a test that sets or removes the variable changes the result, as `os.UserHomeDir` does. Missing and empty both give `$HOME is not defined`.
 - `src/main.odin` fills the snapshot once with `cli.capture_environment`. A test that needs an unknown working directory (T02:125) sets `cwd_err`.
 - Strings in `Runtime` and in command options borrow argv, the environment snapshot or the run arena. They are valid until `cli.run` returns. Secrets must not be put in the run arena; their owners wipe them.
 
@@ -126,7 +127,7 @@ An error owns both strings or none. There is no mixed state and no borrowed text
 
 `cli.run` makes the arena the `context.allocator` for parsing and handlers, so every error inside it lives there. The last step before the arena is destroyed is `fault.clone(err, caller)`, where `caller` is the `context.allocator` at entry. This is the only place where an error leaves the arena. Each test destroys the returned error.
 
-`Kind` is listed in the [contract](design-odin-migration.md#errors-and-exit-codes). One point is a requirement: `code` must be an `int`. A `u8` enum cannot hold the 32-bit child status of `exec` on Windows. The codes are integer constants.
+`Kind` is listed in the [contract](design-odin-migration.md#errors-and-exit-codes). One point is a requirement: `code` is an `int`, because it also carries child codes and sums. The codes are integer constants.
 
 The caller owns a returned error. `main` prints it, computes the exit status and destroys it. An error text must never contain a secret; a hidden cause can contain option text such as selectors and is not printed.
 
@@ -146,43 +147,19 @@ write :: proc(out: ^Output, bytes: []byte) -> fault.Error                 // all
 
 | Source | Data | End, `(0, {})` | Error |
 |---|---|---|---|
-| POSIX file | `posix.read` | 0 bytes | Any other errno |
-| Windows console | `ReadConsoleW`, see below | 0 units, or Ctrl-Z | `GetLastError` |
-| Windows pipe | `ReadFile` | 0 bytes, `ERROR_HANDLE_EOF`, or `ERROR_BROKEN_PIPE`, which is how a closed pipe ends | Any other number |
-| Windows, other | `ReadFile` | 0 bytes or `ERROR_HANDLE_EOF` | Any other number, also `ERROR_BROKEN_PIPE`, as in Go |
+| File | `posix.read` | 0 bytes | Any other errno |
 | `stream` | `io.read` | `io.Error.EOF`; with `n > 0` the data is returned now and the end on the next call | Any other `io.Error` |
 
 A test stream must report its end as `.EOF`. `(0, .None)` from a stream is an error with the text `multiple Read calls return no data or error`, so that a faulty test stream is noticed.
 
 **Rules for system calls.**
 
-- **POSIX.** Loop over `posix.write(os.fd(file), ...)` or `posix.read`, repeat after `EINTR`, continue after a short write. After `EAGAIN` wait with `posix.poll` without a time limit and repeat: a parent can pass a non-blocking pipe, and Go waits for it. `os.write` would also report the broken pipe, but it merges `EPERM` with `EACCES`. The raw number goes to `gostd.errno_text`.
-- **`EPIPE` on descriptor 1 or 2, POSIX only.** Set `SIGPIPE` to its default action, unblock it, raise it, and call `_exit(141)` if the process still runs. `defer` blocks do not run, as in Go; a mutation lock left behind is taken over later. On any other descriptor `EPIPE` is an ordinary error. On Windows a broken pipe is always an ordinary error. There `os.fd` is a handle, not 0, 1 or 2, so nothing may compare it with a descriptor number.
-- **Windows, kind of a handle.** Console if `GetConsoleMode` succeeds. Otherwise pipe if `GetFileType` gives `FILE_TYPE_PIPE`. Otherwise file, which includes `NUL`.
-- **Windows, writing.** On a console convert to UTF-16 and call `WriteConsoleW` in pieces of at most 16,000 units until all units are written, never splitting a character, because Go does so and `WriteFile` depends on the code page. An incomplete character at the end of a message is written as U+FFFD; Go would hold it back for the next write. Otherwise loop over `WriteFile`.
-- One call transfers at most 1 GiB, as in Go. macOS rejects counts above the 32-bit range, and on Windows the count is a `DWORD`.
+- **Files.** Loop over `posix.write(os.fd(file), ...)` or `posix.read`, repeat after `EINTR`, continue after a short write. After `EAGAIN` wait with `posix.poll` without a time limit and repeat: a parent can pass a non-blocking pipe, and Go waits for it. `os.write` would also report the broken pipe, but it merges `EPERM` with `EACCES`. The raw number goes to `gostd.errno_text`.
+- **`EPIPE` on descriptor 1 or 2.** Set `SIGPIPE` to its default action, unblock it, raise it, and call `_exit(141)` if the process still runs. `defer` blocks do not run, as in Go; a mutation lock left behind is taken over later. On any other descriptor `EPIPE` is an ordinary error.
+- One call transfers at most 1 GiB, as in Go. macOS rejects counts above the 32-bit range.
 - **`stream`, writing.** `io.write_full`.
 
-**Errors** have code 1 and Go's text `write <name>: <errno text>` or `read <name>: <errno text>`, for example `write /dev/stdout: no space left on device`. The name is the field `name`, never `os.name(file)`: that is `/proc/self/fd/1` on Linux and `<stdout>` on Windows. Without a name the text is `write: <text>` or `read: <text>`. An `Input` or `Output` with neither `file` nor `stream` gives `invalid argument`, as a nil file does in Go. Handlers add a prefix or a code with `wrap` and `recode`.
-
-**Windows console input.** `ReadFile` would return bytes in the code page of the console. The port follows Go's `readConsole` and keeps the state that Go keeps in its file object. The algorithm is in `src/app/console.odin`, compiled and tested on all platforms; only the source that calls `ReadConsoleW` is Windows code.
-
-```odin
-CONSOLE_UNITS :: 1024
-Console_Input :: struct {
-	high:       u16,                         // surrogate that waits for its partner, 0 if none
-	start, end: int,                         // decoded bytes not yet handed out
-	bytes:      [3*(CONSOLE_UNITS+1)]byte,   // a unit gives at most 3 bytes
-}
-Console_Source :: struct {data: rawptr, read: proc(data: rawptr, units: []u16) -> (n: int, code: u32)}
-console_read :: proc(c: ^Console_Input, source: Console_Source, buffer: []byte) -> (n: int, code: u32)
-```
-
-1. While `start == end`: read `min(len(buffer), CONSOLE_UNITS)` units behind the waiting surrogate. An error number returns at once and changes nothing.
-2. Decode all units to UTF-8. A surrogate in the last position waits in `high` for the next read. If this read gave 0 units, it becomes U+FFFD instead. A surrogate without a partner elsewhere becomes U+FFFD, and the next unit is decoded on its own. If the read gave 0 units, leave the loop.
-3. Copy bytes until the buffer is full, the data ends, or the byte is Ctrl-Z (0x1A). Ctrl-Z as the first byte is consumed and gives 0, the end. Later in the data it stops the copy and stays for the next call. Bytes after it are not lost.
-
-Input can be a password. `console_read` clears its array of units before it returns and every byte in `bytes` when it hands it out or consumes it as Ctrl-Z. `app.destroy_input(in_)` clears the rest; whoever made the `Input` calls it.
+**Errors** have code 1 and Go's text `write <name>: <errno text>` or `read <name>: <errno text>`, for example `write /dev/stdout: no space left on device`. The name is the field `name`, never `os.name(file)`: that is `/proc/self/fd/1` on Linux. Without a name the text is `write: <text>` or `read: <text>`. An `Input` or `Output` with neither `file` nor `stream` gives `invalid argument`, as a nil file does in Go. Handlers add a prefix or a code with `wrap` and `recode`.
 
 #### Exit codes
 
@@ -199,7 +176,7 @@ Input can be a password. `console_read` clears its array of units before it retu
 | 16 | `EXIT_PROVIDER` | Provider failure |
 | child | | `exec` propagates the child status |
 
-`exit_status` returns 0 only for kind `.None`. A failure whose code is 0 becomes 1. A child killed by a signal has status -1 in Go and exits 255; Odin does the same on POSIX. On Windows the full 32-bit status is passed on. An empty message prints the cause text, or `command failed` if there is none.
+`exit_status` returns 0 only for kind `.None`. A failure whose code is 0 becomes 1. A child killed by a signal has status -1 in Go and exits 255; Odin does the same. An empty message prints the cause text, or `command failed` if there is none.
 
 `main` writes the text and one LF to stderr, then exits. Usage is never printed after an error. A failing child also prints Go's text, for example `exit status 7`. Only `main` calls `os.exit`, after all cleanup, because it skips `defer`.
 
@@ -236,39 +213,23 @@ The mode is checked only in step 4, so `version` accepts a bad value, as Go does
 
 #### Working directory
 
-`src/cli/getwd.odin` implements `os.Getwd`. The platforms differ:
+`src/cli/getwd.odin` implements `os.Getwd`. If `$PWD` starts with `/`, stat `.`; a failure gives `cwd_err` = `stat .: <errno text>`. If `$PWD` has the same device and inode, use it verbatim. Otherwise use the physical path: on macOS `getattrlist(".", ATTR_CMN_FULLPATH)` as in Go, then `getcwd` if that fails; on Linux `getcwd`.
+A failure of the last call gives `getwd: <errno text>`.
 
-- **macOS and Linux.** If `$PWD` starts with `/`, stat `.`; a failure gives `cwd_err` = `stat .: <errno text>`. If `$PWD` has the same device and inode, use it verbatim. Otherwise use the physical path: on macOS `getattrlist(".", ATTR_CMN_FULLPATH)` as in Go, then `getcwd` if that fails; on Linux `getcwd`.
-- **Windows.** Call `GetCurrentDirectoryW` and nothing else. `$PWD` is never read and nothing is compared, as in Go. Git Bash and the bash of the CI runners set `$PWD` to a path such as `/d/a/kinko`, which is not a Windows path.
-
-A failure of the last call gives `getwd: <errno text>`. A test on Windows sets `PWD=/d/a/kinko` and expects the directory of the process.
-
-`os.get_working_directory` ignores `$PWD`, which would change path scopes below a symlink on POSIX. `os.are_paths_identical` compares only strings there. `getcwd` alone is not enough on macOS: in a removed directory it fails with ENOENT, while Go still returns the path and kinko runs.
+`os.get_working_directory` ignores `$PWD`, which would change path scopes below a symlink. `os.are_paths_identical` compares only strings. `getcwd` alone is not enough on macOS: in a removed directory it fails with ENOENT, while Go still returns the path and kinko runs.
 
 #### Absolute paths
 
 ```odin
 package gostd
-Abs_Error :: enum u8 {None, Out_Of_Memory, Invalid}
-abs_path  :: proc(cwd, path: string, allocator: mem.Allocator) -> (string, Abs_Error) // filepath.Abs
+abs_path :: proc(cwd, path: string, allocator: mem.Allocator) -> (string, mem.Allocator_Error) // filepath.Abs
 ```
 
-The result is lexical. It never requires the path to exist and never resolves a symlink. `gostd` stays free of `core:os`; the Windows version uses `core:sys/windows`, as `gostd.errno_text` does. `Invalid` occurs only on Windows, for a NUL byte or a failed call, and prints `invalid argument`.
-
-- **POSIX.** A path that starts with `/` is cleaned. Any other path, including an empty one, is `clean_path(cwd + "/" + path)`. Only allocation can fail.
-- **Windows.** Go calls `GetFullPathNameW`, then `Clean`. The port does the same, with `.` for an empty path and a buffer that grows. The call does not look at the file system. It handles drive-relative paths (`C:x`), rooted paths (`\x`) and device names, which a hand-written join would get wrong. It uses the directory of the process. The rest matters only if `cwd` differs from that, which happens only in tests. Then the path is changed first, by the length of its volume name (`gostd.volume_name_len`):
-
-| Path | Change before the call |
-|---|---|
-| Volume name not empty: `C:\x`, `C:x`, UNC `\\server\share\x`, device `\\?\C:\x`, `\\.\x`, `\??\C:\x` | None |
-| No volume name, leading `/` or `\` (rooted): `\x` | The volume name of `cwd` goes in front |
-| No volume name, no leading separator: `x`, `..\x`, empty | Joined to `cwd` |
-
-A leading separator alone does not make a path rooted: UNC and device paths start with one and keep their own volume.
+The result is lexical. It never requires the path to exist and never resolves a symlink. `gostd` stays free of `core:os`. A path that starts with `/` is cleaned. Any other path, including an empty one, is `clean_path(cwd + "/" + path)`. Only allocation can fail.
 
 Do not use `filepath.abs` or `os.get_absolute_path`. They call `realpath` on macOS and open the path on Linux. They fail for a path that does not exist yet, as in `init` and `restore`, and turn `/var/folders/...` into `/private/var/folders/...`. That would change scope keys and keychain accounts. Every area that ports a `filepath.Abs` call uses `gostd.abs_path` with `rt.env.cwd`.
 
-Tests: a table from Go with missing paths, `..` above the root, repeated separators, empty and relative input; `--path`, `--kinko-dir` and `--config` relative, missing and below a symlinked `$PWD`; an injected `cwd` that differs from the process directory; on Windows each row of the table above with an injected `cwd`.
+Tests: a table from Go with missing paths, `..` above the root, repeated separators, empty and relative input; `--path`, `--kinko-dir` and `--config` relative, missing and below a symlinked `$PWD`; an injected `cwd` that differs from the process directory.
 
 `app.normalize_path_input` trims with `gostd.trim_space` and turns `-/abs` into `/abs`. The blank profile check uses the same trim.
 
@@ -304,12 +265,37 @@ Each command is a slap struct whose first field is `_: slap.Cmd` with the name a
 | `doctor` | none | finalize | Before preflight: `--online`, `--check-write`, `--yes` or `--json` with a provider that has no `doctor` row, or none, gives 11 `Doctor provider flags require --provider=bws.` With a nonempty `--provider` the row's doctor runs; an unknown name, or a row whose `doctor` is nil, gives 11 `Doctor provider mode requires --provider=bws.` after preflight |
 | `migration` | none, custom | finalize | A flag error at this node gives 11 `Invalid migration arguments.`, with the pflag text as hidden cause. Operands give 11 `migration does not accept positional arguments` |
 | `sync ...` | see below | full | |
+| `peer allow NAME ID`, `peer id`, `peer list`, `peer revoke NAME` | exactly 2; none; none; exactly 1 | full | See [peer](#peer) |
 
 `explicitLongFlag` for `path prune-missing` scans the raw arguments for `--profile` or `--profile=` up to `--`. It also matches a value, as in `--path --profile`. That is Go's behaviour and is kept.
 
-Groups print their own help when no operand is given and accept no operands. Groups are `kinko`, `config`, `copy`, `direnv`, `folder`, `hook`, `move`, `password`, `path`, `profile`, `sync`.
+Groups print their own help when no operand is given and accept no operands. Groups are `kinko`, `config`, `copy`, `direnv`, `folder`, `hook`, `move`, `password`, `path`, `peer`, `profile`, `sync`.
 
 The union is flat (`Unlock`, `Folder_Unlock`, `Copy_Local_To_Local`, ...). Dispatch uses an exhaustive `switch`, so a new command without a handler does not compile.
+
+#### Peer
+
+`src/cli/peer_commands.odin` holds the five structs `Peer`, `Peer_Allow`, `Peer_Id`, `Peer_List` and `Peer_Revoke` with the names, usage texts and operands of the [iroh design](design-odin-sync-iroh.md). The type rules are those of every command: `_: slap.Cmd` first, operands as `args:"pos=N"`, the node checks their number. The four leaves become members of `Command`, and `ROOT_NODE` gets the group between `path` and `profile`:
+
+```odin
+{type = Peer, arity = {.None, 0, ""}, kids = {
+	{type = Peer_Allow, operands = " NAME ID", arity = {.Exact, 2, ""}, parse = parse_leaf(Peer_Allow)},
+	{type = Peer_Id, arity = {.None, 0, ""}, parse = parse_leaf(Peer_Id)},
+	{type = Peer_List, arity = {.None, 0, ""}, parse = parse_leaf(Peer_List)},
+	{type = Peer_Revoke, operands = " NAME", arity = {.Exact, 1, ""}, parse = parse_leaf(Peer_Revoke)},
+}},
+```
+
+Dispatch builds `peer.Host{rt, services.env, services.backing}` and calls:
+
+| Command | Handler |
+|---|---|
+| `Peer_Allow` | `peer.allow(&host, cmd.name, cmd.id)` |
+| `Peer_Id` | `peer.show_id(&host)` |
+| `Peer_List` | `peer.list(&host)` |
+| `Peer_Revoke` | `peer.revoke(&host, cmd.name)` |
+
+The handler checks the values, prints and returns the final text and code. The CLI adds nothing. Arity errors have Go's text and exit 1, for example `accepts 2 arg(s), received 1`. An ID or name that starts with `-` is read as a flag, as everywhere; valid names and IDs never do.
 
 ### Sync and doctor (C53-C57, G15)
 
@@ -324,7 +310,27 @@ Order for `push` and `pull`, all exit 11:
 3. `common_options` error: `Invalid sync options.`
 4. `--force` with a nonempty `--on-conflict` or any `--resolve`: `--force cannot be combined with --on-conflict or --resolve.`
 5. An empty conflict policy becomes `fail`. `--force` sets the authoritative direction.
-6. Full preflight, then `services.sync_direction`. As in Go, the handler rejects a nonempty provider that it does not support before authentication: `Completion sync requires --provider=bws.`
+6. Full preflight, then `services.sync_direction`. As in Go, the handler rejects a nonempty provider that it does not support before authentication: `Completion sync requires --provider=bws or --provider=iroh.`
+
+`prepare_sync` also fills `Direction_Options.given`, the set of policy options that the user wrote. sync-run needs it to refuse options that a one-shot provider cannot honour:
+
+| `Given` | `flag_changed(p, ...)` |
+|---|---|
+| `Force`, `On_Conflict`, `Resolve`, `Delete`, `Yes` | `force`, `on-conflict`, `resolve`, `delete`, `yes` |
+| `Resume`, `Max_Retries`, `Retry_Max_Delay` | `resume`, `max-retries`, `retry-max-delay` |
+
+Only the branch for `push` and `pull` fills it, because `flag_changed` asserts that the leaf has the flag. An option counts as given also with its default value, for example `--resume=auto` or `--force=false`.
+
+`Sync_Push` gets `to` and `timeout`, `Sync_Pull` gets `from` and `timeout`:
+
+```odin
+timeout: time.Duration `args:"indistinct" default:"600000000000" usage:"how long to wait for the device (iroh)"`,      // push, 10 min
+to:      string        `usage:"allowed device that receives the send (iroh)"`,                                       // push
+from:    string        `usage:"ticket printed by the sending device (iroh)"`,                                        // pull
+timeout: time.Duration `args:"indistinct" default:"60000000000" usage:"how long to try to reach the sender (iroh)"`, // pull, 1 min
+```
+
+They are fields of the two leaves, not of `Sync_Common`, so `sync status --to x` stays `unknown flag: --to`. `provider_options` already forwards every flag of the leaf that some row lists. It needs no change.
 
 The other leaves have arity none. Their flag errors and operands exit 1 with the plain pflag or arity text. Then, before preflight and in this order, all exit 11:
 
@@ -336,20 +342,20 @@ The other leaves have arity none. Their flag errors and operands exit 1 with the
 | `reconcile` | `Invalid reconcile options.` | the leaf does not support the provider | `Reconcile requires --provider=bws.` |
 | `prune` | `Invalid prune options.` | the leaf does not support the provider | `Prune requires --provider=bws.` |
 
-With only `bws` in the table these are Go's rules for every nonempty value. `sync status --provider=other` therefore fails even offline. An empty value, which Go rejects for `bootstrap`, `reconcile`, `prune` and `status --online`, now leads to the [selection](#sync-providers). `--provider=` counts as empty.
+Only `bws` supports these five leaves, so these are Go's rules for every nonempty value, also for `iroh`. `sync status --provider=other` therefore fails even offline. An empty value, which Go rejects for `bootstrap`, `reconcile`, `prune` and `status --online`, now leads to the [selection](#sync-providers). `--provider=` counts as empty.
 
 Each leaf accepts all common flags and validates them, but forwards only these. The rest is dropped, as in Go:
 
 | Leaf | Own flags forwarded | From `Sync_Common` | Provider arguments that `bws` uses |
 |---|---|---|---|
-| `push`, `pull` | provider, `--dry-run`, `--json`, `--yes`, global `--force` | selector, path maps, policy (default `fail`), resolutions, delete mode, retry, resume, progress | all |
+| `push`, `pull` | provider, `--dry-run`, `--json`, `--yes`, global `--force`, `given` | selector, path maps, policy (default `fail`), resolutions, delete mode, retry, resume, progress | all |
 | `bootstrap` | provider, `--from-machine-id`, `--merge`, `--yes`, `--json` | selector, path maps, policy (default `fail`), resolutions | `--project-id` only |
 | `status` | provider, `--online`, `--json` | selector | all, with `--online` only; the leaf has no `--project-id` |
 | `reset` | provider, `--baseline`, `--checkpoint`, `--yes`, `--json` | selector | none |
 | `reconcile` | provider, `--upgrade-metadata`, `--yes`, `--json` | selector | all |
 | `prune` | provider, `--machine-id`, `--ack-retired-machine`, `--secret-id`, `--ack-malformed`, `--prune-empty-scopes`, `--yes`, `--json` | selector | all |
 
-The provider arguments of `bws` are `--project-id`, `--bws-config-file`, `--bws-profile`, `--bws-server-url`, `--bws-transport` and `--allow-secret-argv`. They carry what Go's `syncCommonFlags.runtime` passes on.
+The provider arguments of `bws` are `--project-id`, `--bws-config-file`, `--bws-profile`, `--bws-server-url`, `--bws-transport` and `--allow-secret-argv`. They carry what Go's `syncCommonFlags.runtime` passes on. Those of `iroh` are `--to`, `--from` and `--timeout`.
 
 The CLI forwards provider arguments in the same way for all seven leaves: every flag of the leaf that some row lists in `flags`, with its value and `changed`, in the order of the flag definitions. This is needed to reject [arguments of another provider](#sync-providers). The last column says what `bws` then reads. It validates but ignores the others for `bootstrap` and `reset`, as Go does. The retry policy takes `--max-retries` and `--retry-max-delay`; initial delay and total budget are sync-run's defaults.
 
@@ -357,14 +363,14 @@ The CLI forwards provider arguments in the same way for all seven leaves: every 
 
 #### Sync providers
 
-The user decided on 2026-12-27 that sync supports several providers, see the [constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md). This iteration has one, `bws`. The next adds `iroh`. The CLI knows providers only through one table, so that adding one changes no validation or dispatch code:
+The user decided on 2026-12-27 that sync supports several providers, see the [constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md). There are two. `bws` keeps copies on a server and supports all seven leaves. [`iroh`](design-odin-sync-iroh.md) hands a selection directly to another device and supports `push` and `pull`. The CLI knows providers only through one table, so that adding one changes no validation or dispatch code:
 
 ```odin
 package cli // providers.odin; provider.Descriptor is in the contract
-PROVIDERS := [?]provider.Descriptor{bws.DESCRIPTOR}
+PROVIDERS := [?]provider.Descriptor{bws.DESCRIPTOR, iroh.DESCRIPTOR}
 ```
 
-`Services.providers` holds the table. Production uses `PROVIDERS`; tests add a synthetic second row. The packages of planning and execution get rows through this slice and import no provider.
+The order is fixed: it is the order of names in help, completion and errors. `provider_names`, which builds the names in usage strings, loses `@(private)`, so the parse-only program of the command gate shows the names of the same table. `Services.providers` holds the table. Production uses `PROVIDERS`; tests use their own tables with synthetic rows. The packages of planning and execution get rows through this slice and import no provider.
 
 **What the CLI does.** For the five maintenance leaves it checks a nonempty `--provider` against `leaves` before the preflight. For `push` and `pull` it does not: their handler checks the name after the preflight and before authentication, as Go does. It forwards the name unchanged, and the provider arguments of the leaf as `[]provider.Option`. It does not choose a provider: the default is in the encrypted configuration, which is open only after authentication.
 
@@ -377,38 +383,44 @@ PROVIDERS := [?]provider.Descriptor{bws.DESCRIPTOR}
 | Situation, first match | Result |
 |---|---|
 | `--provider` is not empty | That provider. An unknown name or an unsupported leaf gives the leaf's text above, code 11 |
-| Configuration key `sync.provider` is not empty | That provider. Unknown: 11 `Unsupported sync provider "x" in sync.provider; choices: bws.` |
+| Configuration key `sync.provider` is not empty | That provider. Unknown: 11 `Unsupported sync provider "x" in sync.provider; choices: bws, iroh.` |
 | Exactly one provider is configured, and it supports the leaf | That provider, and the stderr line `Using sync provider bws, the only one configured.` |
 | Exactly one provider is configured, and it does not support the leaf | The leaf's text, code 11. No notice, because nothing is used |
-| None or several are configured | 11 `No sync provider selected. Use --provider or set sync.provider; choices: bws.` |
+| None or several are configured | 11 `No sync provider selected. Use --provider or set sync.provider; choices: bws, iroh.` |
 
 - Several configured providers fail even if only one of them supports the leaf. The user has more than one, so kinko does not guess.
-- `choices:` lists the rows that support the leaf, in table order, joined with `, `. It does not depend on `configured`.
+- `choices:` lists the rows that support the leaf, in table order, joined with `, `. It does not depend on `configured`. The table shows the texts for `push` and `pull`; the other leaves list only `bws`.
+- `iroh` counts as configured once `peer id` or `peer allow` has written its state. From then on a user of `bws` alone must name a provider for `push` and `pull`. kinko prefers neither and never switches silently.
+- `choose` calls the row's `check_leaf`, if it has one, after `check_foreign_args`. This is code of sync-run and the row, not of the CLI.
 - A provider from the configuration that does not support the leaf gives the leaf's text.
 - The leaf's text names the supporting rows, see Texts. It is the same text as before preflight.
 - `sync.provider` is an ordinary configuration key, set with `kinko config set sync.provider bws`. Go keeps and ignores it.
-- `status` without `--online` and `reset` do not select if `--provider` is empty. They work on the local BWS state, as in Go. Once state of a second provider can exist, `reset` without a provider must refuse if more than one has state.
+- `status` without `--online` and `reset` do not select if `--provider` is empty. They work on the local BWS state, as in Go. `iroh` keeps no such state, so there is nothing else to reset.
 - Directly after each successful choice the handler calls `check_foreign_args`. The first argument with `changed` that is not in the `flags` of the chosen row gives 11 `--project-id does not apply to --provider=NAME.`, and the notice is not printed. With `--provider` this happens before authentication. Without a choice, for `reset` and offline `status` without `--provider`, there is no check.
 - `doctor` never selects. Without `--provider` it is the local diagnosis. `doctor --provider=NAME` calls the row's `doctor`.
 
-**Texts.** Where a Go text or usage string names `bws`, the port writes `{providers}` in the source and fills in the rows that support the leaf, for `doctor` those with a `doctor`, joined with ` or --provider=` in errors and `|` in usage strings. With one row the result is Go's text. One usage string changes, because the flag is no longer required: for `push`, `pull`, `bootstrap`, `reconcile` and `prune` it is `sync provider ({providers}; default: sync.provider or the only configured one)` instead of `sync provider (required; bws)`. The differential runner expects exactly this difference in help and completion.
+**Texts.** Where a Go text or usage string names `bws`, the port writes `{providers}` in the source and fills in the rows that support the leaf, for `doctor` those with a `doctor`, joined with ` or --provider=` in errors and `|` in usage strings. With one supporting row the result is Go's text. `push` and `pull` have two, so their error names both and their usage string starts with `sync provider (bws|iroh; default: `. The other leaves and `doctor` keep their texts. One usage string changes, because the flag is no longer required: for `push`, `pull`, `bootstrap`, `reconcile` and `prune` it is `sync provider ({providers}; default: sync.provider or the only configured one)` instead of `sync provider (required; bws)`. The [differential runner](#extensions-in-the-command-gate) expects exactly this difference in help and completion.
 
 **Tests.** In `tests/parity/cli/sync_provider_choice_test.odin`:
 
-- Each row of the selection table. `sync push` without a provider lists `bws` and exits 11; with one configured provider it runs and names it on stderr. `--provider=bws` never prints the notice.
+- Each row of the selection table, with the production table. `sync push` without a provider lists `bws, iroh` and exits 11; with one configured provider it runs and names it on stderr. `--provider=bws` never prints the notice.
 - `sync status --online` without `--provider` on an initialized vault, with the password on stdin. Nothing configured: 11 and `No sync provider selected.`, and the fake `bws` was not started. One provider configured: the notice, then the result with drift.
 - A synthetic row that supports only `push` and `pull`: help, completion and rejected leaves. As the only configured provider it gives the leaf's text for `prune` without a notice. With `bws` also configured, `prune` without `--provider` fails with `choices: bws.`
 - Foreign arguments for every leaf, also `bootstrap` and `reset` with an explicit provider.
 - Every name in `flags` is a flag of some sync leaf and belongs to one row.
+- Production table: `sync push --provider=bws --to x` gives `--to does not apply to --provider=bws.`, `sync pull --provider=iroh --project-id x` the counterpart. `sync prune --provider=iroh` and `doctor --provider=iroh` give Go's texts with `--provider=bws`.
+- `given`: each of the eight options alone, all with their default value, and none.
+- `sync push --timeout=5` fails with `Invalid sync push flag: invalid argument "5" for "--timeout" flag: time: missing unit in duration "5"`.
 
-Two Go tests assert that a missing provider fails without a password. The choice now comes after authentication, so they change:
+Three expectations of Go's tests change. Two assert that a missing provider fails without a password, but the choice now comes after authentication. One names the only provider:
 
 | Test | Change |
 |---|---|
 | T48:49 `TestCobraSyncCompletionValidationPrecedesVaultAccess` | The first case `sync status --online` becomes `sync status --online --provider=other`. It must still exit 11 with empty stdin and no vault, and its text must contain neither `metadata` nor `password`. The other three cases stay. The original arguments move to the test with a vault above |
+| T48:49, case `sync push --provider=other` | Expects `Completion sync requires --provider=bws or --provider=iroh.`, deviation 20 of [sync-run](design-odin-sync-run.md#decisions-and-deviations) |
 | T55:161 `TestSyncCLIValidation/provider required` (written by `cli`) | Supplies the password |
 
-`iroh` later adds a row, its flags in `Sync_Common` and the group `peer` in the command tree. Nothing for it is built now.
+The scenario `tests/scenarios/cli/provider-selection.json` expects `choices: bws, iroh.` in its `sync push --dry-run` step. The `sync status --online` step keeps `choices: bws.`
 
 ### Compatibility layer (C01-C03, G14)
 
@@ -571,20 +583,166 @@ Rows confirmed with the oracle. They become parity tests:
 
 Completion never runs preflight and never opens the vault.
 
-### Platform behaviour (D02-D04, E03)
+### Platform behaviour (D04, E03)
 
 | Topic | Rule |
 |---|---|
 | Child status on Darwin | `os.process_wait` can report extra high bits. Every wait goes through `process.decode_status`, so `exit_status` gets the plain status |
 | SIGPIPE | Go dies with SIGPIPE (shell status 141) on a broken stdout or stderr and gets an error on other descriptors. At start, `main` installs an empty handler, not `SIG_IGN`, so children get the default after `exec`. It does so even if `SIGPIPE` was ignored on entry, as the Go runtime does. `app.write` then handles `EPIPE`, see [Reading and writing](#reading-and-writing) |
 | Closed stdout or stderr | The write error is ignored for `version` and for the error line, as in Go |
-| Windows Explorer | Cobra's mousetrap: if the parent process is `explorer.exe`, print its two-line notice, wait 5 s, exit 1. Uses `core:sys/windows` Toolhelp in `platform_windows.odin` |
 | macOS minimum version | Link with `-minimum-os-version:13.0`. The Go binary has 13.0. Without the option Odin wrote 27.0, the version of the build machine |
 | Folder vaults | macOS only. Other platforms return folder-archive's unsupported error |
 
 ### Version (D01, G02)
 
 `VERSION` moves from `internal/build/VERSION` to the repository root and keeps `0.1.11`. Builds pass `-define:KINKO_VERSION=<trimmed content>` without inner quotes. `version :: proc() -> string` trims `#config(KINKO_VERSION, "dev")` and returns `dev` if the result is empty.
+
+### Helper program (D11)
+
+The crate `helper/kinko-iroh` belongs to [sync-iroh](design-odin-sync-iroh.md#helper), its build and delivery to this area. kinko itself stays free of Rust.
+
+#### Build script
+
+`scripts/build-helper.py` is the only way to run `cargo` in this repository. It uses the Python standard library.
+
+| Call | Does |
+|---|---|
+| `python -B scripts/build-helper.py` | Dev build for the host target, see below |
+| `... --release` | Release build for the host target, with the checks below |
+| `... --target OS ARCH OUT` | Independent release build for an archive, checked, then moved to OUT |
+| `... --fetch` | Fills the crate cache. The only call that may use the network |
+| `... --test [ARGS]` | `cargo test` for the host target. ARGS are appended to the command |
+| `... --notices DIR` | Writes the two [licence files](#licences) to DIR |
+
+The first two calls follow the [contract of the check runner](design-odin-verification.md#programs-that-odin-does-not-build) for the entry `kinko_iroh`: they print exactly one line `Program: PATH`. PATH is a copy at `ODIN_BUILD_ROOT/helper/HASH/kinko-iroh`, where HASH is the first 16 hex digits of its SHA-256, so a later build never replaces a program that a test is running. An unknown argument gives exit 2. Without `ODIN_BUILD_ROOT`, as in a direct call, the root is the one of `scripts/odin_paths.py` (`_root().resolve()`, normally `~/.builds/odin`).
+
+**Host target.** Every build and test names its target with `--target TRIPLE`, also for the host. The script takes the host from `platform.system()` and `platform.machine()`:
+
+| Host | TRIPLE |
+|---|---|
+| Darwin, `arm64` | `aarch64-apple-darwin` |
+| Linux, `aarch64` or `arm64` | `aarch64-unknown-linux-musl` |
+| Linux, `x86_64` | `x86_64-unknown-linux-musl` |
+
+Any other host gives exit 1 with `The helper program cannot be built on SYSTEM MACHINE.` `--target OS ARCH OUT` uses the three supported triples. Linux builds use the musl target, linker and C compiler for their architecture.
+
+The option is also needed on macOS. Without it cargo passes the flags of `CARGO_ENCODED_RUSTFLAGS` to build scripts and procedural macros, which run on the host. With it they get none, even if both triples are equal. On Linux the host parts are therefore built for `*-unknown-linux-gnu` and linked with `/usr/bin/cc`, which must exist there. The runner image of the hosted job has it.
+
+**Raven placement.** `.raven` must exist before the script runs. For every call it compares `.raven` with `vendor/raven/cli/build_paths.py --print-path` and `--print-home`, by the rules of `prepare_release_directory` in `scripts/build-target.sh`. If `.raven` is missing, is not a link, or leads elsewhere, it exits 1 with `Invalid Raven placement. Run "mise run builds:prepare".` It never creates `.raven`, because a plain directory there would stop all release scripts.
+
+**Toolchain.** The version is `channel` in `helper/kinko-iroh/rust-toolchain.toml`, 1.99.1.
+
+1. Prefer the pinned toolchain under the resolved `.raven/rust/rustup/toolchains`. Without a private toolchain, run `rustc --print sysroot` in the crate directory with the caller's environment and `RUSTUP_AUTO_INSTALL=0`. This is the only call that can reach a Rust shim.
+2. Require `SYSROOT/bin/rustc` and `SYSROOT/bin/cargo`, the pinned version from `rustc --version`, and a nonempty `libstd-*.rlib` for the target. Fetch and license inventory require only the host standard library. Exit 1 with the required version and target if the toolchain is incomplete.
+3. From then on call `SYSROOT/bin/cargo` directly, never a shim.
+
+Cargo gets the private crate cache through `CARGO_HOME`. Hosted toolchain setup sets `RUSTUP_HOME` and `CARGO_HOME` below the Raven build volume for its explicit `rustup` invocation.
+
+**Zig.** Linux targets and `--notices` need it. It is not in the `PATH` that cargo gets, and a mise shim fails there. So the script finds the real program first:
+
+1. Run `zig env` in the repository root with the environment of the caller, but without variables whose names start with `ZIG_`. A mise shim may answer. This is the only call of a zig shim.
+2. The output is ZON. Take `.zig_exe`, `.lib_dir` and `.version`, each from the one line of the form `    .NAME = "VALUE",`. Refuse a value with a backslash, so no escapes need decoding. zig prints other characters, also spaces, apostrophes and non-ASCII letters, as they are.
+3. Require that both paths are absolute, `.zig_exe` is an executable file, `.lib_dir` is a directory, and the version equals `zig` in `mise.toml`. Otherwise exit 1 with `Zig 0.17.0 is not installed. Run "mise install".`
+
+The wrappers call `.zig_exe` by its absolute path. `helper_notices.py` reads `LIB_DIR/libc/musl/COPYRIGHT`, which it gets as an argument.
+
+**Environment.** cargo starts with a new environment, so no variable of the user reaches the build scripts of about 240 crates. Its working directory is `/`, and it gets the crate by `--manifest-path`. cargo looks for `.cargo/config.toml` in all directories above the working directory, so a checkout below the home directory would otherwise use the user's settings.
+
+| Variable | Value |
+|---|---|
+| `HOME` | Unchanged; Xcode's tools need it |
+| `PATH` | `SYSROOT/bin:/usr/bin:/bin` |
+| `TMPDIR` | A new directory below the output, removed at the end |
+| `CARGO_HOME` | `.raven/cargo/home`, with `.raven` resolved |
+| `RUSTC` | `SYSROOT/bin/rustc`. Without it cargo found a shim in one of the checks |
+| `CARGO_NET_OFFLINE` | `true`, except for `--fetch` |
+| `CARGO_BUILD_BUILD_DIR` | Below the target directory |
+| `CARGO_ENCODED_RUSTFLAGS` | See below, joined with the byte 0x1F, so paths may contain spaces |
+| `MACOSX_DEPLOYMENT_TARGET` | `13.0`, Darwin only |
+| `CC_TRIPLE`, `AR_TRIPLE`, `ZIG_LOCAL_CACHE_DIR`, `ZIG_GLOBAL_CACHE_DIR` | Linux only. `TRIPLE` with `_` for `-` |
+
+Do not set `RUSTC_WRAPPER` or `RUSTC_WORKSPACE_WRAPPER`, not even to an empty text. An empty workspace wrapper changes the hash of the crate and thus the bytes of the program.
+
+**Target directory.** Dev builds and tests use `.raven/cargo/dev`, `--release` uses `.raven/cargo/release`. `--target` uses a new directory beside OUT and removes it, so the programs of two archives come from independent builds. cargo writes nothing into the crate directory, because of `--locked` and `--target-dir`.
+
+**Commands.** N is 4, or `KINKO_HELPER_JOBS`. The release profile is in `Cargo.toml`. cargo puts the program into `DIR/TRIPLE/debug` or `DIR/TRIPLE/release`.
+
+| Calls | Command |
+|---|---|
+| Dev | `cargo build --locked --offline -j N --target TRIPLE --target-dir DIR --manifest-path FILE` |
+| `--release`, `--target` | The same with `--release` |
+| `--test` | `cargo test` with the options of the dev build, then ARGS |
+
+**Flags.** The table is for the two release calls:
+
+| Targets | Flags |
+|---|---|
+| All | `--remap-path-prefix` for `CARGO_HOME/registry/src=/cargo`, the crate `=/kinko-iroh` and the target directory `=/build` |
+| `aarch64-apple-darwin` | `-Clink-arg=-Wl,-S,-x,-dead_strip_dylibs`. The linker strips before it signs. A later `strip` would break the signature |
+| `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl` | `-Clinker=rust-lld -Clink-self-contained=yes -Cstrip=symbols` |
+
+For Linux the C and assembly parts of `ring` and `blake3` need a C compiler. The script writes two wrappers into its temporary directory and names them in `CC_TRIPLE` and `AR_TRIPLE`. ZIG is `.zig_exe` after `shlex.quote`:
+
+```sh
+#!/bin/sh
+# cc: zig rejects --target=...
+n=$#
+while [ "$n" -gt 0 ]; do
+  a=$1; shift; n=$((n - 1))
+  case "$a" in --target=*) ;; *) set -- "$@" "$a" ;; esac
+done
+exec ZIG cc -target ARCH-linux-musl "$@"
+```
+
+```sh
+#!/bin/sh
+exec ZIG ar "$@"
+```
+
+No other cross tool is needed.
+
+Dev builds and `--test` pass no flags on Darwin. On Linux they pass `-Clinker=rust-lld -Clink-self-contained=yes` and use the wrappers.
+
+**Fetch.** `cargo fetch --locked` with one `--target` for each of the three supported triples, and one more for the `host:` line of `SYSROOT/bin/rustc -vV` if it is not among them. That is the case on Linux, where the host is `*-unknown-linux-gnu`. cargo does not fetch crates that only the host needs unless the host is named, and the build then fails offline. The script first adds `--offline`, which succeeds without network if the cache is complete. Only if that fails does it print `Downloading the locked crates of kinko-iroh from crates.io` and fetch online. Without `--target` options cargo also asks for Windows crates, and the offline check always fails. All other calls stop with `The crate cache is incomplete. Run "mise run helper:prepare".` if the offline fetch fails. The cache is below `.raven` and expires, so this is a normal situation.
+
+#### Checks of a release build
+
+`--release` and `--target` run them before they publish the file. `tests/release_scripts.py` repeats them on the program from each archive.
+
+| Check | Rule |
+|---|---|
+| Architecture | `file` as for kinko. On Linux `statically linked` or `static-pie linked`, and `stripped`. kinko itself must stay `statically linked` |
+| Darwin | `minos 13.0`. Only `SystemConfiguration`, `CoreFoundation` and `libSystem.B.dylib` |
+| Signature | `codesign --verify --strict` on arm64, where macOS requires one. |
+| Paths | None of the paths of this machine occurs in the bytes: home, checkout, output root, target directory, `CARGO_HOME`, with and without resolved links |
+| Protocol, native target only | Started with an empty environment and stdin from `/dev/null`, stdout starts with the `hello` frame `01 02 00 00 00 01 00`. The two last bytes are the protocol number of `src/iroh` |
+
+#### Discovery and failures
+
+kinko finds the helper beside its own real file, or in `../libexec`, see [Finding the helper](design-odin-sync-iroh.md#finding-the-helper). Both archive layouts fit these two rules. There is no option, variable or `PATH` lookup, because the helper receives secrets.
+
+| Situation | Result, code 16 |
+|---|---|
+| Not installed, for example only `kinko` was copied out of the archive | `The helper program kinko-iroh was not found.` |
+| Another protocol number, or no valid `hello` | `The helper program kinko-iroh does not match this kinko.` |
+
+Only `push` and `pull` with `iroh` start it. All other commands work without it, so an installation with only `kinko` stays valid for users of BWS. Both files always come from the same archive. The user documentation says: copy both files, or install the package again.
+
+#### Licences
+
+The helper links about 240 crates. `scripts/helper_notices.py`, called by `--notices`, writes:
+
+- `THIRD_PARTY_LICENSES`: for each crate its name, version, licence expression and the texts of its files whose names start with `license`, `licence`, `copying`, `notice`, `copyright` or `unlicense`, in any case. Equal texts are printed once and named by number. At the end follows musl's `COPYRIGHT` from the [pinned zig](#build-script), which also covers kinko on Linux.
+- `RUST_LIBRARY_LICENSES.html`: `SYSROOT/share/doc/rust/COPYRIGHT-library.html`, unchanged.
+
+Crates come from `cargo metadata --locked --offline --filter-platform TRIPLE` for each of the three targets: everything that the root reaches through dependencies of kind normal. Build and test dependencies are not linked. The files hold the union of the three, so all archives have the same ones. The order is by name and version.
+
+The script fails, so that a person must look, if
+
+- an expression is not in its list. An `OR` needs one allowed side, an `AND` all. Allowed are MIT, MIT-0, Apache-2.0, `Apache-2.0 WITH LLVM-exception`, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, BSL-1.0, Unicode-3.0, CC0-1.0, CDLA-Permissive-2.0 and Unlicense;
+- a crate has no text and is not in the table `NO_TEXT` with exactly this version, or a row of `NO_TEXT` is not needed. The table names the licence to print and where the statement was read. With the versions of the trial it has 13 rows: `block2`, `dispatch2`, `enum-assoc`, `iroh-base`, `iroh-dns`, `iroh-metrics-derive`, `n0-error-macros`, `netwatch`, `objc2`, `objc2-core-foundation`, `objc2-encode`, `objc2-security` and `objc2-system-configuration`.
+
+This list is an engineering check, not legal advice. The user should review it before the first public release.
 
 ### Release packaging (D08, D09)
 
@@ -597,25 +755,47 @@ Completion never runs preflight and never opens the vault.
 
 A relative `RELEASE_DIR` is below the repository root in all three; Go's render script took it relative to the caller. The two build scripts resolve symlinks and refuse any directory equal to or below `dist/`, which holds published archives. The usage texts, `packaging/homebrew/README.md` and the release skills name the new defaults. The contents of `.raven` expire, so publish or copy the archives soon after the build. Only these scripts, benchmarks and `ODIN_CHECK_RELEASE=1` use `-o:speed`.
 
+For kinko itself:
+
 | Target | Method |
 |---|---|
-| darwin arm64, amd64 | `odin build -target:darwin_*` on macOS, with a 13.0 minimum and `-Wl,-dead_strip_dylibs` to omit unused framework loads |
+| darwin arm64 | `odin build -target:darwin_*` on macOS, with a 13.0 minimum and `-Wl,-dead_strip_dylibs` to omit unused framework loads |
 | linux amd64, arm64 | `odin build -build-mode:obj -use-single-module`, then `zig build-exe *.o -target <arch>-linux-musl -static -fstrip -lc -lm`. Stripping removes path-bearing link metadata from the static musl binary. See [error texts](#error-texts-on-linux) |
 
 #### Error texts on Linux
 
 `strerror` is not usable in this build. musl's texts differ from Go's for 32 of the 92 names that both define, for example `symbolic link loop` instead of `too many levels of symbolic links`, `I/O error` instead of `input/output error` and `resource busy` instead of `device or resource busy`. On Linux the errno text must come from a static table with the 130 entries of Go's `zerrors_linux_amd64.go`. The arm64 file has the same entries and adds 133, `memory page has hardware error`. A number without an entry prints `errno N`. The table belongs to `gostd.errno_text`.
 
-`tests/errno_vectors` is a normal program, not a test package, because `-build-mode` accepts either `test` or `obj`. It compares `gostd.errno_text` with the Go vectors, provokes ENOENT, ENOTDIR, EEXIST and ELOOP through `storage`, and exits 1 on a difference. CI builds it with `build-target.sh linux amd64 OUT tests/errno_vectors`, thus with the release linker and musl, and runs it.
+`tests/errno_vectors` is a normal program, not a test package, because `-build-mode` accepts either `test` or `obj`. It compares `gostd.errno_text` with the Go vectors, provokes ENOENT, ENOTDIR, EEXIST and ELOOP through `storage`, and exits 1 on a difference. The Linux build and linkage are checked as artifacts. The project runs the errno fixture on Darwin arm64.
 
 #### Archives
 
-- Release archives use `kinko_<V>_<os>_<arch>.tar.gz` and contain one file named `kinko_<V>_<os>_<arch>`. `SHA256SUMS` has `shasum -a 256` format, sorted by name.
-- Homebrew archives: `kinko-<V>-<darwin-arm64|darwin-x64|linux-arm64|linux-x64>.tar.gz` with `bin/kinko` and `README.md`, plus `.sha256`. `render-homebrew-formula.sh` keeps names and URLs. `GO_CMD_PATH` and `GO_LDFLAGS` disappear; `RELEASE_VERSION` and `RELEASE_DIR` stay.
+- Release archives use `kinko_<V>_<os>_<arch>.tar.gz` and contain `kinko_<V>_<os>_<arch>`, `kinko-iroh`, `THIRD_PARTY_LICENSES` and `RUST_LIBRARY_LICENSES.html`. The first name is unchanged. The helper is found under its own name also if the user renames the first file. `SHA256SUMS` has `shasum -a 256` format, sorted by name.
+- Homebrew archives: `kinko-<V>-<darwin-arm64|linux-arm64|linux-x64>.tar.gz` with `bin/kinko`, `libexec/kinko-iroh`, `README.md` and the two licence files, plus `.sha256`. Programs have mode 0755, other files 0644. `render-homebrew-formula.sh` keeps names and URLs. `GO_CMD_PATH` and `GO_LDFLAGS` disappear; `RELEASE_VERSION` and `RELEASE_DIR` stay.
 - `scripts/pack-archive.py OUT (NAME FILE MODE)...` writes every archive on every platform, run as `python -IB` with the Python that `mise.toml` pins. No script calls `tar` or `zip`: macOS has bsdtar, which rejects `--mtime`. Members are sorted by name and regular files only.
   - `.tar.gz`: `tarfile` in USTAR format with user and group 0, empty owner names, time 0 and the given mode, inside `gzip.GzipFile` with an empty file name, `mtime=0` and level 9.
   - Two runs on the same binaries give equal archives, whatever the times, modes or umask of the input files. The compressed bytes can depend on the zlib of the Python build, so an archive is not compared between platforms, only its members.
-- Smoke check per archive: names, checksums, architecture (`file`), macOS minimum version, and `version` on each target that can run natively.
+- Both scripts call `build_helper OS ARCH OUT` of `scripts/build-target.sh` after `build_target`. It runs `python -IB scripts/build-helper.py --target`. They call `--notices` once. An archive without a helper cannot be made.
+- The tests of the scripts package `tests/errno_vectors` with `--package`. They add `--helper-dir DIR` and take `DIR/OS_ARCH/kinko-iroh`, a small program built for the test. `--helper-dir` without `--package` is an error, so a real release cannot contain a stale helper. `--package` without `--helper-dir` builds the real helper; `PACKAGE` may be an absolute path outside the checkout.
+- Check per archive, `check_release` and `check_homebrew`: exact member names and modes, checksums, both programs with the rules above, equal licence files in all archives, and for the native target `version` and the `hello` frame.
+- The native `version` check runs last for its archive. It starts the unpacked program in the temporary inspection directory TMP as `PROGRAM --kinko-dir TMP/data --config TMP/bootstrap.toml version`, with `KINKO_DATA_DIR` and `KINKO_CONFIG` set to the same two paths and `HOME` unchanged. stdout must be the version and one LF, and the exit status 0. Both functions use one helper procedure for this. The option `--native-output` and the separate version steps in the archive job of `verify.yml` then have no use and go. `tests/errno_vectors`, which the packaging tests put in the place of kinko, accepts these two options before `version`.
+- `python -B tests/release_scripts.py --compare RELEASE_DIR HOMEBREW_DIR` compares both programs of each target between the two directories byte for byte. The directories come from separate runs, so this shows independent builds. Such a run takes several minutes and belongs to the local delivery check. Both runs need the same sources: `helper-delivery` uses a [frozen copy](design-odin-migration.md#work-packages-of-iteration-2), because other packages edit `src` at that time, and `release-evidence` the final tree.
+
+The formula installs all of it:
+
+```ruby
+def install
+  bin.install "bin/kinko"
+  libexec.install "libexec/kinko-iroh"
+  prefix.install "THIRD_PARTY_LICENSES", "RUST_LIBRARY_LICENSES.html"
+end
+```
+
+Its `test` block also asserts that `libexec/"kinko-iroh"` is executable. `libexec` keeps the helper out of the user's `PATH`.
+
+**Offline proof.** After `mise run helper:prepare` and a filled zig cache, one run of each script on macOS inside `/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)'` must succeed. In the same sandbox `curl https://crates.io` must fail, or the proof is void.
+
+**Packaged transfer (D11).** Unpack the Darwin arm64 archive of each kind into a new directory below `TMPDIR` and run `tests/iroh_loopback.py --install DIR`. The script [copies DIR](design-odin-sync-iroh.md#two-vaults) below `oracle.output_root()` as it is and uses `bin/kinko` or the one file `kinko_*` in it. This shows both layouts with the real programs, on loopback only.
 
 Zig 0.17.0 is pinned in `mise.toml`. Publishing stays a manual step of the release-workflow skill.
 
@@ -631,10 +811,16 @@ All Go task names stay with Odin commands: `default`, `build`, `run`, `run-args`
 | `test:slap` | slap's own check and tests with its upstream flags |
 | `prove`, `model`, `replay` | Kernel extraction, Lean proofs and mutants, Quint checks, replay, for all packages |
 | `test:parity` | `odin test` for each package below `tests/parity` |
+| `helper:prepare` | `python -B scripts/build-helper.py --fetch`. Has `depends = ["builds:prepare"]`, like `veil:prepare`, so `.raven` is in place on a fresh checkout. A dependency of `test`, `verify`, `verify:safety` and `test:parity`, because their programs include the helper. Not of `bench`: `scripts/bench.py` starts only kinko, the oracle and in-process programs, and transfers are measured by `tests/iroh_loopback.py --bench`. With a full cache it needs no network |
 | `test:differential` | Runner below, needs the oracle; not part of CI |
 | `bench` | Startup and domain benchmarks |
 
-The hosted macOS `mise run test` step alone sets `KINKO_CI_ORACLE_MODE=vectors`. The runner needs only the checked-in Go vectors. It runs the regular Odin, Lean, Quint, replay, mutant and harness checks. Oracle-dependent scripts compare against recorded Go outcomes where the fixtures support it and print the name and number of live comparisons omitted. Reference-only scenario definitions are validated, while live cross-binary scenarios and measurements run locally. Local oracle-dependent checks require the immutable Go oracle and fail if it is unavailable. The first hosted run is recorded separately from local verification of this mode.
+The helper pins Rust 1.99.1 in `helper/kinko-iroh/rust-toolchain.toml`.
+Mise does not resolve or install Rust for general tasks. The hosted macOS job
+prepares the native toolchain under the Raven build volume. Cross-builds need
+the requested Linux musl standard library in the pinned toolchain.
+
+The hosted macOS `mise run test` step alone sets `KINKO_CI_ORACLE_MODE=vectors`. The runner needs only the checked-in Go vectors. It runs the regular Odin, Lean, Quint, replay, mutant and harness checks. Oracle-dependent scripts compare against recorded Go outcomes where the fixtures support it and print the name and number of live comparisons omitted. Reference-only scenario definitions are validated, while live cross-binary scenarios and measurements run locally. Every script that uses the oracle and is registered in `tests/checks` has this mode, also `tests/parity/peer-cli/test_oracle.py` for the [state of the peers](design-odin-sync-iroh.md#with-go). Local oracle-dependent checks require the immutable Go oracle and fail if it is unavailable. The first hosted run is recorded separately from local verification of this mode.
 
 Each area adds its checks in `tests/checks/<package>.json`, see the [contract](design-odin-migration.md#checks); no area edits `mise.toml`. `mise run test` runs `lint`, `test:slap` and the checks of all work packages through `scripts/package_checks.py`, so T31's `repository_policy.py` runs in every full test. It then runs `tests/build_paths.py` and `tests/test_harness_timeout.py`. Test packages get `-vet` from `odin test`. `shellcheck` is pinned to 0.12.0 in `mise.toml`. Odin tests use `-vet -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 
@@ -645,17 +831,40 @@ The tasks `verify`, `test`, `model` and `verify:lean` use kinko's registered che
 `verify.yml`:
 
 - Triggers, concurrency and `contents: read` from Go's `ci.yml`; `persist-credentials: false`; a timeout per job.
-- Actions pinned by commit include checkout, mise-action, cache and upload-artifact. The macOS job keys the Veil cache by runner OS and architecture, the pinned tools, the models, the check definitions and the definedness reviews.
+- Actions pinned by commit include checkout, mise-action, cache and upload-artifact. The macOS job keys the Veil cache by `scripts/package_checks.py`, `scripts/check_run.py`, runner OS and architecture, the pinned tools, the models, the check definitions and the definedness reviews.
 - Jobs:
 
 | Job | Steps |
 |---|---|
-| macOS arm64 | `mise run test`, then `ODIN_CHECK_RELEASE=1 mise run verify:safety`, smoke |
-| Linux amd64 | `mise run vet`, `test:slap`, `test:parity`, smoke. Then the musl build of `src` and `tests/errno_vectors` with `build-target.sh`; run both, `src` with `version` |
-| Archives | Stage and check the four macOS and Linux release and Homebrew archives |
+| macOS arm64 | `mise run helper:prepare`, `mise run test`, then `ODIN_CHECK_RELEASE=1 mise run verify:safety`, smoke. 90 minutes |
+| Linux amd64 | `mise run vet` for compiler checks. Linux artifacts are staged on macOS. |
+| Archives, matrix `release` and `homebrew` | `mise run helper:prepare`, then stage and check the three archives of one kind. Needs `submodules: recursive`, because the cache is below `.raven`. Each uploads `archives-KIND`. 60 minutes each |
 | Secrets | gitleaks |
 
+- The jobs with helper builds run `helper:prepare` before building offline. Its dependency prepares `.raven` before archive staging. The secrets job installs only Gitleaks.
+- `KINKO_CI_ORACLE_MODE` stays set in the macOS `mise run test` step only, and the test of `tests/release_scripts.py` for this stays.
+- The time limits are estimates: one helper build took 85 to 215 s on a loaded 12-core Mac, and hosted runners have fewer cores. No hosted run has happened. D06 stays open until the first one, which the user starts by pushing.
 - The `mise.toml` enter and leave hooks call an installed `kinko`. CI has none, so they do nothing there. Checks and tasks never call it.
+
+### Evidence per platform (D02, D03)
+
+An archive check says nothing about running the program. Reports, `notes.md` and the parity matrix name both separately:
+
+| Target | Compiler and artifact evidence | Native execution |
+|---|---|---|
+| darwin arm64 | Strict vet passed. Release and Homebrew archives passed checksum, Mach-O architecture, linkage, minimum macOS version and signature checks. Both executables matched across layouts. | The native suite, packaged `version` and helper greeting passed. Each layout passed 16 loopback cases and 100 revoke race rounds. |
+| linux amd64 | Strict vet passed. Both executables passed ELF architecture, static musl linkage and archive checksum checks and matched across layouts. | Excluded by the 2026-12-29 decision |
+| linux arm64 | Strict vet passed. Both executables passed ELF architecture, static musl linkage and archive checksum checks and matched across layouts. | Excluded by the 2026-12-29 decision |
+
+The [parity matrix](../../impl-plans/active/odin-migration-parity.md#evidence-register) records the final three-target compiler checks (I164), native suite (I166) and archive and packaged execution checks (I169). The isolated home, environment filter and file modes of the [bws adapter](design-odin-bws.md) (E09, F25 and X06) are exercised on macOS.
+
+### BWS adapter and its tests (E09, F25, X06, G06-G11, T05-T09)
+
+The rules are in the [bws design](design-odin-bws.md) and stay. This area checks that the second provider does not weaken them:
+
+- The child of `bws` gets only the allowed names of E09 in a new environment and its own `HOME` with a new `.bws/config` of F25. The helper gets an empty environment, no arguments and no files. The two never share a code path that builds an environment.
+- T05 to T09 run only with the fake `bws`. T08, Go's test with a real account, stays replaced by `fake_bws_ownership_test.odin`. No task, scenario or CI job reads `KINKO_BWS_ACCESS_TOKEN` or needs an account.
+- New test in `tests/parity/cli`: `sync push --provider=iroh` with `KINKO_BWS_BIN` set to the fake `bws` leaves the call log of the fake empty, and `sync push --provider=bws` does not look for the helper.
 
 ### Scaffold replacement
 
@@ -682,20 +891,29 @@ The skills `raven-ir`, `raven-lean`, `raven-quint` and `odin-package-design` nam
 | T10:10, 18 | `tests/parity/cli/cli_error_test.odin` | Wrapped code, real child status |
 | T11:14, 69 (22 subtests), 522, 543, 581, 599, 619, 657, 693, 725, 767 | `tests/parity/cli/dispatch_test.odin` | Full `cli.run` with an in-memory secret store and fixed clock |
 | T12:16, 46, 85, 98, 109, 132, 142, 152, 162, 176, 199, 206, 213, 220, 247 | `tests/parity/cli/wiring_test.odin` | |
-| T31:15, 53 | `tests/repository_policy.py` | Odin files up to 1000 lines outside `vendor`, `.raven`, `.git`, `.riela`, `tmp`; no BWS SDK in imports or foreign imports, no Go files or `go.mod` |
-| T48:11, 49, 67, 78, 107, 133 | `tests/parity/cli/sync_dispatch_test.odin` | Injected `sync_direction` captures the options. T48:49 has one changed case, see [Sync providers](#sync-providers) |
+| T31:15, 53 | `tests/repository_policy.py` | Odin files up to 1000 lines outside `vendor`, `.raven`, `.git`, `.riela`, `tmp`; no BWS SDK in imports or foreign imports, no Go files or `go.mod`. Rust rules of the [verification design](design-odin-verification.md#repository-policy-t31). Further rules under [Documentation](#documentation-d10) |
+| T48:11, 49, 67, 78, 107, 133 | `tests/parity/cli/sync_dispatch_test.odin` | Injected `sync_direction` captures the options. T48:49 has two changed cases, see [Sync providers](#sync-providers) |
+| T05-T09 | `tests/parity/bws` | Unchanged, see [BWS adapter](#bws-adapter-and-its-tests-e09-f25-x06-g06-g11-t05-t09) |
 | T21:772, T37:55, T42:502, 519, T44:183, 211, T55:157 and the other cases that the matrix gives to `cli` | `tests/parity/cli/<suite>_test.odin` | Suites of other areas whose cases need the parser. They run `cli.run` with an unlocked temporary vault, and T21:772 with the fake folder backend |
 
 Further tests: `slap.check` is empty for every struct; tables for the Go text rules and `abs_path`; canonical argv with empty, `=`-leading and NUL values for `string`, `[dynamic]string`, `[dynamic]Csv_Item` and `overflow`; the flag error table; every row of the sync provider table; golden help and completion for every command; a failing allocator over parse and error paths; SIGPIPE and closed descriptors.
 
 - **`fault`:** literal text with a dynamic cause, `wrap` of a literal error, `wrap` twice, `clone` out of a destroyed arena, double `destroy`, and every allocation failing in turn. All run with `ODIN_TEST_FAIL_ON_BAD_MEMORY`.
 - **`app.write`:** a program run with a broken pipe on descriptor 1 and on descriptor 2 dies from `SIGPIPE`, on another descriptor it gets the error; each with `SIGPIPE` ignored and not ignored on entry.
-- **`app.read`, all platforms:** `strings.Reader` with data and at its end; a stream that returns `(0, .None)`; a stream that returns data together with `.EOF`; a file without a name and an `Input` without a source.
-- **`app.read`, POSIX:** a program with a non-blocking pipe on descriptors 0 and 1, data that arrives late, and a reader that starts late.
-- **`console_read`, all platforms:** a scripted source with one-byte buffers, split surrogate pairs, single surrogates, empty reads, Ctrl-Z first, in the middle and twice, a line longer than `CONSOLE_UNITS`, and an error. The expected bytes come from Go's `readConsole`. After the last byte `bytes` is all zero.
-- **`app.read`, Windows runner:** a small program that reads all of stdin, with a pipe that is closed after some data, an empty closed pipe, a file, and `NUL`. `ERROR_BROKEN_PIPE` must be the end, not an error.
+- **`app.read`, streams:** `strings.Reader` with data and at its end; a stream that returns `(0, .None)`; a stream that returns data together with `.EOF`; a file without a name and an `Input` without a source.
+- **`app.read`, files:** a program with a non-blocking pipe on descriptors 0 and 1, data that arrives late, and a reader that starts late.
 - **Completion:** the table above, and random words in command mode of the differential runner.
 - **Providers:** the list under [Sync providers](#sync-providers).
+- **`peer`:** golden help and completion of the group and its leaves and of `sync push` and `sync pull` in `tests/parity/cli-parser/parser_test.odin`, arity errors, and one call of each leaf through `cli.run` with the in-memory secret store. The effects are tested by sync-iroh.
+- **`scripts/build-helper.py`**, in `tests/test_build_helper.py` with small fake `rustc`, `cargo` and `zig` programs in a temporary checkout with its own `RAVEN_BUILD_ROOT`: wrong version, missing target, empty cache for each call that must not use the network, the exact environment (no `RUSTC_WRAPPER`, no variable of the caller), the working directory `/`, paths with spaces, a failed check that leaves an old OUT in place. Also:
+  - The supported host spellings in the table and an unknown one. Check `--target TRIPLE` in the dev, `--release` and `--test` command, the Linux flags and wrappers, and ARGS at the end.
+  - `--fetch` names three targets on a Darwin host and four on a `linux-gnu` host.
+  - zig in a directory whose name has a space and an apostrophe, outside `/usr/bin:/bin`: the wrappers run in the environment of cargo, drop `--target=...` and keep arguments with spaces. A caller with `ZIG_LIB_DIR` set, a wrong zig version and a missing zig. A Darwin build never asks for zig.
+  - `.raven` missing, a plain directory, or a link to another place: exit 1, nothing created. `ODIN_BUILD_ROOT` unset.
+- **`scripts/helper_notices.py`**, in `tests/test_helper_notices.py` with a small invented metadata file: an unknown expression, a missing text, a needless row, equal texts, and two runs with equal bytes.
+- **`tests/release_scripts.py`:** an archive without the helper, with a helper for another architecture, with wrong mode, and with a path of this machine in it. Each must fail. `--helper-dir` without `--package` must fail. A fake native program records its arguments and environment and shows the isolated `version` call. In `verify.yml`, `mise run helper:prepare` comes before `mise run test`, `mise run test:parity` and the release scripts in the jobs that have them.
+
+`tests/checks/iroh-helper.json` registers the two new Python tests and `scripts/build-helper.py --test`. `helper-delivery` adds the program `kinko_iroh` to it once the runner knows the field `build`.
 
 **Harness.** `tests/fixture` offers `make_runtime`: a fresh temporary directory, an environment snapshot whose data and config paths point into it, and memory streams. The secret store, clock, folder backend and fake `bws` are in the fixture packages of their areas, see the [contract](design-odin-migration.md#tests). Cleanup runs on every exit. No test can fall back to the default directories because the snapshot does not contain the real `HOME`.
 
@@ -712,6 +930,25 @@ Further tests: `slap.check` is empty for every struct; tables for the Go text ru
 - Random argv are generated from the command tree with a fixed, printed seed. The Odin binary runs first in a parse-only test build. Only commands that stop before a handler go to the oracle. This includes every `__complete` line.
 - Commands that reach a handler come from a fixed list with isolated directories.
 - It uses six workers.
+
+##### Extensions in the command gate
+
+Go does not know `peer`, `--to`, `--from` and `--timeout`. The gate must neither compare them with Go nor hide a mistake behind them. `tests/cli_differential.py` gets one table `EXTENSIONS`: the group `peer` with its four leaves and usage text, and for `sync push` and `sync pull` the names, type words, usage texts and default texts of their new flags.
+
+1. **Generation.** The command tree from the Odin binary loses these nodes and flags before cases are generated. A listed one that is missing is an error. The random cases are therefore the same as before, and the recorded digests stay valid.
+2. **Comparison.** From stdout of the Odin binary, the gate removes a line only if it equals one of the exact lines that follow from the table: the padded help line, the completion line with description, and the bare completion name. Lines of `push` and `pull` flags count only if the case names that command (`sync` directly followed by `push` or `pull`), because `unlock` has a `--timeout` as well. Then `(bws|iroh; default` becomes `(bws; default`.
+3. **Counting.** Each kind of line, and the usage string, must have been changed at least once in a run of the full size. The gate prints the numbers.
+
+The gate runs `tests/cli_parse`, not kinko. That program now has a constant `NAMES` with `bws` for all eight leaves, so it would never print `(bws|iroh; default` and step 3 would fail. The constant goes. Before `capture_environment` the program calls
+
+```odin
+names, names_err := cli.provider_names(cli.PROVIDERS[:], context.allocator)
+if names_err != nil do os.exit(1)
+```
+
+and passes `names` to `cli.Invocation`. The names live in the arena of the program. `peer` and the new flags need no change there, because the inventory walks `cli.ROOT_NODE`.
+
+The same function serves the live comparison and the vector mode. Both digests, `tests/vectors/cli-parser/darwin-oracle.json` (seed 7) and `tests/vectors/cli/darwin-oracle.json` (seed 11), must not change. Regenerating them would remove the evidence. A self-test changes one letter of a usage text and expects a failure. The content of the new lines is checked by the golden tests of `peer`, `push` and `pull`.
 
 *Scenario mode* is `tests/differential.py` of `harness`. It gets the kinko binary and all other programs with `scripts/package_checks.py program NAME`. It reads `tests/scenarios/<work-package>/*.json`. Each work package writes its own files in the format below.
 
@@ -749,7 +986,7 @@ Further tests: `slap.check` is empty for every struct; tables for the Go text ru
 | Scenario field | Meaning |
 |---|---|
 | `name`, `steps` | Required |
-| `platforms` | `darwin`, `linux`, `windows`. Default: all |
+| `platforms` | `darwin`, `linux`. Default: both |
 | `keychain` | True if a step can reach the key store |
 | `secrets` | Values that logs replace |
 | `files` | Path below the root to text. Mode 0600. Made before the first step |
@@ -836,7 +1073,6 @@ No scenario of `harness` uses `links`, because `harness` has no Odin program to 
   "{\n  \"pid\": 2147483647,\n  \"hostname\": \"{hostname}\",\n  \"created_at\": \"2026-01-02T03:04:05Z\"\n}\n"}}
 ```
 
-- `platforms` is `["darwin", "linux"]`. On Windows neither program can detect a dead process, see the [vault design](design-odin-vault.md#mutation-lock).
 - The process ID 2147483647 is above the maximum of macOS and Linux and still fits `i32`, so it is always dead.
 - The backup ends with 0 and leaves neither the lock nor `.mutation.lock.takeover`.
 - The counterpart has `{hostname}x` as the host. The backup ends with 12 and the lock file stays as it was. Without it a runner with a wrong host name, or a program that takes over every lock, would not be noticed.
@@ -847,11 +1083,13 @@ The self-test `tests/test_differential.py` runs small fake programs in place of 
 
 #### Keychain cleanup
 
-The account name follows from the directory and the public key in `vault/meta.v1.json`, see the [session-admin design](design-odin-session-admin.md#key-stores). After every step, also a failed one, the runner computes it for `data` and each directory below `at`, and appends each new account to `accounts.txt` in the temporary root. In a `finally` block, also reached from SIGINT and SIGTERM, it deletes each listed item with `/usr/bin/security delete-generic-password -s kinko-session-wrap -a ACCOUNT` and the real `HOME`. `could not be found` counts as deleted. Any other failure makes the run fail and keeps the root. After a crash, `--recover ROOT` repeats the cleanup from the file. The runner deletes nothing that is not in that list. On Linux and Windows, keychain scenarios need the private services named in the session-admin design and are otherwise reported as not run.
+The account name follows from the directory and the public key in `vault/meta.v1.json`, see the [session-admin design](design-odin-session-admin.md#key-stores). After every step, also a failed one, the runner computes it for `data` and each directory below `at`, and appends each new account to `accounts.txt` in the temporary root. In a `finally` block, also reached from SIGINT and SIGTERM, it deletes each listed item with `/usr/bin/security delete-generic-password -s kinko-session-wrap -a ACCOUNT` and the real `HOME`. `could not be found` counts as deleted. Any other failure makes the run fail and keeps the root. After a crash, `--recover ROOT` repeats the cleanup from the file. The runner deletes nothing that is not in that list. On Linux, keychain scenarios need the private services named in the session-admin design and are otherwise reported as not run.
 
 `accounts.txt` is not part of the compared tree.
 
 ### Formal checks
+
+The registration of `peer` and the new flags is static data. It changes no parse rule, so this iteration adds no invariant, theorem or adapter here. The kernel, its proofs and the model below stay as they are and run again. The protocol and the engine have their own models in [sync-iroh](design-odin-sync-iroh.md) and [sync-run](design-odin-sync-run.md).
 
 **Kernel** (`src/cli/kernel`, declared as `package cli_kernel`), extracted with `raven-ir`:
 
@@ -908,16 +1146,41 @@ Not covered by the model: help and unknown options at group level, dash words wh
 | `lines` | Text files below the root. The report shows how many lines one run adds, for example the calls in `bin/calls.log` of the fake `bws` |
 | `warmup`, `runs` | Default 1 and 20 |
 | `timeout` | Positive integer seconds per setup command and measured command. The default is 60 seconds. Scenario timeouts stay at 60 seconds |
+| `program`, `labels`, `no_reference` | As the next row, for work [without a Go value](design-odin-verification.md#cases-without-a-go-value) |
 | `program`, `go_ns` | Instead of `setup` and `run`: a program of a check file for work inside one process. It prints `CASE<TAB>NANOSECONDS` per line. `go_ns` holds the times that the design recorded for Go |
 | `startup` | With value `fake_bws`, measures the release fixture's `--version` in a private directory and checks its response. Reports wall-clock startup independently of Go, including in reference-only mode |
 
 The binaries alternate. The report has median, 95th percentile, minimum, peak memory, the size of both binaries, and the ratio to Go. A slower case is marked, but only errors change the exit code. `--reference-only` measures only Go, so a case can be tested before kinko exists. `--quick` runs each case once.
 
-The cases of this area are `version` and `get --help`, 60 runs after 5 discarded ones. Goal: the median of each command is not above Go's.
+The cases of this area are `version` and `get --help`, 60 runs after 5 discarded ones. Goal: the median of each command is not above Go's. Run them before and after `registration`; the extra commands must not change that. The helper has its own cases in sync-iroh. The delivery check reports the sizes of both programs and of each archive. There is no size limit; the trial gave 3.6 to 5.2 MB for the helper and about 2 to 2.5 MB more per archive.
 
 ### Confirmed by probes
 
 Small programs outside the repository, Odin `dev-2026-12`, macOS arm64. They were deleted afterwards.
+
+Of this iteration, on 2026-12-29 at a load of 30 to 37. The helper was a stand-in: iroh 1.7.0, tokio and zeroize as in the iroh design, with the `hello` frame and an endpoint on loopback. The real crate does not exist yet.
+
+| Question | Result |
+|---|---|
+| Registration | A copy of `src/cli` with `peer`, the three flags and both provider names compiles. Help and completion print the lines given above |
+| Extension rule | With the exact lines of the table: both recorded digests are reached unchanged, 2897 and 2888 compared cases, 215 and 224 that need a handler, 23 s each. A rule by prefix that ignored the command failed at four completions of `--timeout` |
+| Four release targets from macOS | All built with the flags above in 85 to 151 s. Sizes 3,603,480 (darwin arm64), 4,190,824 (darwin amd64), 5,246,536 (linux amd64) and 4,431,744 bytes (linux arm64) |
+| Linkage | Darwin, both: the three allowed libraries, `minos 13.0`. arm64 has a valid ad-hoc signature, amd64 none. `file` says `static-pie linked, stripped` for linux amd64 and `statically linked, stripped` for linux arm64 |
+| Paths of this machine | None in the four programs |
+| Equal bytes | darwin arm64 and linux amd64 built again with another toolchain copy, cache, crate copy and a path with a space, and once more with the new environment and `/` as directory: identical each time. The other two targets were built once |
+| `RUSTC_WORKSPACE_WRAPPER` set to an empty text | Another program of the same size. The metadata hash of the crate changes, confirmed with a crate without dependencies. An empty `RUSTC_WRAPPER` changes nothing |
+| Native run | darwin arm64 prints exactly the seven bytes of `hello` with an empty environment and closed stdin, and binds an endpoint on loopback |
+| Dev build without network | In `sandbox-exec` with the network denied: exit 0 after 28 s, 47 MB. `curl` failed in the same sandbox |
+| Fetch | 357 locked packages, 10 s. `cargo fetch --locked --offline` with the four targets: 0 with a full cache, 101 with an empty one, and 101 without `--target` even with a full cache |
+| zig outside `PATH` | A copy of zig in a directory with a space, an apostrophe and a non-ASCII letter, called through a link: `zig env` prints the real path, unescaped, and `LIB_DIR/libc/musl/COPYRIGHT` exists. The two wrappers above built an object and a library for both Linux architectures with `PATH=/usr/bin:/bin`. In that environment a plain `zig` gives 127 and the mise shim 1. With `ZIG_LIB_DIR` set to a wrong path `zig env` fails |
+| `--target` for the host | A crate with a build script on macOS: without `--target` the build script gets the flags of `CARGO_ENCODED_RUSTFLAGS`, with `--target aarch64-apple-darwin` only the program and its tests do |
+| Crates that only the host needs | With a small registry on loopback: `cargo fetch --target x86_64-unknown-linux-musl` leaves out a build dependency for the host, and the offline build ends with 101. With the host as a further `--target` it is fetched |
+| Names in `tests/cli_parse` | A copy with the public `provider_names` and a second row for `push` and `pull` compiles. Help shows `(bws\|iroh; default: ...)` for these two and only `bws` for `prune`, `status` and `doctor` |
+| Licences | 226 to 240 crates per target, 248 in the union, all with allowed expressions. 193 different texts, 582 KB. 13 crates have no text. `COPYRIGHT-library.html` has 1.5 MB, 42 KB compressed |
+
+Not run in this iteration: the build script itself, `[tools.rust]` in `mise.toml` and `RUSTUP_AUTO_INSTALL` (check both against the documentation of mise and rustup before use), any helper on Linux or Darwin amd64, a build on a Linux host at all, hosted CI, the installation with Homebrew, the behaviour of a downloaded archive under Gatekeeper, and the real `peer` handlers.
+
+Of the earlier iterations:
 
 | Question | Result |
 |---|---|
@@ -928,14 +1191,11 @@ Small programs outside the repository, Odin `dev-2026-12`, macOS arm64. They wer
 | `abs_path` on macOS | 60000 cases against Go's `filepath.Abs`, a third of them below a symlinked `$PWD`: 0 differences |
 | `os.get_absolute_path` on macOS | `Not_Exist` for a missing path, `/tmp` becomes `/private/tmp` |
 | Removed working directory on macOS | Oracle runs and shows the path. `getcwd` fails with ENOENT, `getattrlist` returns the path |
-| `GetFullPathNameW`, `GetCurrentDirectoryW` | Type-check for `windows_amd64`. Not run |
 | Completion steps | A model of the nine steps against the oracle over all 56 nodes: 6000 random word lists, exit code, stdout and stderr equal in all, 2466 of them with an error line. With nested groups counted as visited, 3 of 1500 differ |
 | `fault.Error` rules | Tests with literal and dynamic parts, an arena that is destroyed, and each allocation failing: no leak and no bad free |
 | Flag errors, provider checks, completion rows, `copy --help`, `unlock --help` | Taken from oracle output |
 | `vet` flags | slap passes all of them. A file with spaces and semicolons fails. The scaffold's sample `src/main.odin` fails `-vet-tabs` and is replaced |
 | musl errno texts | Zig 0.17.0's musl source compared with Go 1.27.3: 32 of 92 differ. A static program linked for both architectures contains `Symbolic link loop`. Not run |
-| `console_read` | 20000 scripted inputs with buffers of 1 to 4096 bytes against a copy of Go 1.27.3's `readConsole` with a scripted `ReadConsole`: 0 differences. 15972 had an end mark, 15024 a U+FFFD |
-| Windows reading | `ReadFile`, `ReadConsoleW`, `GetFileType` and the two error numbers type-check for `windows_amd64`. Not run |
 | Non-blocking standard streams on macOS | Go reads late data and writes 300000 bytes to a slow reader. The `EAGAIN` rule gives the same. Without it the program stops at the first read |
 | End of a test stream | `strings.Reader` gives `(2, None)`, then `(0, EOF)`. An empty `io.Stream` gives `Unsupported` |
 | T48:49 on the oracle | `sync status --online` and `sync status --online --provider=other`, without a vault: both 11 with `Online status requires --provider=bws.` |
@@ -946,31 +1206,39 @@ Small programs outside the repository, Odin `dev-2026-12`, macOS arm64. They wer
 | `os.new_file` on macOS | Panics with `invalid file` for a pipe, because it asks for the path of the descriptor |
 | Reading an encrypted backup in the runner | An archive of the oracle with seven entries: `zipfile` of Python decrypts each one with the password, in archive order, and gives flags, versions, both sizes and DOS times |
 | Archives | Two runs with other file times, modes and umask give equal `.tar.gz` and `.zip`. bsdtar 3.5.3 extracts them and rejects `--mtime` |
-| Targets | darwin amd64 and arm64 link. Linux amd64, arm64 and Windows amd64 link through zig. The cross-built binaries were not run. `windows_arm64` does not exist |
+| Targets | darwin amd64 and arm64 link. Linux amd64 and arm64 link through zig. The cross-built binaries were not run |
 | `-minimum-os-version:13.0` | Sets `minos 13.0` |
 | Kernel proofs | All four theorems hold with standard axioms only. Two mutants fail. `digit_fits` with the guard was extracted again with `raven-ir` and proved for all inputs; without the guard the same proof fails at base 0 |
-| Model | Invariants hold in 100000 random samples of six steps. Both mutants fail. 2777 replayed prefixes, 0 differences. No exhaustive check with TLC or Apalache was run |
+| Model | Invariants hold in 100000 random samples of six steps. Both mutants fail. 2777 replayed prefixes, 0 differences. This was the draft. Today `tests/checks/cli-parser.json` registers `cli_dispatch` with the invariant `safe`, and the check runner verifies it over the whole state space with Veil |
 | Startup, `version` | Median 3.55 ms Go, 2.28 ms prototype at `-o:none` |
 
-Not probed: the provider selection, the scenario mode of the runner and its cleanup command, input and output on a real Windows console, `BASH_COMP_DEBUG_FILE`, execution on Linux and Windows, the Explorer check.
+Not probed: `BASH_COMP_DEBUG_FILE` and execution on Linux.
 
 ### Decisions and deviations
 
 | Topic | Decision |
 |---|---|
-| Windows amd64 and arm64 | The user dropped both targets on 2026-12-28. Release staging and CI support Darwin and Linux on amd64 and arm64. The first Odin release notes state the change. Removal of the retained Windows implementation follows the migration audit. See the [closed decision](../user-qa/pending-windows-arm64.md). |
+| Windows amd64 and arm64 | The user dropped both targets on 2026-12-28. Release staging and CI support Darwin and Linux on amd64 and arm64. The first Odin release notes state the change. The code goes with [platform-cleanup](design-odin-platform-cleanup.md), and its rules are gone from this document. See the [closed decision](../user-qa/pending-windows-arm64.md). |
 | Help layout | Kept byte identical, except for the `--provider` usage, although the constraints allow a change; it makes the comparison simple |
 | slap messages | Never shown. Go's texts are kept |
 | Sync without `--provider` | Extension by user decision: `sync.provider`, then the only configured provider, else an error with the choices. Go always fails with `... requires --provider=bws.` The check now follows preflight and authentication, so a locked vault or a wrong password is reported first. This also holds for `sync status --online`, and it changes one case each in T48:49 and T55:161, see [Sync providers](#sync-providers). `--provider=bws` behaves as in Go |
-| Overlapped standard handles on Windows | Go 1.27 supports them. The port calls `ReadFile` and `WriteFile` without `OVERLAPPED`, as `core:os` does. Not tested; it matters only for a parent that passes such a handle |
 | `--provider` usage text | Changed for five leaves, see [Sync providers](#sync-providers) |
+| `peer`, `--to`, `--from`, `--timeout` | Extensions without a Go counterpart. The command gate names them exactly instead of getting new recorded digests |
+| Unknown provider for `push` and `pull` | The text names both providers, as in deviation 20 of sync-run |
+| Archive members | Go's archives held one program. Now each holds the helper and two licence files as well. The name of the archive and of the kinko program stay, so existing download links and scripts that take only that file still work |
+| Helper in every archive | Not a separate download. A second file of another version could not work, and an extra download step would need a trust decision by the user |
+| Zig as C compiler and `rust-lld` as linker for Linux | Both are pinned already. No other cross toolchain is needed |
+| Licence files are generated, not checked in | They follow `Cargo.lock`. A copy in the repository would have about 2 MB and could be outdated |
 | Completing `__complete` itself | `kinko __complete __complete -` lists the flags in another order than Go. Nobody types it, and it needs an extra node |
-| Failure of `GetFullPathNameW` | Always prints `invalid argument`. Go prints the system text. No path from a command line is known to cause it |
 | `test-coverage`, `tidy`, `fmt` | Removed, see tasks |
 | Homebrew output | `.raven/homebrew` instead of `dist/homebrew`, for build and render, because `dist/` stays untouched |
 | Working directory | Go's `$PWD` rule is kept, because path scopes depend on it |
 
 ### Documentation (D10)
+
+#### Active documents
+
+Done for Go, and still the rule:
 
 | File | Change |
 |---|---|
@@ -979,6 +1247,64 @@ Not probed: the provider selection, the scenario mode of the runner and its clea
 | `design-docs/specs/architecture.md`, `notes.md`, `design-bws-sync.md` | Go package names and commands |
 | `AGENTS.md`, `CLAUDE.md`, `impl-plans/README.md` | Active Go instructions |
 | `.agents/skills/release-workflow`, `.agents/skills/impl-plan`, `.agents/agents/*`, `packaging/homebrew/README.md` | Odin build and release commands, new output directories |
+
+#### Several providers
+
+`delivery` edits `README.md`, `command.md` and `packaging/homebrew/README.md`; the serial contract edits `architecture.md`. The user must be able to learn these facts without reading a design:
+
+| Topic | Statement |
+|---|---|
+| Which provider is used | `--provider`, then `sync.provider`, then the only configured one, which is named on stderr. Otherwise an error lists the choices. kinko never prefers one silently |
+| Recommendation | `iroh` for moving secrets between your own devices: no account, no copy on a server, end-to-end encryption. `bws` if devices are not online together, if you need a stored copy or deletions, or if a team already uses it. This is advice in the text, never a default in the program |
+| Effect on users of BWS | After `kinko peer id`, `sync push` and `sync pull` need `--provider`, or once `kinko config set sync.provider bws` |
+| Online | Both devices must be online, with both commands running, until the send ends. A ticket is valid for one send |
+| Limits of `iroh` | Only `push` and `pull`. No status, baseline, resume, retry or deletion. It is not a backup. A value that differs on both sides is a conflict, as in a first `pull` |
+| Relay | By default a public relay of iroh may help to connect. It sees device IDs, network addresses, time and amount, but no content. `kinko config set sync.iroh.relay` takes `none`, `default` or an `https://` address. With `none` a send may fail between different networks |
+| Ticket | Not a secret, because only the allowed device can use it. It shows the device ID and addresses, so do not post it publicly |
+| Restored vaults | A backup contains the device identity and the list of allowed devices. A restore can bring back a revoked device, and a second machine gets the same identity. `kinko config set sync.iroh.v1 ""` discards it |
+| Network statement | `README.md` says that kinko opens no network connections. It becomes: `kinko itself opens no network connections. For sync it starts bws or its helper kinko-iroh, which do.` The rest about `bws` stays |
+| Installation | From a release archive copy `kinko_...` and `kinko-iroh` into the same directory. The second file is needed only for `--provider=iroh` |
+
+`command.md` also gets the group `peer`, the three flags, `KINKO_BWS_*` as variables of `bws` only, and code 16 for the helper. The [iroh design](design-odin-sync-iroh.md) wins for wording about its behaviour.
+
+#### `notes.md` (A6)
+
+[Platform verification in the release notes](notes.md#odin-platform-verification)
+records the independent release and Homebrew builds. The final `--compare`
+covered both executables for all three targets. Packing the same inputs again
+reproduced each archive format byte for byte. The Darwin arm64 archives also
+passed packaged transfers. Linux verification covers compilation and artifacts
+under the 2026-12-29 decision.
+
+#### Review of cleanup and model instructions (A7)
+
+Read against the code and the check files on 2026-12-29. The serial contract step made all corrections of the two tables on the same day. The line numbers are those before them.
+
+**Folder cleanup.** [The command reference](command.md), [architecture](architecture.md)
+and [folder vault design](design-folder-vault.md) describe the behavior checked by
+the [folder regressions](design-odin-folder-archive.md#regression-evidence).
+After a failed registration save, kinko leaves the added `.gitignore` line and
+names the file for manual cleanup (V12). After detach or a failed attach, it
+removes a mountpoint only if this invocation created it, it is empty, and its
+recorded identity can still be verified (V19). Failed detach preserves the mount
+and mountpoint.
+
+**Model commands.** No check file names the backend TLC. The runner checks each `safe` with Veil, and witnesses and mutants with the Rust simulator. Use `python -B scripts/package_checks.py run PACKAGE --only quint`.
+
+| Place | Correction |
+|---|---|
+| `design-odin-bws.md:810` | The command becomes `... run bws --only quint` |
+| `design-odin-sync-plan.md:802` | The command becomes `... run sync-plan --only quint` |
+| `design-odin-session-admin.md:819` | Remove the last sentence, about port 8822 and `raven-quint verify`. The results before it stay, see the last row |
+| `design-odin-session-admin.md:821` | The registered check is `session_ok` with the step `short_step`, run with `... run admin --only quint`. Remove "for TLC only" |
+| `design-odin-vault.md:606` | Remove the note about port 8822. The runner separates the runs |
+| `design-odin-bws.md:732`, `design-odin-sync-plan.md:878`, `design-odin-session-admin.md:819`, `design-odin-vault.md:599` | Results of drafts with TLC. Keep them, and add "with TLC, which the project no longer uses", as `design-odin-sync-run.md:1288` does |
+
+The optional `backend: tlc` with a reason in the [contract](design-odin-migration.md#checks) is a feature of the runner and stays.
+
+**Guard.** `tests/repository_policy.py` gets the expression `raven-quint verify|--backend[ =](tlc|apalache)` for the active documents and all of `design-docs/specs/design-odin-*.md`, except this document, which quotes the expression. Cases: a line with each command is bad; `TLC, which the project no longer uses`, `backend: tlc` and `--backend veil` are good.
+
+#### Guard against Go instructions
 
 Dated review documents and completed plans stay as history. `tests/repository_policy.py` rejects `go build`, `go test`, `go run`, `go install` and `cmd/kinko` in the active files listed above. There are no exceptions: the one legitimate use, an example of a user command, is changed as above.
 
@@ -990,8 +1316,11 @@ Dated review documents and completed plans stay as history. `tests/repository_po
 |---|---|
 | All | `src/app`, `src/fault`; handler convention; `flag_changed`; `tests/fixture`; differential runner with scenario format; build tasks |
 | secrets-shell | Changed markers for `--value` and `--path`, raw `exec` words, the snapshot for child environments |
-| sync-run | Parsed values in its own option structs, per leaf as in the [forwarding table](#sync-and-doctor-c53-c57-g15) |
-| bws, sync-plan, sync-run | `Services.providers`, provider arguments with changed markers, and the rules for `choose_provider` |
+| sync-run | Parsed values in its own option structs, per leaf as in the [forwarding table](#sync-and-doctor-c53-c57-g15), with `given` |
+| bws, sync-plan, sync-run, sync-iroh | `Services.providers` with both rows, provider arguments with changed markers, and the rules for the choice |
+| sync-iroh | The [`peer`](#peer) group and its dispatch. `scripts/build-helper.py` with all calls, `--test` for its check file and the program for `kinko_iroh`. Archives with the helper beside `kinko` or in `libexec`. No option or variable for its path |
+| verification | `Program: PATH`, `--release` and the refusal of unknown arguments as in its contract. Rust in each hosted job that builds the programs. `scripts/check_run.py` in the cache key |
+| Audit | [Evidence per platform](#evidence-per-platform-d02-d03), `--compare` and the statements that [documentation](#documentation-d10) must contain |
 
 ### Needs
 
@@ -1003,9 +1332,18 @@ Dated review documents and completed plans stay as history. `tests/repository_po
 | secrets-shell | Handlers for `set`, `set-key`, `get`, `show`, `delete`, `copy`, `move`, `profile list`, `export`, `import`, `exec`, `path prune-missing`, `direnv export`, `hook`; hook shell normalisation; child status in `Error.code` with Go's text |
 | folder-archive | Folder handlers with codes 11, 12 and 13, keeping existing codes; `backup`, `restore`; fake backend |
 | bws | `bws.DESCRIPTOR` with all seven leaves: `check_args` is the transport selection with kind `Secure_Mutation_Unavailable`, `doctor` the BWS doctor. For `bootstrap` only `--project-id` is read, for `reset` nothing. `src/provider` with `Descriptor`, `Leaf`, `Option` and the choice procedures. Fake `bws` |
-| sync-run | Calls `choose` and `check_foreign_args`, before authentication if `--provider` is given and after it otherwise, and prints the notice. Changes T55:161 |
 | sync-plan | Selector normalisation, path map parsing and validation, conflict policy and resolution types |
-| sync-run | Seven handlers and option structs, retry policy, delete, resume and progress parsers |
+| sync-run | Seven handlers and option structs, retry policy, delete, resume and progress parsers. `Given`, `Descriptor.exchange` and `Descriptor.check_leaf`. The order of the choice, before authentication if `--provider` is given and after it otherwise, and the notice |
+| sync-iroh | `iroh.DESCRIPTOR`, `peer.Host` and the four handlers. The crate with `Cargo.lock`, `rust-toolchain.toml` and the release profile. `process.helper_path`. New: the option `--install DIR` of `tests/iroh_loopback.py`, see [Archives](#archives). The helper writes `hello` before it reads, also with closed stdin, so the native check needs no conversation |
+| platform-cleanup | The removal lands before `registration`, because both edit `src/cli` |
+| `iroh-helper`, writer of `mise.toml` | The task `helper:prepare` with `depends = ["builds:prepare"]` and its dependents, see [Tasks and CI](#tasks-and-ci-d05-d06-d07); `src.exe` leaves `clean` |
+| `platform-cleanup`, writer of `tests/repository_policy.py` | The guard for model commands and the comparison of the two Rust versions, each with a bad and a good case |
+
+### Order and requests to the serial contract
+
+The [contract](design-odin-migration.md#work-packages-of-iteration-2) has the order. The crate and its build scripts need nothing else, so they start at once, beside the platform cleanup. `registration` is one change with the second row of `PROVIDERS`, because help, texts, the gate and T48 change together.
+
+The requests of this area to the serial contract are settled there: the import rows and grants, `peer_commands.odin`, both rows in `PROVIDERS`, Rust only below `helper/`, the corrections of [A6](#notesmd-a6) and [A7](#review-of-cleanup-and-model-instructions-a7), the two references. D02, D03, D05, D06, E09, F25 and X06 stay open in the matrix until their native or hosted run. `release-evidence` closes D11 with the [checks](#checks-of-a-release-build) and the comparison of the final archives and the packaged transfer on Darwin arm64, after the offline proof of `helper-delivery`. It also closes the local part of D06 with the rehearsal of the hosted `mise run test`, without access to the oracle.
 
 ## Usage Examples
 
@@ -1016,6 +1354,14 @@ bin/kinko __complete sync pu
 mise run test:parity
 python3 -B tests/cli_differential.py --seed 7 --cases 1800
 python3 -B tests/differential.py --scenarios tests/scenarios/admin
+
+# Helper and archives
+mise run helper:prepare
+mise exec -- python -B scripts/build-helper.py
+mise exec -- scripts/build-release.sh
+mise run build:homebrew -- darwin-arm64 linux-arm64 linux-x64
+mise run homebrew:formula -- "$(cat VERSION)"
+mise exec -- python -B tests/release_scripts.py --compare .raven/release .raven/homebrew
 ```
 
 ## References
@@ -1025,3 +1371,4 @@ See `design-docs/references/README.md` for external references.
 - [Workflow constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md)
 - [Migration plan](../../impl-plans/active/odin-migration.md)
 - [CLI specification](command.md)
+- [Transfer between devices](design-odin-sync-iroh.md), [execution](design-odin-sync-run.md), [platform cleanup](design-odin-platform-cleanup.md), [check runner](design-odin-verification.md)

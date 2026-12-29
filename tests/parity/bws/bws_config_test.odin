@@ -96,14 +96,10 @@ TestResolveBWSRuntimeConfigUsesDefaultFileWithoutBWSParentVariables :: proc(t: ^
 	c, ce := bws.resolve_config({}, nil, {vars = {fmt.tprintf("HOME=%s", root), "BWS_PROFILE=ignored"}}, a)
 	defer bws.destroy_config(&c, a)
 	defer fault.destroy(&ce)
-	when ODIN_OS == .Windows {
-		testing.expect_value(t, ce.text, "BWS config must be a regular file with mode 0600")
-	} else {
-		testing.expect_value(t, c.config_file, cfg)
-		testing.expect_value(t, c.endpoints.base, "https://default.example")
-		testing.expect_value(t, c.project_id, "   ")
-		testing.expect_value(t, c.organization_id, " org ")
-	}
+	testing.expect_value(t, c.config_file, cfg)
+	testing.expect_value(t, c.endpoints.base, "https://default.example")
+	testing.expect_value(t, c.project_id, "   ")
+	testing.expect_value(t, c.organization_id, " org ")
 }
 
 @(test)

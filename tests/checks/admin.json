@@ -38,6 +38,6 @@
   "scripts": [
     ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/admin", "replay/session_admin", "tests/parity/admin"],
     ["bin/raven", "builds", "run", "--", "python", "-B", "tests/parity/admin/check_regressions.py"],
-    ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/admin", "--reference-only"]
+    {"argv": ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/admin", "--reference-only"], "needs": ["keychain"]}
   ]
 }

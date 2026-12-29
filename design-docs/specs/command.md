@@ -156,6 +156,94 @@ Exit codes:
 - `13`: metadata read/write or other local I/O failure
 - `14`: malformed or safety-invalid metadata
 
+### Sync provider selection
+
+For online sync, `--provider` takes precedence over the encrypted
+`sync.provider` setting. With neither set, kinko uses the sole configured
+provider and names it on stderr. If zero or both are configured, it fails and
+lists the choices.
+
+For new setups between your own devices, choose `iroh` for end-to-end
+encrypted transfers without an account or a server-side copy. Choose `bws`
+when the devices cannot be online together, you need a stored copy or
+deletion propagation, or your team already uses Bitwarden. If you already
+have BWS configured, creating an identity with `kinko peer id` configures
+`iroh` as well. Select `--provider=bws` on push and pull or run
+`kinko config set sync.provider bws` once.
+
+kinko itself opens no network connections. Sync starts `bws` or
+`kinko-iroh` to make the connections. The release archive
+`kinko_<version>_<os>_<arch>.tar.gz` contains a platform-named executable,
+`kinko-iroh`, `THIRD_PARTY_LICENSES`, and `RUST_LIBRARY_LICENSES.html`.
+Copy the two executables into the same directory, keeping the helper's
+name. Homebrew archives contain `bin/kinko`, `libexec/kinko-iroh`,
+`README.md`, and the same license files. Only `iroh` transfers need the
+helper.
+
+### `kinko peer`
+
+Peer commands use the unlocked vault session.
+
+| Command | Effect |
+|---|---|
+| `kinko peer id` | Prints the device's 64-hex-digit public ID and creates an identity if needed. |
+| `kinko peer allow NAME ID` | Allows the named device to receive sends and creates the local identity if needed. Repeating an existing name and ID leaves the list as it was. |
+| `kinko peer list` | Prints each allowed name and ID on one line, in name order. |
+| `kinko peer revoke NAME` | Removes the named device from the allow list. |
+
+Names have 1 to 64 ASCII letters, digits, dots, underscores, or hyphens
+and start with a letter or digit. The device identity and allow list are
+stored in the encrypted vault config. A restore can bring back a peer
+revoked since the backup. A second device restored from the backup has the
+same identity and can receive sends intended for that ID. To discard the
+identity and allow list on that copy, run `kinko config set sync.iroh.v1 ""`.
+Run `kinko peer id` to create a new ID.
+
+### `kinko sync` with iroh
+
+```bash
+kinko sync push --provider=iroh --to NAME [--timeout DURATION] [--dry-run]
+kinko sync pull --provider=iroh --from TICKET [--timeout DURATION] [--dry-run]
+```
+
+Both directions ask for the vault password again. Push selects and previews
+entries, prints a ticket, and waits for the device identified by `NAME` in
+the sender's allow list. The receiver needs its own identity from
+`kinko peer id`. Pull authenticates the sender ID in the ticket, receives
+the batch, then previews and applies it using the receiver's conflict
+policy. Both devices must stay online with their commands running until
+the send ends.
+
+The ticket is valid for one send. It contains public information, including
+the sender's device ID and addresses. Share it privately. Only the allowed
+receiver can use it. A push dry run previews without making a ticket.
+A pull dry run consumes the send and previews without writing to the vault.
+
+`--timeout` accepts durations from `1s` through `1h`. Push defaults to
+`10m` to wait for the receiver. Pull defaults to `1m` to try to reach the
+sender. Start a new push if you need to pull again.
+
+The provider handles additions and updates through push and pull only.
+It has no deletions, baseline, checkpoint, resume, automatic retry, sync
+status, or maintenance commands. A value that differs on both sides is a
+conflict, as in a first BWS pull. An unresolved conflict exits with code 15.
+On pull, `--on-conflict` accepts `fail`, `remote`, and `skip`.
+`--resolve ID=RULE` accepts `remote` and `skip`, and root `--force` selects
+the remote value. These conflict options apply only on pull.
+A transfer is no substitute for a backup.
+
+By default an iroh public relay can help the devices connect. It sees device
+IDs, network addresses, timing, and transfer size. The content is encrypted
+end to end. Set the encrypted `sync.iroh.relay` key with
+`kinko config set sync.iroh.relay VALUE`. Use `none`, `default`, or an
+`https://` relay URL. Custom URLs require an ASCII hostname or IPv4 address.
+kinko rejects IPv6 literals and Punycode hostnames. With `none`, a send may
+fail across networks.
+
+Exit code 16 covers a missing, incompatible, or failing helper, a connection
+timeout or refusal, or a failed transfer. See the
+[iroh design](design-odin-sync-iroh.md#results) for the exact messages.
+
 ### `kinko sync` with BWS
 
 Synchronize selected secret-entry payloads with Bitwarden Secrets Manager.
@@ -175,11 +263,7 @@ kinko sync prune --provider=bws [--machine-id <id> --ack-retired-machine <id>] [
 Behavior:
 - Both directions require vault password re-entry before scope enumeration or
   provider access and acquire the vault mutation lock.
-- For online sync, select the provider with `--provider`, then the encrypted
-  `sync.provider` setting. If both are omitted and exactly one provider is
-  configured, kinko names it on stderr and uses it. `bws` is the shipped provider.
-  Offline `status` and `reset` can read state without opening the provider. The provider/payload
-  contract is extensible, but only `secret-entry/v1` is enabled.
+- Offline `status` and `reset` can read state without opening the provider.
 - `--dry-run` prints the complete value-free action plan without changing the
   vault, encrypted sync state, or BWS.
 - `--force` is the root persistent flag. For sync it preserves the existing
@@ -309,8 +393,10 @@ Behavior:
 - Commented `.gitignore` rules and negated rules do not count as active
   protection for the folder mountpoint.
 - A symlinked `.gitignore` is rejected instead of followed.
-- If encrypted registration persistence fails after `.gitignore` is updated,
-  the previous `.gitignore` state is restored.
+- If saving the encrypted registration fails before replacement, kinko
+  leaves the updated `.gitignore` as it finds it. For an intact append,
+  the error names the file and reports that manual cleanup is needed.
+  A concurrent append or replacement stays intact.
 - The command does not mount the folder.
 - The registration and derived folder secret are bound to the resolved
   profile/path/name. Moving or renaming the project directory requires a future
@@ -347,8 +433,12 @@ Behavior:
 - Serializes the status check and mount transition with a folder-scoped
   lifecycle lock, but does not hold that lock for the full foreground mount
   lifetime.
-- Waits in the foreground after mounting and soft-unmounts when the command
-  exits, including interrupt or terminate.
+- Waits in the foreground after mounting and attempts a soft unmount when the
+  command exits, including interrupt or terminate. A failed detach preserves
+  the mount and mountpoint.
+- After a successful detach or a failed attach, directory cleanup removes
+  only an empty mountpoint that this command created and can still identify.
+  It preserves existing directories, replacements, and newly added content.
 - A later `kinko lock` while this command is running does not force-unmount the
   folder; the running folder command remains responsible for cleanup.
 
@@ -384,7 +474,8 @@ Behavior:
   mount intact so the user can close files and retry `kinko folder lock <name>`.
 - Does not infer ownership of an existing mountpoint directory. Directory
   cleanup is performed by the foreground `folder unlock` owner only when that
-  command created the mountpoint for its own mount lifecycle.
+  command created the mountpoint for its own mount lifecycle, and only if it is
+  empty and still the same directory. Otherwise it stays.
 
 #### `kinko folder remove <name>`
 
@@ -497,6 +588,9 @@ Behavior:
 - Refuses to run if the target kinko data directory already contains vault state; use a different `--kinko-dir` or run `kinko explosion` first.
 - Verifies, before writing anything, that the supplied password unlocks the restored vault (DEK unwrap plus vault/config blob decrypt).
 - The restored vault always starts in the LOCKED state; no session or lock state is restored. Run `kinko unlock` afterward.
+- A restore also brings back the backed-up peer identity and list. This can
+  reinstate revoked peers and duplicate the device identity onto a second
+  machine. See [`kinko peer`](#kinko-peer).
 - `--include-bootstrap` also refuses to overwrite an existing file at the `--config` path.
 - Acquires the mutation lock on the target data directory before writing.
 - Applies strict archive-format validation and rejects anything that does not match exactly what `kinko backup` produces, including hostile or malformed archives, as a policy failure.
@@ -1018,7 +1112,10 @@ Current diagnostics include:
 | `exec` | `--all`, `--env` |
 | `password change` | `--current-stdin`, `--new-stdin`, `--current-fd`, `--new-fd`, `--force-tty` |
 | `migration` | `--yes`/`-y`, `--json` |
-| `sync push`, `sync pull` | `--provider`, `--dry-run`, `--project-id`, selectors/exclusions, `--shared`, `--map-path`, `--on-conflict`, `--resolve`, `--delete`, BWS runtime/transport flags, retry/resume/progress flags, `--json` (`--force` is persistent) |
+| `sync push`, `sync pull` | `--provider`, `--dry-run`, selectors/exclusions, `--shared`, `--map-path`, `--progress`, `--json` |
+| `sync push` with iroh | `--to NAME`, `--timeout DURATION` |
+| `sync pull` with iroh | `--from TICKET`, `--timeout DURATION`, `--on-conflict`, `--resolve` |
+| `sync push`, `sync pull` with BWS | `--project-id`, `--on-conflict`, `--resolve`, `--delete`, BWS runtime/transport flags, retry/resume flags |
 | `sync bootstrap` | push/pull common flags, `--from-machine-id`, `--merge`, `--yes`/`-y` |
 | `sync status` | selectors/exclusions, `--online`, BWS runtime flags, `--json` |
 | `sync reset` | selectors/exclusions, `--checkpoint`, `--baseline`, `--yes`/`-y`, `--json` |
@@ -1029,6 +1126,8 @@ Current diagnostics include:
 
 ### Environment Variables
 
+The `KINKO_BWS_*` variables apply only to the `bws` provider.
+
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `KINKO_PROFILE` | No | `default` | Default profile override |
@@ -1038,6 +1137,7 @@ Current diagnostics include:
 | `KINKO_KEYCHAIN_PREFLIGHT` | No | `required` | Keychain preflight mode override |
 | `KINKO_BWS_ACCESS_TOKEN` | For BWS sync unless stored as a shared secret | - | Token supplied only to the selected isolated provider transport |
 | `KINKO_BWS_PROJECT_ID` | No | encrypted config or sole project | BWS project id override |
+| `KINKO_BWS_ORGANIZATION_ID` | No | encrypted config or BWS config file | BWS organization id override |
 | `KINKO_BWS_BIN` | No | `bws` from `PATH` | BWS executable path or name |
 | `KINKO_BWS_CONFIG_FILE` | No | encrypted config or BWS default | Explicit BWS config file; parent `BWS_CONFIG_FILE` is ignored |
 | `KINKO_BWS_PROFILE` | No | encrypted config or BWS default | Explicit BWS config profile; parent `BWS_PROFILE` is ignored |
@@ -1076,7 +1176,7 @@ Operational notes:
 | 13 | Persistence or I/O failure |
 | 14 | Metadata or KDF validation failure |
 | 15 | Synchronization conflict |
-| 16 | Remote provider failure |
+| 16 | Remote provider, peer helper, or peer transfer failure |
 
 Command handlers return a status through `src/fault`. Unclassified failures
 return `1`. `kinko exec` propagates a non-zero child exit status.
@@ -1100,7 +1200,8 @@ Current command-specific structured mappings:
 | `sync push` / `sync pull` | Local persistence / I/O failure | `13` |
 | `sync push` / `sync pull` | Invalid encrypted metadata or sync state | `14` |
 | `sync push` / `sync pull` | Divergent values or deletion conflict | `15` |
-| `sync push` / `sync pull` | Missing/failing/timed-out provider or invalid JSON | `16` |
+| `sync push` / `sync pull` with BWS | Missing/failing/timed-out provider or invalid JSON | `16` |
+| `sync push` / `sync pull` with iroh | Missing, incompatible, or failing helper, timeout, refused connection, or failed transfer | `16` |
 | `unlock` | Current password authentication failure | `10` |
 | `unlock` | Invalid arguments / timeout policy failure | `11` |
 | `unlock` | Session/keychain persistence / I/O failure | `13` |

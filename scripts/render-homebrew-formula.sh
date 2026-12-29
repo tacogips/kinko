@@ -8,7 +8,7 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/render-homebrew-formula.sh VERSION [output-file]
 
-RELEASE_DIR defaults to .raven/homebrew and holds the four .tar.gz.sha256 files.
+RELEASE_DIR defaults to .raven/homebrew and holds the three .tar.gz.sha256 files.
 Relative release directories are resolved from the repository root.
 The default output is Formula/kinko.rb inside the release directory.
 RELEASE_BASE_URL defaults to https://github.com/tacogips/kinko/releases/download/vVERSION.
@@ -49,7 +49,6 @@ if [[ ! "$release_base_url" =~ ^https?://[0-9A-Za-z._~:/%+@?=,-]+$ ]]; then
 fi
 
 darwin_arm64_sha="$(sha_for_target darwin-arm64)"
-darwin_x64_sha="$(sha_for_target darwin-x64)"
 linux_arm64_sha="$(sha_for_target linux-arm64)"
 linux_x64_sha="$(sha_for_target linux-x64)"
 
@@ -69,12 +68,10 @@ class Kinko < Formula
   end
 
   on_macos do
-    if Hardware::CPU.arm?
+    depends_on arch: :arm64
+    on_arm do
       url "$release_base_url/kinko-$version-darwin-arm64.tar.gz"
       sha256 "$darwin_arm64_sha"
-    else
-      url "$release_base_url/kinko-$version-darwin-x64.tar.gz"
-      sha256 "$darwin_x64_sha"
     end
   end
 
@@ -90,9 +87,12 @@ class Kinko < Formula
 
   def install
     bin.install "bin/kinko"
+    libexec.install "libexec/kinko-iroh"
+    prefix.install "THIRD_PARTY_LICENSES", "RUST_LIBRARY_LICENSES.html"
   end
 
   test do
+    assert_predicate libexec/"kinko-iroh", :executable?
     ENV["KINKO_DATA_DIR"] = (testpath/"data").to_s
     ENV["KINKO_CONFIG"] = (testpath/"bootstrap.toml").to_s
     assert_equal "$version\n", shell_output("#{bin}/kinko --kinko-dir data --config bootstrap.toml version")

@@ -196,7 +196,6 @@ print("linked fake bws")
 """
 
 
-@unittest.skipUnless(os.name == "posix", "fake executable scripts need POSIX")
 class FakeTests(unittest.TestCase):
     def setUp(self):
         build = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="kinko-harness-fakes-"))).resolve()
@@ -608,6 +607,33 @@ class FakeTests(unittest.TestCase):
                      b"load-10\t12\nload-10\t34\n"):
             with self.subTest(data=data), self.assertRaises(runner.Invalid):
                 bench.parse_timings(data, case["go_ns"])
+
+    def test_benchmark_without_go_baseline(self):
+        case = {"name": "odin-only", "program": "bench_fake",
+                "labels": ["load-10", "load-1000"], "no_reference": "fixture has no Go equivalent"}
+        bench.validate_case(case)
+        measured, sizes = bench.benchmark(case, self.programs, quick=True)
+        lines = []
+        bench.report(case, measured, sizes, lines.append)
+        self.assertEqual(set(measured["Odin"].timing), set(case["labels"]))
+        self.assertIn(case["no_reference"], "\n".join(lines))
+        self.assertNotIn("x Go", "\n".join(lines))
+
+    def test_rejects_invalid_benchmark_baselines(self):
+        base = {"name": "odin-only", "program": "bench_fake"}
+        valid = {"labels": ["sample"], "no_reference": "no Go sample"}
+        for fields in ({}, {"labels": ["sample"]}, {"no_reference": "no Go sample"},
+                       dict(valid, go_ns={"sample": 1}), dict(valid, labels=[]),
+                       dict(valid, labels=["sample", "sample"]), dict(valid, labels="sample"),
+                       dict(valid, labels=[123]), dict(valid, labels=[""]),
+                       dict(valid, labels=["bad\tlabel"]), dict(valid, no_reference=""),
+                       dict(valid, no_reference="   "), dict(valid, no_reference=12)):
+            with self.subTest(fields=fields), self.assertRaises(runner.Invalid):
+                bench.validate_case(dict(base, **fields))
+        for field, value in valid.items():
+            with self.subTest(field=field), self.assertRaises(runner.Invalid):
+                bench.validate_case({"name": "command", "run": {"args": ["status"], "exit": 0},
+                                     field: value})
 
     def test_benchmark_timeout_reaches_setup_and_measurement(self):
         case = {"name": "bench-timeout", "timeout": 1800,

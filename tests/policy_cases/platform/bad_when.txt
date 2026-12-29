@@ -1,0 +1,2 @@
+src/app/test.odin
+when ODIN_OS == .Windows {}

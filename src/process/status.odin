@@ -32,18 +32,15 @@ LINUX_SIGNALS := [?]string{
 }
 
 @(private)
-exit_text :: proc(code: int, windows: bool, allocator: mem.Allocator) -> (string, mem.Allocator_Error) {
+exit_text :: proc(code: int, allocator: mem.Allocator) -> (string, mem.Allocator_Error) {
 	if code == 0 do return "", nil
 	buffer: [64]byte
-	if windows && code >= 65536 {
-		return strings.clone(fmt.bprintf(buffer[:], "exit status 0x%x", code), allocator)
-	}
 	return strings.clone(fmt.bprintf(buffer[:], "exit status %d", code), allocator)
 }
 
 @(private)
 unix_status_text :: proc(exit: Exit, allocator: mem.Allocator) -> (string, mem.Allocator_Error) {
-	if exit.signal == 0 do return exit_text(exit.code, false, allocator)
+	if exit.signal == 0 do return exit_text(exit.code, allocator)
 	names := DARWIN_SIGNALS[:] if ODIN_OS == .Darwin else LINUX_SIGNALS[:]
 	buffer: [32]byte
 	name := names[exit.signal] if exit.signal > 0 && exit.signal < len(names) else fmt.bprintf(buffer[:], "signal %d", exit.signal)

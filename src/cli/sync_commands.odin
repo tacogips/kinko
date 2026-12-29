@@ -53,9 +53,11 @@ Sync_Prune :: struct {
 Sync_Pull :: struct {
 	_: slap.Cmd `cmd:"pull" usage:"Pull vault secrets using a remote provider"`,
 	dry_run: bool `usage:"print the sync plan without mutations"`,
+	from: string `usage:"ticket printed by the sending device (iroh)"`,
 	json: bool `usage:"emit JSON output"`,
 	project_id: string `usage:"BWS project id"`,
 	provider: string `usage:"sync provider ({providers}; default: sync.provider or the only configured one)"`,
+	timeout: time.Duration `args:"indistinct" default:"60000000000" usage:"how long to try to reach the sender (iroh)"`,
 	yes: bool `usage:"confirm a plan containing deletion when --delete=confirm"`,
 }
 
@@ -65,6 +67,8 @@ Sync_Push :: struct {
 	json: bool `usage:"emit JSON output"`,
 	project_id: string `usage:"BWS project id"`,
 	provider: string `usage:"sync provider ({providers}; default: sync.provider or the only configured one)"`,
+	timeout: time.Duration `args:"indistinct" default:"600000000000" usage:"how long to wait for the device (iroh)"`,
+	to: string `usage:"allowed device that receives the send (iroh)"`,
 	yes: bool `usage:"confirm a plan containing deletion when --delete=confirm"`,
 }
 

@@ -4,9 +4,7 @@ The expected outputs in go1.27.3.json came from the local Go 1.27.3
 distribution. The probe used strconv.Quote, encoding/base64.StdEncoding,
 encoding/csv.Reader.Read, time.ParseDuration, time.Parse, path.Clean,
 and encoding/json.Unmarshal and Marshal. The json_bytes keys encode the
-input in hex so that invalid UTF-8 can be represented. The Windows cleaning
-table includes wincleantests from src/path/filepath/path_test.go and edge
-cases evaluated with the Windows implementation of internal/filepathlite.
+input in hex so that invalid UTF-8 can be represented.
 The Darwin and Linux error tables are from src/syscall/zerrors_*.
 
 The go1.27.3-spans.json vectors record strings.TrimSpace as hex pairs,

@@ -24,8 +24,8 @@ maintenance_snapshot :: proc(h: ^Host, o: Common, leaf: provider.Leaf, offline: 
 }
 
 @(private)
-maintenance_provider :: proc(h: ^Host, o: Common, s: ^Snapshot, d: ^provider.Descriptor) -> (provider.Provider, fault.Error) {
-	p, err := open_provider(h, o, s, d, .Maintain)
+maintenance_provider :: proc(h: ^Host, o: Common, s: ^Snapshot, d: ^provider.Descriptor, leaf: provider.Leaf) -> (provider.Provider, fault.Error) {
+	p, err := open_provider(h, o, s, d, .Maintain, leaf)
 	if err.kind != .None do return p, err
 	if d.state_key == "" do return p, open_state(s, d, p.state_key)
 	return p, {}
@@ -59,7 +59,7 @@ sync_status :: proc(h: ^Host, o: Status_Options) -> fault.Error {
 	batch: provider.Batch
 	defer provider.destroy_batch(&batch)
 	if o.online {
-		p, err = maintenance_provider(h, o.common, &s, d)
+		p, err = maintenance_provider(h, o.common, &s, d, .Status)
 		if err.kind != .None do return err
 		c.boundary = p.boundary
 		problem: provider.Fault

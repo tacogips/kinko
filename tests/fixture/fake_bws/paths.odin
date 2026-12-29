@@ -27,28 +27,10 @@ fake_bws_paths :: proc(dir: string, allocator: mem.Allocator, remote_payload := 
 	for name, i in names {
 		path, ae := storage.join_path(dir, name, allocator)
 		if ae != nil do return {}, fault.out_of_memory()
-		when ODIN_OS == .Windows {
-			if i < 8 {
-				defer delete(path, allocator)
-				full, fe := strings.concatenate({path, ".exe"}, allocator)
-				if fe != nil do return {}, fault.out_of_memory()
-				fields[i]^ = full
-			} else {
-				fields[i]^ = path
-			}
-		} else {
-			fields[i]^ = path
-		}
+		fields[i]^ = path
 	}
-	for field, i in fields[:8] {
-		e: os.Error
-		when ODIN_OS == .Windows {
-			e = os.copy_file(field^, binary) if i == 0 else os.link(paths.success, field^)
-		} else {
-			_ = i
-			e = os.symlink(binary, field^)
-		}
-		if e != nil do return {}, fault.fixed(1, "could not create fake BWS executable alias")
+	for field in fields[:8] {
+		if os.symlink(binary, field^) != nil do return {}, fault.fixed(1, "could not create fake BWS executable alias")
 	}
 	e := storage.write_private(nil, paths.remote_data, transmute([]byte)remote_payload, allocator)
 	if e.kind != .None do return {}, e

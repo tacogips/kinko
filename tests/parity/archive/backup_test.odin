@@ -268,7 +268,6 @@ TestRunBackup_RejectsDestinationSymlinkIntoDataDir :: proc(t: ^testing.T) {
 	prepare(t, &f)
 	defer finish(&f)
 	if os.symlink(f.data, f.out) != nil {
-		when ODIN_OS == .Windows do return
 		testing.expect(t, false, "could not plant directory symlink")
 		return
 	}
@@ -297,7 +296,6 @@ TestCollectBackupSourceFiles_RejectsSymlinkInDataDir :: proc(t: ^testing.T) {
 	link := join(t, f.data, "symlink")
 	defer delete(link, A())
 	if os.symlink(f.config, link) != nil {
-		when ODIN_OS == .Windows do return
 		testing.expect(t, false, "could not plant source symlink")
 		return
 	}
@@ -312,7 +310,6 @@ TestCollectBackupSourceFiles_RejectsBootstrapSymlink :: proc(t: ^testing.T) {
 	prepare(t, &f)
 	defer finish(&f)
 	if os.symlink(f.config, f.out) != nil {
-		when ODIN_OS == .Windows do return
 		testing.expect(t, false, "could not plant bootstrap symlink")
 		return
 	}

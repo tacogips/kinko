@@ -1,6 +1,7 @@
 #+vet explicit-allocators
 package secrets
 
+import "core:mem"
 import "core:strings"
 
 import "../app"
@@ -48,10 +49,9 @@ copy :: proc(h: ^Host, o: Copy_Options) -> fault.Error {
 		if !gostd.is_abs_path(path) && h.rt.env.cwd_err != "" {
 			return fault.wrap(fault.fail(1, h.rt.env.cwd_err, allocator = allocator), "resolve --from-path", allocator)
 		}
-		absolute_err: gostd.Abs_Error
+		absolute_err: mem.Allocator_Error
 		from_path, absolute_err = gostd.abs_path(h.rt.env.cwd, path, allocator)
-		if absolute_err == .Out_Of_Memory do return fault.out_of_memory()
-		if absolute_err != .None do return fault.fixed(1, "resolve --from-path: invalid argument", .Invalid)
+		if absolute_err != nil do return fault.out_of_memory()
 	} else if o.from_path != "" {
 		return fault.fixed(1, "copy --from-path is only valid with local-to-local", .Invalid)
 	}

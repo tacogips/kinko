@@ -15,17 +15,6 @@
       "-B",
       "tests/policy_cases/dev_tasks.py"
     ],
-    [
-      "odin",
-      "check",
-      "src",
-      "-vet",
-      "-ignore-unknown-attributes",
-      "-target:darwin_amd64"
-    ],
-    [
-      "bash",
-      "scripts/dev-e2e.sh"
-    ]
+    {"argv": ["bash", "scripts/dev-e2e.sh"], "needs": ["keychain"]}
   ]
 }

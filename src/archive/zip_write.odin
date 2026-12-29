@@ -100,11 +100,6 @@ write_zip :: proc(sys: ^storage.System, file: ^storage.File, password: string, e
 		cd := central[cursor:cursor + CENTRAL_SIZE]
 		name := central[cursor + CENTRAL_SIZE:cursor + CENTRAL_SIZE + len(entry.name)]
 		copy(name, entry.name)
-		when ODIN_OS == .Windows {
-			for &b in name {
-				if b == '\\' do b = '/'
-			}
-		}
 		err := write_zip_entry(sys, file, password, entry, cd, name, u32(position), buf[:], a)
 		if err.kind != .None do return err
 		cursor += CENTRAL_SIZE + len(name)

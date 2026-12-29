@@ -1,0 +1,11 @@
+{
+  "id": "peer-cli",
+  "check": ["tests/parity/peer-cli"],
+  "programs": [{"name": "peer_cli_seed", "package": "tests/parity/peer-cli"}],
+  "uses": ["kinko", "kinko_iroh", "fake_bws"],
+  "scripts": [
+    {"argv": ["python", "-B", "tests/parity/peer-cli/test_revoke_retry.py"]},
+    {"argv": ["python", "-B", "tests/iroh_loopback.py"], "needs": ["keychain"], "slots": 4},
+    {"argv": ["python", "-B", "tests/parity/peer-cli/test_oracle.py"], "needs": ["keychain"]}
+  ]
+}

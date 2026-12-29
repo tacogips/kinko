@@ -28,16 +28,19 @@ timeout test still uses `tests/_port_base_common.py`.
 
 | Matrix row | Verification | Result |
 | --- | --- | --- |
-| D02 | macOS arm64 native execution | Both packaged executables reported `0.1.11`. The live compatibility scenarios, private terminal and descriptor checks, and archive filesystem tests passed. |
-| D02 | macOS amd64 execution | The build host has no amd64 execution support. |
-| D02 | macOS arm64 and amd64 type checking | The CLI and the foundation, input, subprocess, vault, session, archive, and folder parity packages passed compiler vet for both targets. |
-| D03 | Linux amd64 and arm64 native execution | No Linux runtime was available on the build host. Secret Service, password and descriptor behavior, locking and replacement, and archive filesystem checks still need native verification. |
-| D03 | Linux amd64 and arm64 type checking | The same packages passed compiler vet for both targets. The packaged CLI binaries also cross-linked as static musl executables. |
+| D02 | macOS arm64 native execution | The CLI in each archive layout reported `0.1.11` and each helper sent the expected protocol greeting. The native peer gate, development smoke test, and packaged loopback transfers passed, including 100 revoke race rounds per layout. Live compatibility, private terminal, descriptor, and archive filesystem checks also passed. |
+| D02 | macOS amd64 execution | Excluded by the 2026-12-29 platform decision. |
+| D02 | macOS arm64 type checking | Compiler vet passed for the registered packages. |
+| D03 | Linux amd64 and arm64 native execution | Excluded by the 2026-12-29 platform decision. |
+| D03 | Linux amd64 and arm64 type checking | Compiler vet passed for both targets. The packaged CLI and helper passed the static musl linkage and architecture checks on both targets. |
 
-The packer reproduced both archive formats byte for byte using the same
-inputs. The two independent macOS builds produced identical executable bytes.
-The independent Linux builds differed in `.debug_line` and `.strtab`, which
-include staging paths and generated local symbols.
+The release and Homebrew scripts staged the final sources independently.
+For each of the three targets, `--compare` found byte-identical `kinko`
+and `kinko-iroh` executables and matching license files across layouts.
+The verifiers checked archive members, permissions, architectures, linkage,
+and checksums. The packer regression reproduced both archive formats byte
+for byte from the same inputs. The project verifies Linux by compiler and
+artifact checks and runs both packaged layouts on macOS arm64.
 
 ---
 

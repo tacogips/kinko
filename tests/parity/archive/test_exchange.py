@@ -154,6 +154,7 @@ def compare_corpus(root, odin):
         assert len(outcomes) == vector["distinct"]
         assert outcome_digest(outcomes[i] for i in range(len(distinct))) == vector["sha256"]
         omitted_live(len(distinct), "malformed archive comparisons")
+    print("[effective]", json.dumps(dict(reads=len(order), distinct=len(distinct))))
     print(f"Matched {len(order)} reads against {len(distinct)} distinct Go oracle outcomes"
           + (" in the checked-in vector" if vectors else ""))
 

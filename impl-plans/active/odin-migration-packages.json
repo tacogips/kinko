@@ -714,6 +714,586 @@
         "mise run bench"
       ],
       "status": "accepted"
+    },
+    {
+      "id": "platform-cleanup",
+      "title": "Removal of the Windows code, policy rules and import table",
+      "depends_on": [],
+      "write_paths": [
+        "src/admin",
+        "src/app",
+        "src/archive",
+        "src/bws",
+        "src/cli",
+        "src/folder",
+        "src/gostd",
+        "src/input",
+        "src/process",
+        "src/secrets",
+        "src/session",
+        "src/shell",
+        "src/storage",
+        "src/sync",
+        "replay/vault_replace/main.odin",
+        "replay/session_admin/main.odin",
+        "tests/_port_base_common.py",
+        "tests/test_harness_timeout.py",
+        "tests/release_scripts.py",
+        "tests/repository_policy.py",
+        "tests/policy_cases",
+        "tests/import_rules.json",
+        "tests/bench/sync-plan",
+        "tests/child_helper",
+        "tests/errno_vectors",
+        "tests/fake_bws",
+        "tests/fixture/fake_bws",
+        "tests/fixture/fixture.odin",
+        "tests/parity/admin",
+        "tests/parity/archive/backup_posix_test.odin",
+        "tests/parity/archive/backup_test.odin",
+        "tests/parity/archive/helpers.odin",
+        "tests/parity/archive/restore_e2e_test.odin",
+        "tests/parity/archive/restore_manifest_test.odin",
+        "tests/parity/archive/restore_staging_security_test.odin",
+        "tests/parity/archive/test_commit_mutants.py",
+        "tests/parity/bws",
+        "tests/parity/cli-parser",
+        "tests/parity/folder",
+        "tests/parity/foundation",
+        "tests/parity/input",
+        "tests/parity/process",
+        "tests/parity/secrets-shell",
+        "tests/parity/session",
+        "tests/parity/sync-plan",
+        "tests/parity/sync-run",
+        "tests/parity/vault/data_test.odin",
+        "tests/parity/vault/deviations_test.odin",
+        "tests/parity/vault/storage_test.odin",
+        "tests/parity/vault/vault_test.odin",
+        "tests/parity/vault/vectors_test.odin",
+        "tests/vectors/foundation",
+        "tests/vectors/input",
+        "tests/vectors/session"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-platform-cleanup.md",
+        "design-docs/specs/design-odin-verification.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-vault.md",
+        "design-docs/specs/design-odin-session-admin.md"
+      ],
+      "brief": "Finding A2 and rows X22, X02, E02, E03, F02, F12, F13, X15, G34. Remove the application code that only Windows needs, as the design `platform-cleanup` lists it file by file: \"Files to delete\", \"Edits in `src`\", \"Edits in `replay`\", \"Edits in `tests` and `scripts`\". Behaviour on macOS and Linux does not change. Keep what the table \"What stays\" names. Do not touch `slap/`, `vendor/raven`, `dist/` or historical records.\n\nNot yours: `scripts/package_checks.py`, `scripts/bench.py`, `tests/oracle.py`, `tests/test_oracle.py`, `tests/differential.py`, `tests/test_differential.py`, `tests/cli_differential.py`, `tests/test_package_checks.py`, all of `tests/checks` and `tests/scenarios` (`check-runner` makes the edits there), `mise.toml` (`iroh-helper`), `src/vault/crypto.odin`, `src/vault/sealed.odin` and `tests/parity/vault/sealed_test.odin` (`sealed-value`).\n\nEverybody imports what you change. Do all edits in a private copy below `$TMPDIR`, with a script that demands each replaced text exactly once, check the copy, then bring the files into the checkout in one step. First read again what a sibling may have changed.\n\n1. The removal, with the new signatures of `gostd` paths, `merge_env`, `child_env`, `ERRNO_TEXT_MIN` and `app.Input` of the contract. Regression N6. Rename the tests of the retired deviations D2 and D9 as designed and keep their POSIX assertions. Run every test named under \"X02, vault\".\n2. `tests/import_rules.json`: the rows and names of the contract for `src/sync/run/one_shot`, `src/iroh`, `src/iroh/kernel`, `src/iroh/peers` and `src/peer`; `src/sync/run/one_shot` in the row of `src/sync/run`; `src/peer` in the row of `src/cli`; `src/iroh` in the grant of `src/cli/providers.odin`. The directories do not exist yet, which the check allows.\n3. `tests/repository_policy.py` with a bad and a good case for each rule in `tests/policy_cases`: `platform_findings`; Rust and Cargo files only below `helper/kinko-iroh` and the 1,000-line limit for `.rs`; `cargo_findings` with `tomllib`; the vendor term `iroh` below `src/sync`; the guard for TLC and Apalache commands; equal Rust versions in `mise.toml` and `helper/kinko-iroh/rust-toolchain.toml`, passing while one of them is missing. You are the only writer of these rules, for four areas.\n\nEvidence: strict `odin check` of `src` for the four targets, a test build of every parity package (`odin check` does not see `#+test` files), all changed suites with their sanitizers, both vault replays with mutants and the complete coverage row `unsynced`, the proofs of the changed packages, the oracle scripts, the empty result of the guard over the tree, the comparison of start-up time and size before and after. Record which of the listed files needed no edit.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-platform-cleanup\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-platform-cleanup\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. Native runs on macOS amd64 and Linux (D02, D03) and the hosted CI (D06) are deferred by the user and no condition for acceptance.",
+      "checks": [
+        "python -B scripts/package_checks.py run foundation",
+        "python -B scripts/package_checks.py run vault",
+        "python -B scripts/package_checks.py run process",
+        "python -B scripts/package_checks.py run input",
+        "python -B scripts/package_checks.py run session",
+        "python -B scripts/package_checks.py run admin",
+        "python -B scripts/package_checks.py run secrets-shell",
+        "python -B scripts/package_checks.py run shell-codec",
+        "python -B scripts/package_checks.py run folder",
+        "python -B scripts/package_checks.py run archive",
+        "python -B scripts/package_checks.py run bws",
+        "python -B scripts/package_checks.py run sync-plan",
+        "python -B scripts/package_checks.py run sync-run",
+        "python -B scripts/package_checks.py run cli-parser",
+        "python -B scripts/package_checks.py run cli",
+        "python -B scripts/package_checks.py run delivery --only check",
+        "python -B tests/repository_policy.py",
+        "python -B tests/release_scripts.py",
+        "mise run verify:packages",
+        "mise run verify:safety"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "check-runner",
+      "title": "Check scheduler, reuse, shards and comparable reports",
+      "depends_on": [],
+      "write_paths": [
+        "scripts/check_run.py",
+        "scripts/package_checks.py",
+        "scripts/bench.py",
+        "tests/test_package_checks.py",
+        "tests/oracle.py",
+        "tests/test_oracle.py",
+        "tests/differential.py",
+        "tests/test_differential.py",
+        "tests/cli_differential.py",
+        "tests/parity/cli/differential_gate.py",
+        "tests/parity/archive/test_exchange.py",
+        "tests/scenarios/archive/round-trip.json",
+        "tests/scenarios/harness/backup-with-stray-file.json",
+        "tests/checks/acceptance.json",
+        "tests/checks/admin.json",
+        "tests/checks/archive.json",
+        "tests/checks/bws.json",
+        "tests/checks/cli-parser.json",
+        "tests/checks/cli.json",
+        "tests/checks/delivery.json",
+        "tests/checks/folder.json",
+        "tests/checks/foundation.json",
+        "tests/checks/harness.json",
+        "tests/checks/input.json",
+        "tests/checks/process.json",
+        "tests/checks/secrets-shell.json",
+        "tests/checks/session.json",
+        "tests/checks/shell-codec.json",
+        "tests/checks/sync-plan.json",
+        "tests/checks/sync-run.json",
+        "tests/checks/vault.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-verification.md",
+        "design-docs/specs/design-odin-platform-cleanup.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Finding A3 and row X16. Implement the design `verification`: the scheduler in `scripts/check_run.py`, jobs with phases and groups, admission of slots, heavy places and named resources as a whole, the quiet phase for `machine`, reuse of builds, six replay shards for every number of workers, shards of `differential_gate.py`, four named compiler targets, the timing report, the tree digest, `[effective]` records, `KINKO_CHECK_REPORT` and `compare`. Write all rows of \"Runner self-tests\". Never leave out, weaken or shorten a check: seeds, bounds, traces, mutants, sanitizers, durable flushes and expected results stay.\n\nNew fields for later packages, exactly as designed: script objects with `argv`, `needs`, `heavy`, `slots`, `shards`; `needs` for tests; `programs` entries with `build`. Convert the existing check files by the table \"Registrations\" and set `uses` of `cli` to `[\"fake_bws\", \"child_helper\", \"cli_parse\"]`. In `scripts/bench.py` add `labels` with `no_reference` for in-process cases that have no Go value, with one test for each wrong form.\n\nYou also make the edits of the `platform-cleanup` design in your files: its bullets for `tests/oracle.py`, `tests/test_oracle.py`, `tests/differential.py`, `tests/test_differential.py`, `tests/test_package_checks.py`, `tests/cli_differential.py`, `scripts/bench.py`, `scripts/package_checks.py` and the two scenario files.\n\nThree siblings use the runner while you change it. Develop in a private copy below `$TMPDIR`, run the self-tests and focused runs there, and put all files in place in one step when they pass. Check files without the new fields must stay valid.\n\nThe acceptance measurement on the final tree (one against six workers, `compare`, at most 900 seconds) belongs to `integrate`. You show here: all self-tests; `compare` of two focused runs of `folder` and `cli` with one and six workers; the deadlock probe that fails before the change; and one full run with six workers and its report if no sibling uses the machine, otherwise say that it was not run. If the forecast does not hold, take the next steps of \"Expected result\" in their order.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-check-runner\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-check-runner\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. Native runs on macOS amd64 and Linux (D02, D03) and the hosted CI (D06) are deferred by the user and no condition for acceptance.",
+      "checks": [
+        "python -B tests/test_package_checks.py",
+        "python -B tests/test_oracle.py",
+        "python -B tests/test_differential.py",
+        "python -B scripts/package_checks.py run harness",
+        "python -B scripts/package_checks.py run folder",
+        "python -B scripts/package_checks.py run cli",
+        "python -B scripts/package_checks.py run bws"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "iroh-helper",
+      "title": "Rust helper program kinko-iroh and its build scripts",
+      "depends_on": [],
+      "write_paths": [
+        "helper",
+        "scripts/build-helper.py",
+        "scripts/helper_notices.py",
+        "tests/test_build_helper.py",
+        "tests/test_helper_notices.py",
+        "tests/checks/iroh-helper.json",
+        "mise.toml"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-verification.md"
+      ],
+      "brief": "Part of finding A1 and of row D11, which `release-evidence` closes. Write the crate `helper/kinko-iroh` as the section \"Helper\" of the design `sync-iroh` says: pinned `iroh = \"=1.7.0\"` with `tls-ring`, committed `Cargo.lock` and `rust-toolchain.toml`, `forbid(unsafe_code)`, the frames, one question at a time, at most eight incoming connections, the behaviour after `accept`, the lifetime. The helper decides nothing, writes no file and no log, and sends `hello` before it reads. All tests under \"Helper\" there, on loopback only, never with a public relay or discovery.\n\nWrite `scripts/build-helper.py` (dev, `--release`, `--target`, `--fetch`, `--test`, `--notices`) and `scripts/helper_notices.py` as \"Helper program (D11)\" of `cli-delivery` says, with the tests named there. No other file may call cargo. Exactly one line `Program: PATH`, unknown arguments exit 2, `--release` as last argument.\n\n`mise.toml`: `[tools.rust]` with 1.99.1 and the four targets, the task `helper:prepare` as a dependency of `test`, `verify`, `verify:safety` and `test:parity`, not of `bench`, and `src.exe` leaves the task `clean`. Change nothing else there. Do this last, after the scripts pass, because the siblings use the file.\n\nToolchain. On this machine the mise entry for Rust 1.99.1 is a dead link, and the user's toolchain lacks three targets. Do not repair, install or change either. Install a private one: with `RUSTUP_HOME` and `CARGO_HOME` set to `rust/rustup` and `rust/cargo` below the resolved `.raven`, run the existing `rustup` for `toolchain install 1.99.1 --profile minimal --no-self-update` with the four targets, and put `rust/rustup/toolchains/1.99.1-HOST/bin` first in `PATH` for `build-helper.py`. Unset both variables for every other command. Later packages use the same place. Cargo may load only the locked crates.\n\n`tests/checks/iroh-helper.json` has only `id` and `scripts` in the array form, so that the present runner reads it: both Python tests and `scripts/build-helper.py --test`. `helper-delivery` adds the program entry later.\n\nShow: a dev build, a release build with its checks, a `--target` build for each of the four targets, the notices twice with equal bytes, and an offline build after `--fetch`.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-iroh-helper\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-iroh-helper\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. Native runs on macOS amd64 and Linux (D02, D03) and the hosted CI (D06) are deferred by the user and no condition for acceptance.",
+      "checks": [
+        "python -B tests/test_build_helper.py",
+        "python -B tests/test_helper_notices.py",
+        "python -B scripts/build-helper.py --fetch",
+        "python -B scripts/build-helper.py --test",
+        "python -B scripts/build-helper.py --release",
+        "python -B scripts/package_checks.py run iroh-helper"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "sealed-value",
+      "title": "Config values sealed with the data key",
+      "depends_on": [],
+      "write_paths": [
+        "src/vault/sealed.odin",
+        "src/vault/crypto.odin",
+        "tests/parity/vault/sealed_test.odin"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-vault.md"
+      ],
+      "brief": "Part of row F36. Write `vault.seal_value`, `vault.open_value` and the private `open_bound` with the signatures of the contract and the rules of \"Sealed config value\" in the design `sync-iroh`. `open_blob` becomes a call of `open_bound` with `need_aad = false` and keeps every result and text, also for old blobs without `aad_b64`.\n\nTests in `sealed_test.odin`, the row \"sealed value\" of that design: round trip; the same state sealed with empty additional data, without `aad_b64`, with the data of another key, with one changed byte: always `Decrypt_Failed` and an empty `out`; `open_blob` still opens the first two; a failing allocator at each allocation; `fixture.wiping_allocator` with the plaintext, the raw key and its Base64 text as needles, for success and each failure.\n\n`platform-cleanup` edits other test files in `tests/parity/vault` at the same time. Prepare your files in a private copy of that package and put them in place at once. If the package does not compile because of the sibling, test in your copy and repeat the run later.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-sealed-value\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-sealed-value\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. Native runs on macOS amd64 and Linux (D02, D03) and the hosted CI (D06) are deferred by the user and no condition for acceptance.",
+      "checks": [
+        "python -B scripts/package_checks.py run vault --only check",
+        "python -B scripts/package_checks.py run vault --only tests",
+        "python -B scripts/package_checks.py run vault --only scripts"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "child-conversation",
+      "title": "Conversation with a child process, helper lookup and deviation regressions",
+      "depends_on": [
+        "platform-cleanup",
+        "check-runner"
+      ],
+      "write_paths": [
+        "src/process",
+        "src/session/store_linux.odin",
+        "src/session/dbus",
+        "tests/parity/process",
+        "tests/child_helper",
+        "tests/parity/session",
+        "tests/parity/admin",
+        "src/admin/password_change.odin",
+        "tests/parity/secrets-shell",
+        "src/secrets",
+        "src/shell",
+        "tests/checks/process.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-platform-cleanup.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-bws.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-secrets-shell.md"
+      ],
+      "brief": "Rows X13, X03, X04, F11 and G43. Write `src/process/piped_unix.odin` with `Piped` and its procedures, the change of `spawn_unix.odin`, and `src/process/helper_path.odin`, with the signatures of the contract. The rules are in \"Conversation with a child\" of the design `platform-cleanup` and \"Finding the helper\" of `sync-iroh`. The kernel `src/process/kernel` stays as it is and decides the kill. `run_captured_unix` does not change. Counts without an error matter: a read of 0 is `Closed`, a write of 0 is `Io`.\n\nMove the parser of a bus address to `src/session/dbus/address.odin` as `dbus.parse_address`. It zeroes its buffer itself.\n\nRegressions N1 to N5 of the design, and `tests/parity/process/helper_path_test.odin`: helper beside the program, in `libexec`, in both, a directory, not executable, absent, and present only in `PATH` or the working directory. If one of N1 to N4 shows a defect in the handler, fix the handler. Then check each deviation in the tables \"X03\" and \"X04\" against its named test on the final source and report test name and result per row.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-child-conversation\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-child-conversation\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.",
+      "checks": [
+        "python -B scripts/package_checks.py run process",
+        "python -B scripts/package_checks.py run session",
+        "python -B scripts/package_checks.py run admin",
+        "python -B scripts/package_checks.py run secrets-shell",
+        "python -B scripts/package_checks.py run shell-codec",
+        "python -B scripts/package_checks.py run bws",
+        "python -B scripts/package_checks.py run foundation --only check --only imports"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "backup-read",
+      "title": "Backup sources read once into a buffer of exact size",
+      "depends_on": [
+        "platform-cleanup",
+        "check-runner"
+      ],
+      "write_paths": [
+        "src/storage",
+        "src/archive",
+        "tests/parity/archive",
+        "tests/bench/archive",
+        "tests/bench/archive.json",
+        "tests/checks/archive.json",
+        "tests/scenarios/archive",
+        "tests/vectors/archive"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-verification.md",
+        "design-docs/specs/design-odin-vault.md"
+      ],
+      "brief": "Finding A4 and rows X19, X09 and F23. Write `storage.open_regular`, `storage.file_read_sized`, `Read_End` and `READ_CHUNK` as in \"Sized read\" of the design `folder-archive`, and `read_source` of `src/archive/backup.odin` as in \"Reading a source\". Below `src/storage` touch only `tree.odin`, `sys_posix.odin` and the declaration of the new open mode; no existing procedure changes its results. Remove the arena and the second copy of the old reader.\n\nTests: `sized_read_test.odin`, the source changes of V20, the exact memory test with 8 MiB, and `test_read_mutants.py` with its five mutants, all as in \"Additional tests\"; register the script in `archive.json` without a resource. Then check every deviation in the row X09 of \"Regression evidence\" against its named test. Archives keep their format and stay interchangeable with Go in both directions.\n\nAcceptance of A4: `mise run bench -- --cases tests/bench/archive.json` with release builds, alone on the machine, one warm-up and 20 alternating samples. The large backup needs at most the peak memory of Go, and every case at most 1.2 times its time without the key derivation. If other packages load the machine, report the memory values, which do not depend on load, and leave the times to `release-evidence`.\n\n`src/storage` is registered in `vault.json`, not in `archive.json`. Therefore `run vault --only check --only imports --only tests` is one of your checks: it has the strict vet on all targets and the import check. `.agents/odin-safety/check.py --strict src/storage` reports two old places in `tree.odin` today, the `make` without a capacity in `list_dir` and in `read_contents`. They allocate nothing at that point. Give each a `// safety:` comment that says so, or check the error; after that the command must exit 0. `tests/differential.py` and the benchmark compile all of `src`, which three siblings edit.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-backup-read\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-backup-read\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.",
+      "checks": [
+        "python -B scripts/package_checks.py run archive",
+        "python -B scripts/package_checks.py run vault --only check --only imports --only tests",
+        "python -B .agents/odin-safety/check.py --strict src/storage",
+        "python -B tests/differential.py --scenarios tests/scenarios/archive",
+        "mise run bench -- --cases tests/bench/archive.json"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "folder-records",
+      "title": "Exact folder record errors and folder evidence",
+      "depends_on": [
+        "platform-cleanup",
+        "check-runner"
+      ],
+      "write_paths": [
+        "src/folder",
+        "tests/parity/folder",
+        "tests/vectors/folder",
+        "tests/scenarios/folder",
+        "tests/fixture/folders",
+        "tests/hdiutil",
+        "tests/checks/folder.json",
+        "replay/folder_lifecycle"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-platform-cleanup.md",
+        "design-docs/specs/design-odin-verification.md"
+      ],
+      "brief": "Finding A5 and rows C49, F15, G27, F18, G23, G24, G26, T18, T18:11 and X05. The decoder of `folders.v1` reports Go's text byte for byte, as in \"Decoding errors\" of the design `folder-archive`: the array key and the field as the document spells them, the element index, no field prefix for an element that is no object, and Go's `parsing time` texts.\n\nTests: `tests/vectors/folder/decode-errors.tsv`, written from Go's results by the oracle (for example `config set folders.v1 DOCUMENT`, then `folder status`), with at least the documents listed under \"Additional tests\"; replace the substring checks in `records_test.odin` by exact comparisons; the scenario `malformed-records.json` in all four role combinations without a `differs` entry, with the resource `keychain` and without `disk-image`.\n\nFolder cleanup: the two new regressions `close_after_failed_detach_keeps_mountpoint` and `mountpoint_without_identity_is_kept`. Then check each statement of \"Regression evidence\" against its named test and report the result per row. Images only in temporary directories, always detached. F18 and G23 on macOS amd64 and G24, G26 and T18 on Linux keep a native remainder under D02 and D03; record it, do not skip a local check for it.\n\n`run folder` runs `tests/hdiutil/check.py` with the program it needs. The script cannot run alone, because only the runner sets `KINKO_TEST_HDIUTIL_TEST`. `tests/differential.py` compiles all of `src`, which three siblings edit.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-folder-records\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-folder-records\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.",
+      "checks": [
+        "python -B scripts/package_checks.py run folder",
+        "python -B tests/differential.py --scenarios tests/scenarios/folder"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "one-shot-sync",
+      "title": "Provider-neutral one-shot transfers",
+      "depends_on": [
+        "platform-cleanup",
+        "check-runner",
+        "sealed-value"
+      ],
+      "write_paths": [
+        "src/provider",
+        "src/sync/run",
+        "tests/fixture/sync_engine",
+        "tests/parity/sync-run",
+        "specs/sync_send.qnt",
+        "specs/sync_receive.qnt",
+        "specs/extracted/sync_one_shot.qnt",
+        "proofs/SyncOneShot.lean",
+        "proofs/extracted/SyncOneShot.lean",
+        "replay/sync_send",
+        "replay/sync_receive",
+        "tests/regression/sync_run",
+        "tests/vectors/sync-run",
+        "tests/bench/sync-run",
+        "tests/bench/sync-run.json",
+        "tests/checks/sync-run.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-sync-plan.md",
+        "design-docs/specs/design-odin-bws.md",
+        "design-docs/specs/design-odin-verification.md"
+      ],
+      "brief": "The engine part of row X21, which `peer-cli` closes with two real descriptors. Write `src/provider/exchange.odin`, the new fields of `Provider`, `Descriptor` and `Settings`, `Direction_Options.given`, the kernel `src/sync/run/one_shot`, and `batch.odin`, `batch_send.odin` and `batch_receive.odin`, as in \"One-shot transfers (X21)\" of the design `sync-run`. Signatures: contract. Do this interface first and keep it compiling, because `iroh-formats` builds against `src/provider`.\n\nThe points that must not be lost: the mutation lock is free while waiting and held from `commit` until the first content (`done`); `commit` asks `approve` before it compares `Plan.digest`; a second `commit` gets `Failed`, also before `done`; the kernel `settle` decides what the user is told; nothing that borrows from the closed snapshot is used afterwards; `choose` runs `check_leaf` and the refused options before the notice; no deletion, baseline, checkpoint, state write or repetition. The path of store providers does not change: calls, texts, codes and files of `--provider=bws` stay equal.\n\nWith it: the fake provider `tests/fixture/sync_engine/exchange.odin`; every row of \"One-shot tests\" in `batch_send_test.odin` and `batch_receive_test.odin`; both models with invariants, witnesses and mutants; the theorems of \"One-shot theorems\" with mutants; both replay adapters with 400 traces of 40 steps and complete coverage, and the eight mutants of production code. The adapters were never run before, so report what had to change. The program `bench_sync_run` with the three measurements of \"Benchmarks\" as cases with `labels` and `no_reference`.\n\n`src/sync` and `src/sync/run` must not contain the word `iroh`. `Offer` stays private: export no constructor for it. `replay/iroh_send` of `iroh-transfer` calls `sync_direction` with its own provider table. For this `Host.runner` must reach `Settings.runner` unchanged, as today, the errors of `send` must follow the `settle` table exactly, and the comparison of `Plan.digest` in `commit` is one statement in `batch_send.odin`, so that a mutant can remove it.\n\nThe evidence tests for X07 and X08 belong to `sync-evidence`, which starts after you.\n\nDo not run `run cli`. Its tests cover `src/process`, `src/storage`, `src/archive`, `src/folder` and others that siblings edit; `peer-cli` runs all of it later on a quiet tree. That the path of store providers is unchanged you show with `run sync-run`, `run bws` as listed, and the scenarios of `tests/scenarios/sync-run`. `src/provider` is registered in `bws.json`, so `run bws` includes the vet on all targets and the import check. `tests/differential.py` and the benchmark compile all of `src`. The benchmark with `--quick` took more than ten minutes on a loaded machine, because it has cases with 10,000 records. Let it finish and give it enough time.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-one-shot-sync\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-one-shot-sync\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.",
+      "checks": [
+        "python -B scripts/package_checks.py run sync-run",
+        "python -B scripts/package_checks.py run bws --only check --only imports --only tests",
+        "python -B scripts/package_checks.py run sync-plan --only tests",
+        "python -B tests/differential.py --scenarios tests/scenarios/sync-run",
+        "mise run bench -- --cases tests/bench/sync-run.json --quick"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "iroh-formats",
+      "title": "Peer state, peer commands, formats and proofs of the iroh provider",
+      "depends_on": [
+        "platform-cleanup",
+        "check-runner",
+        "sealed-value"
+      ],
+      "write_paths": [
+        "src/iroh",
+        "src/peer",
+        "specs/iroh_send.qnt",
+        "specs/extracted/iroh_kernel.qnt",
+        "proofs/IrohKernelProofs.lean",
+        "proofs/extracted/IrohKernel.lean",
+        "tests/parity/iroh-formats",
+        "tests/parity/peer",
+        "tests/vectors/iroh-formats",
+        "tests/regression/iroh_send.itf.json",
+        "tests/checks/iroh-formats.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-session-admin.md",
+        "design-docs/specs/design-odin-vault.md"
+      ],
+      "brief": "Finding A1, first half, and row F36, with the handlers behind C66 to C69, which `peer-cli` closes on the command line. Write from the design `sync-iroh`: `src/iroh/kernel`; `src/iroh/peers` with state, IDs, names and codec; `src/peer` with the four handlers; and in `src/iroh` the files `relay.odin`, `ticket.odin`, `payload.odin`, `frame.odin` and `format.odin`. `link`, `send`, `receive`, `open` and `DESCRIPTOR` follow in `iroh-transfer`; leave no stubs for them. `peer-cli` registers the commands.\n\nTests in `tests/parity/iroh-formats` (package `parity_iroh_formats`): IDs, state, ticket, payload, frames, relay URLs and usable addresses as in the table \"Odin\", with vectors made by a small program with iroh outside the repository. If you cannot build that program, take the values that the design records and say which vectors are missing. Tests in `tests/parity/peer`: each row of \"`kinko peer`\", a stable ID over lock, unlock and password change, two concurrent `peer id`, a failed save, and `config show` without key or list. Use the in-memory key store.\n\n`specs/iroh_send.qnt` starts from the checked model in the appendix, with the extracted kernel, all invariants, witnesses and mutants, and the `definedness` review of `fits`. `proofs/IrohKernelProofs.lean` has the six theorems and the mutants. The replay belongs to `iroh-transfer`.\n\nNo key, list or value in any output, error or log. Every buffer with the device key is wiped, shown with `fixture.wiping_allocator`.\n\n`run iroh-formats` includes the import check of your packages. Do not run `mise run verify:packages`: it reads and compiles all of `src` while siblings edit it, and `peer-cli` runs it later.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-iroh-formats\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-iroh-formats\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.\n\nThe accepted sealed-value package provides vault.seal_value and vault.open_value. F36 still requires the peer state codec, handlers and vault interoperability evidence.",
+      "checks": [
+        "python -B scripts/package_checks.py run iroh-formats"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "helper-delivery",
+      "title": "Archives, formula and CI with the helper program",
+      "depends_on": [
+        "platform-cleanup",
+        "check-runner",
+        "iroh-helper"
+      ],
+      "write_paths": [
+        "scripts/build-target.sh",
+        "scripts/build-release.sh",
+        "scripts/build-homebrew-release.sh",
+        "scripts/render-homebrew-formula.sh",
+        "scripts/pack-archive.py",
+        ".github/workflows/verify.yml",
+        ".gitleaks.toml",
+        "tests/release_scripts.py",
+        "tests/errno_vectors",
+        "tests/checks/delivery.json",
+        "tests/checks/iroh-helper.json",
+        "scripts/build-helper.py",
+        "scripts/helper_notices.py",
+        "tests/test_build_helper.py",
+        "tests/test_helper_notices.py"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-verification.md",
+        "design-docs/specs/design-odin-sync-iroh.md"
+      ],
+      "brief": "Row D05 and parts of D06 and D11, which `release-evidence` closes on the final tree. Put `kinko-iroh` and the two licence files into the release and Homebrew archives of the three supported targets, as in \"Release packaging\" and \"Archives\" of the design `cli-delivery`: `build_helper` in `build-target.sh`, `--helper-dir` only together with `--package`, exact members and modes, the checks of a release build repeated on the program from each archive, `version` and the `hello` frame for the native target, `--compare RELEASE_DIR HOMEBREW_DIR`, and the formula with `libexec`.\n\n`tests/checks/iroh-helper.json`: add the program `kinko_iroh` with `build` and `heavy`, and mark `scripts/build-helper.py --test` as `heavy`. Then `python -B scripts/package_checks.py program kinko_iroh`, with and without `--release`, must print the path. You may fix the build and licence scripts of `iroh-helper`, which is finished.\n\n`verify.yml`: `helper:prepare` first in the three jobs that need it, the native run of the musl helper in the Linux job, `scripts/check_run.py` in the cache key, the jobs and time limits of the table. Actions stay pinned by commit, permissions minimal. No push and no hosted run; D06 keeps that remainder. D05 keeps Linux Secret Service.\n\nUp to five other packages edit `src`, `tests` and their check files while you work. Never run the whole tree: no `mise run test`, no `mise run verify`, no `package_checks.py run --all`. No result may depend on a file that a sibling can change between two runs.\n\n- **Frozen sources.** Copy `src`, `slap` and `tests/errno_vectors` once, with the same relative paths, into a new directory `frozen` below `$TMPDIR`. Build `frozen/src` for Darwin arm64. If that fails because a sibling was in the middle of a change, copy again. Pass its absolute path as `--package \"$frozen/src\"` in all staging runs. Without `--helper-dir` the scripts build the real helper. The scripts, `helper/` and `README.md` come from the checkout, where nobody but you changes them now.\n- **Staging.** Run each of the two scripts once for the three supported targets with this package, each in the sandbox without network and with the counter-check, into two new `RELEASE_DIR` directories below `$TMPDIR`. Then `--compare` them. These two runs show staging, the offline proof and equal builds together. `dist/` stays untouched.\n- **Own checks.** `tests/release_scripts.py` with the new failing archives. It builds `tests/errno_vectors` with `src/storage`, which `backup-read` edits. If that does not compile for a moment, wait and repeat.\n- **Oracle.** In a sandbox that denies reading the oracle directory, `run delivery` and `run iroh-helper` pass with `KINKO_CI_ORACLE_MODE=vectors`, and `python -B tests/test_oracle.py` fails without the variable. Do not move or change the oracle. The tests of `verify.yml` and of the missing oracle in `tests/release_scripts.py` stay.\n- **Secret scan.** `run delivery` scans the whole checkout. A hit in a file of a package that is still running is no failure of yours: name file and rule in your report, and `release-evidence` settles it.\n\nThe rehearsal of the hosted `mise run test`, the comparison of the final `src` and the packaged transfer belong to `release-evidence`.\n\nRun `mise run helper:prepare` once before the builds.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-helper-delivery\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-helper-delivery\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.\n\nWave 1 integrated the three-target archive and formula selection, compiler-only Linux CI, explicit hosted native Rust setup and the private-toolchain lookup. Preserve these changes and the native standard-library check. Register the helper program and add the helper and notices to archives. Verify offline staging from frozen sources, including Linux musl artifacts. Keep the hosted vector-mode and Gitleaks checks.",
+      "checks": [
+        "python -B scripts/package_checks.py run delivery",
+        "python -B scripts/package_checks.py run iroh-helper",
+        "python -B tests/release_scripts.py",
+        "mise exec -- shellcheck scripts/*.sh"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "iroh-transfer",
+      "title": "Send and receive controllers of the iroh provider with replay",
+      "depends_on": [
+        "child-conversation",
+        "one-shot-sync",
+        "iroh-formats"
+      ],
+      "write_paths": [
+        "src/iroh",
+        "replay/iroh_send",
+        "tests/fixture/iroh_link",
+        "tests/parity/iroh-transfer",
+        "tests/checks/iroh-transfer.json",
+        "specs/iroh_send.qnt",
+        "specs/extracted/iroh_kernel.qnt",
+        "tests/regression/iroh_send.itf.json",
+        "tests/checks/iroh-formats.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-platform-cleanup.md"
+      ],
+      "brief": "Finding A1, second half, row F37 and the controller part of X20, which `peer-cli` closes with two real vaults. Write `link.odin`, `send.odin`, `receive.odin` and `open.odin` of `src/iroh` with `DESCRIPTOR`, as in \"Send controller\", \"Commit and revocation\", \"Deadlines\", \"Results\" and \"Memory\" of the design `sync-iroh`. `Link` over `process.Piped`: after `Timeout` the adapter calls `stop_piped(p, 0)`; `stop` is `stop_piped` with 5 s. `open` draws the send ID and calls the exported `open_with` with the real `Starter`; tests and replay call `open_with` with their own. It checks state, name or device key, relay setting, own ticket and needed relay in this order, starts no process and copies what it needs, because `Settings.private` is valid only there. After the release the send is spent, whatever fails. After `accept` the receiver always returns the batch.\n\n`replay/iroh_send` calls `run.sync_direction` for a push on a temporary vault, as the section \"Replay\" of the design `sync-iroh` says. Its provider table has one row, a copy of `iroh.DESCRIPTOR` whose `open` takes the trace from `Settings.runner.data` and calls `open_with` with a scripted `Starter` and a known send ID. So `open.odin`, `send.odin` and the real `commit` and `done` of `src/sync/run` all run, and nothing in `src/sync/run` has to be exported or edited. Compare exit code, error text, stdout and the frames with the model. 1,000 traces of 15 steps, seed 42, complete coverage, and the six mutants of production code, one of them in `src/sync/run/batch_send.odin`. Each mutant must end in a divergence.\n\nTests in `tests/parity/iroh-transfer` (package `parity_iroh_transfer`) with `tests/fixture/iroh_link`: the rows \"arguments\", \"state\" and \"controllers\" and every row of \"Results\", each deadline with a scripted clock, 1,000 refused connections before the right one, no key, ticket secret or value in any output, wiping and failing allocators.\n\nTwo real vaults with the real helper are tested by `peer-cli`. As a smoke test you may start the dev helper through `Piped` up to `hello`.\n\n`run iroh-transfer` includes the import check of your packages. Do not run `mise run verify:packages`: it reads and compiles all of `src` while siblings edit it, and `peer-cli` runs it later.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-iroh-transfer\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-iroh-transfer\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.\n\nWave 2 integration accepted the pipe, one-shot engine and iroh format APIs. Complete the real send and receive controllers, descriptor, production replay and transfer evidence specified above.",
+      "checks": [
+        "python -B scripts/package_checks.py run iroh-transfer",
+        "python -B scripts/package_checks.py run iroh-formats"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "sync-evidence",
+      "title": "One regression for each sync deviation",
+      "depends_on": [
+        "one-shot-sync"
+      ],
+      "write_paths": [
+        "src/sync",
+        "src/bws/format",
+        "tests/parity/sync-plan",
+        "tests/parity/sync-run",
+        "tests/fixture/sync_plan",
+        "tests/fixture/sync_engine",
+        "tests/scenarios/sync-run",
+        "tests/vectors/sync-plan",
+        "tests/vectors/sync-run",
+        "tests/checks/sync-plan.json",
+        "tests/checks/sync-run.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-sync-plan.md"
+      ],
+      "brief": "Rows X07 and X08. The tables \"Evidence for each deviation\" of the design `sync-run` name every deviation of the executor and the planner whose test is missing or partial. Write these tests: for the executor R1 (`pull`), R7, R8, 4, 8, 9, 12, 13, 14 and 15; for the planner D3, D5, 4, 5, 6, 7, 9, 10, 13 and 14, each where the table puts it. Rows 20 and 21 have their tests in `one-shot-sync` and `peer-cli`.\n\nEach test must fail with the behaviour of Go or of the defect that the row describes. Show that once per row with a changed private copy. If a test shows that the code does not do what the row says, fix the code, not the row. A fix in `src/sync/kernel`, `src/sync/run/durable` or `src/sync/run/one_shot` also needs the extraction, proofs, models and replays again; request the generated files as integration requests.\n\nThen check the rows that the table calls directly asserted against the named tests on the final source, and report test and result per row. `iroh-transfer` and later `peer-cli` compile `src/sync/run` while you work: no exported name or signature changes, and the code compiles at each save. A replay mutant of `iroh-transfer` replaces the comparison of `Plan.digest` in `batch_send.odin`, so leave the text of that statement as it is.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-sync-evidence\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-sync-evidence\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Siblings do the same, but a build reads their files as they are at that moment. If a check fails because of a file outside your `write_paths`, wait until its writer has finished the change and repeat the whole command. Only a complete later run counts. If the failure stays, report it in `unresolved` with the file; never edit that file and never skip the check. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.\n\nWave 2 integration accepted the one-shot engine. X07 and X08 still need the named regression-by-regression evidence specified above.",
+      "checks": [
+        "python -B scripts/package_checks.py run sync-plan",
+        "python -B scripts/package_checks.py run sync-run",
+        "python -B tests/differential.py --scenarios tests/scenarios/sync-run"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "peer-cli",
+      "title": "Peer commands and the iroh provider on the command line",
+      "depends_on": [
+        "cli",
+        "iroh-transfer",
+        "helper-delivery",
+        "backup-read",
+        "folder-records",
+        "sync-evidence"
+      ],
+      "write_paths": [
+        "src/cli",
+        "tests/cli_parse",
+        "tests/cli_differential.py",
+        "tests/parity/cli",
+        "tests/parity/cli-parser",
+        "tests/parity/peer-cli",
+        "tests/scenarios/cli",
+        "tests/iroh_loopback.py",
+        "tests/checks/cli.json",
+        "tests/checks/cli-parser.json",
+        "tests/checks/peer-cli.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-sync-run.md",
+        "design-docs/specs/design-odin-bws.md",
+        "design-docs/specs/design-odin-verification.md"
+      ],
+      "brief": "Finding A1, registration, and rows C65 to C71, E09, F25, X06, X20 and X21. In one change: `src/cli/peer_commands.odin` with the group `peer` and its four leaves, the new flags of `sync push` and `sync pull`, `Direction_Options.given`, dispatch to `peer.Host`, and `iroh.DESCRIPTOR` as second row of `PROVIDERS`, with `provider_names` public. Details: \"Peer\", \"Sync and doctor\", \"Sync providers\" and \"Extensions in the command gate\" of the design `cli-delivery`.\n\nThe command gate removes only the exact lines of its table `EXTENSIONS` and counts them. The recorded digests in `tests/vectors/cli-parser` and `tests/vectors/cli` must not change. T48:49 and `provider-selection.json` expect the new texts of the design; nothing else of the Go tests changes. Commands with `--provider=bws` behave as before.\n\nTests: golden help and completion, arity errors, one call of each `peer` leaf through `cli.run` with the in-memory store, every row of the selection table with the production table, `given`, the exact texts of refused options before and after the password. The separation test: `push --provider=iroh` never starts the fake `bws`, and `push --provider=bws` never looks for the helper.\n\n`tests/iroh_loopback.py`: every row of \"Two vaults\" with the real kinko and the real helper from `KINKO_TEST_KINKO` and `KINKO_TEST_KINKO_IROH`, a copy of both in a new directory below `oracle.output_root()`, because `Root.run` refuses programs elsewhere and `TMPDIR` is elsewhere; the script removes it at the end, also after an exception, SIGINT and SIGTERM. The vaults stay in `Root` directories. `sync.iroh.relay` is always `loopback`, at most four cases run at a time. Check sockets, argv and output, and that no process or lock is left. Also `--install DIR` for an unpacked archive, which is copied to the same place, and `--bench` for the table \"Benchmarks\". `tests/parity/peer-cli/test_oracle.py` has the section \"With Go\" with its two modes. It runs in hosted CI, where there is no oracle. If `oracle.vector_mode()` is set, it never touches the oracle, checks with Odin alone that the state is kept, and reports the omitted comparisons with `oracle.omitted_live`. Without the mode a missing oracle is a failure. Show both with a sandbox that denies reading the oracle directory: `run peer-cli` with `KINKO_CI_ORACLE_MODE=vectors` passes and names what it left out, and the script without the variable fails. Do not move or change the oracle. Register both in `peer-cli.json` with the resource `keychain`. Never bind another address than `127.0.0.1`, never use a public relay, always the real `HOME` with temporary data directories.\n\nYou start after all packages except `release-evidence`, so nobody else edits the tree. Run `mise run helper:prepare` once before the checks; the dev build of the helper needs the toolchain below `.raven/rust` and a full crate cache.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-peer-cli\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-peer-cli\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.\n\nWave 3 integration accepted the controller and its production replay, and the planner and executor deviation regressions. The remaining X08.20 and X08.21 evidence is production descriptor selection and one-shot dispatch through the public CLI. Complete the command tree, provider registration, and the two-vault CLI cases above and obtain the dedicated review.",
+      "checks": [
+        "python -B scripts/package_checks.py run cli-parser",
+        "python -B scripts/package_checks.py run cli",
+        "python -B scripts/package_checks.py run peer-cli",
+        "python -B tests/differential.py --scenarios tests/scenarios/cli",
+        "mise run verify:packages",
+        "mise run build"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "release-evidence",
+      "title": "User documentation, packaged transfer and evidence per platform",
+      "depends_on": [
+        "platform-cleanup",
+        "check-runner",
+        "iroh-helper",
+        "sealed-value",
+        "child-conversation",
+        "backup-read",
+        "folder-records",
+        "one-shot-sync",
+        "iroh-formats",
+        "helper-delivery",
+        "iroh-transfer",
+        "sync-evidence",
+        "peer-cli"
+      ],
+      "write_paths": [
+        "README.md",
+        "design-docs/specs/command.md",
+        "design-docs/specs/notes.md",
+        "packaging/homebrew/README.md",
+        ".agents/skills/release-workflow",
+        ".agents/skills/homebrew-release",
+        ".claude/skills/release-workflow",
+        ".claude/skills/homebrew-release",
+        ".codex/skills/homebrew-release",
+        ".gitleaks.toml",
+        "scripts/dev-e2e.sh",
+        "tests/bench/cli.json"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md",
+        "design-docs/specs/design-odin-sync-iroh.md",
+        "design-docs/specs/design-odin-folder-archive.md",
+        "design-docs/specs/design-odin-verification.md"
+      ],
+      "brief": "Finding A6 and rows D10, D11, D02, D03 and the local part of D06. Everything else is built and reviewed when you start, and nobody else edits the tree. The release scripts, `tests/iroh_loopback.py` and the release check build the Rust helper. Put the private toolchain below `.raven/rust` into `PATH` as described below, install it again if it has expired, and run `mise run helper:prepare` once before you begin.\n\n1. Documentation: every topic of the table \"Several providers\" of the design `cli-delivery` in `README.md` and `command.md`, the group `peer`, the three flags, code 16 for the helper, `KINKO_BWS_*` as variables of `bws` only, and both archive layouts. Recommend `iroh` for new setups between own devices as advice, never as a default. State that both devices must be online, what a relay sees, that a transfer is no backup, and the two effects of a restore. Change the two release skills only where they contradict the new archives, and keep their copies below `.claude` and `.codex` equal to `.agents`. Compare each statement with the running program. Check the sentences on folder cleanup in `command.md`, `architecture.md` and `design-folder-vault.md` against the tests that \"Regression evidence\" of `folder-archive` names; report wrong ones outside your paths.\n2. Artifacts: `helper-delivery` has tried the scripts on a frozen copy of an earlier `src`. Now stage the release and Homebrew archives of the final tree, without `--package`, in separate runs into two new directories, `--compare` them for both programs and all targets, unpack the Darwin arm64 archive of each kind below `$TMPDIR` and run `tests/iroh_loopback.py --install DIR` on it. Only then add the helper to the paragraph in `notes.md`.\n3. Measurements with release builds, alone on the machine: `tests/bench/archive.json` (acceptance of A4), `tests/bench/cli.json`, `tests/bench/sync-run.json`, and `tests/iroh_loopback.py --bench`. Report median, spread, peak memory and load, and each missed target.\n4. Evidence per platform: record native Darwin arm64 execution and Linux amd64 and arm64 compiler and artifact evidence in the table of `cli-delivery`. The 2026-12-29 decision closes Intel Mac and native Linux verification. D02 and D03 still need final-tree artifact evidence and D02 needs the packaged native transfer.\n5. Rehearsal of hosted CI on the complete tree, with the oracle script of `peer-cli`: `KINKO_CI_ORACLE_MODE=vectors mise run test` in a sandbox that denies reading the oracle directory passes and names each omitted comparison with its count. In the same sandbox `python -B tests/test_oracle.py` without the variable fails. Do not move or change the oracle. Run it when no measurement and no other build is active; the runner bounds its heavy processes itself. D06 keeps only the first hosted run.\n6. The secret scan of the whole tree, with the hits that `helper-delivery` reported. A false positive gets an exact entry with a reason in `.gitleaks.toml`, and a planted value in the same file type is still found.\n\nLeave `dist/` alone. Install, publish, tag and push nothing. A defect in a script outside your paths goes to `integration_requests` with the failing command. `integrate` fixes it and repeats that step. The full suite with one and with six workers and its comparison belong to `integrate`.\n\nRules for this package. Read the contract section \"Work packages of iteration 2\" first. Write only `write_paths`; report everything else in `integration_requests`, and remember that integration runs only after all packages, so deliver yourself what a later package needs. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-release-evidence\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-release-evidence\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain of `iroh-helper`; without one it does nothing. As soon as `mise.toml` has the task `helper:prepare`, the tasks `test`, `verify`, `verify:safety` and `test:parity` need this toolchain. If it is missing or has expired then, install it again as \"Rust and mise\" of that contract section says, one package at a time. `ODIN_BUILD_ROOT` belongs to this package alone: `tests/differential.py`, `mise run bench` and `scripts/odin-build.py` overwrite their programs in it, so never drop it, share it or run two of these commands at once in it. Never let mise or rustup install or change anything outside `.raven`. At most one heavy process at a time (Lean, sanitizer, Veil, `-o:speed`, release build of the helper). Keep shared packages compiling at each save. Follow the odin-coding skill and `.agents/odin-safety/GUIDE.md` for Odin code. Report the run time and the needed resources of each new check, real exit codes, and everything that was not run. The 2026-12-29 decision limits verification to native Darwin arm64 and compiler and artifact checks for Linux amd64 and arm64. Hosted CI (D06) awaits an authorized push.\n\nFinal integration still needs the one-worker and six-worker full suite comparison for A3, the optimized gate, all benchmarks, and the final helper-inclusive archives and packaged Darwin arm64 transfer. D02 and D03 cover Darwin arm64 runtime and Linux compiler and artifact evidence under the 2026-12-29 decision.\n\nWave 2 integration verified the helper-inclusive release artifacts for all three supported targets and rechecked the reviewed frozen release and Homebrew comparison. Final-tree comparison, packaged loopback and hosted vector-mode rehearsal remain. The large backup peak RSS passed at 92,766,208 bytes versus 143,065,088 for Go. Run the quiet-host archive A4 timing comparison with same-run KDF subtraction and the final one-worker and six-worker test comparison. The hosted run awaits an authorized push.\n\nWave 4 accepted peer-cli after its dedicated review and the full live-oracle gate. I155–I159 record production dispatch, two-vault loopback, and the peer-only vector gate under oracle denial. Complete the final candidate documentation, archive staging and byte comparison, packaged Darwin arm64 transfer, benchmarks, full vector-mode rehearsal and secret scan above. The matched one-worker and six-worker comparison and the optimized gate remain with final integration.",
+      "checks": [
+        "python -B tests/repository_policy.py",
+        "mise exec -- gitleaks dir --redact .",
+        "python -B tests/release_scripts.py",
+        "python -B scripts/package_checks.py run peer-cli",
+        "bash scripts/dev-e2e.sh",
+        "mise run bench -- --cases tests/bench/archive.json"
+      ],
+      "status": "accepted"
     }
   ]
 }

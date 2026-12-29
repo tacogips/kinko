@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -23,8 +24,18 @@ import oracle
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 PACKAGE = "tests/errno_vectors"
-TARGETS = ("darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64")
-BREW_TARGETS = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64")
+TARGETS = ("darwin_arm64", "linux_amd64", "linux_arm64")
+BREW_TARGETS = {
+    "darwin_arm64": "darwin-arm64",
+    "linux_arm64": "linux-arm64",
+    "linux_amd64": "linux-x64",
+}
+NOTICES = ("THIRD_PARTY_LICENSES", "RUST_LIBRARY_LICENSES.html")
+
+# Use the build's checks on the archived bytes as well as on the first publication.
+HELPER_SPEC = importlib.util.spec_from_file_location("build_helper", SCRIPTS / "build-helper.py")
+BUILD_HELPER = importlib.util.module_from_spec(HELPER_SPEC)
+HELPER_SPEC.loader.exec_module(BUILD_HELPER)
 
 
 def command(*args, cwd=ROOT, env=None, expect_success=True, umask=-1):
@@ -105,53 +116,115 @@ def check_target(binary, target):
         assert "statically linked" in description, description
 
 
-def check_release(directory, version, native_output=None):
-    archives = []
+def archive_program_names(archive, homebrew):
+    if homebrew:
+        return ("bin/kinko", "libexec/kinko-iroh")
+    return (archive.name.removesuffix(".tar.gz"), "kinko-iroh")
+
+
+def archive_payload(archive, homebrew):
+    programs = archive_program_names(archive, homebrew)
+    expected = dict.fromkeys(programs, 0o755) | dict.fromkeys(NOTICES, 0o644)
+    if homebrew:
+        expected["README.md"] = 0o644
+    members = archive_members(archive)
+    assert set(members) == set(expected), f"{archive.name}: unexpected inventory {members.keys()}"
+    for name, mode in expected.items():
+        assert members[name][1] == mode, f"{archive.name}: wrong mode for {name}"
+    for name in NOTICES:
+        assert members[name][0], f"{archive.name}: empty {name}"
+    return {name: content for name, (content, _) in members.items()}
+
+
+def check_version(binary, version, directory):
+    data, config = directory / "data", directory / "bootstrap.toml"
+    environment = dict(os.environ, KINKO_DATA_DIR=str(data), KINKO_CONFIG=str(config))
+    probe = subprocess.run(
+        [binary, "--kinko-dir", data, "--config", config, "version"],
+        cwd=directory, env=environment, capture_output=True, timeout=10,
+    )
+    assert (probe.returncode, probe.stdout) == (0, (version + "\n").encode()), probe
+
+
+def inspect_archive(archive, target, version, homebrew, expected_notices=None):
+    payload = archive_payload(archive, homebrew)
+    notices = {name: payload[name] for name in NOTICES}
+    if expected_notices is not None:
+        for name in NOTICES:
+            assert notices[name] == expected_notices[name], f"{archive.name}: different {name}"
+    if homebrew:
+        assert payload["README.md"] == (ROOT / "README.md").read_bytes(), archive
+
+    native = target == native_target()
+    cli_name, helper_name = archive_program_names(archive, homebrew)
     with tempfile.TemporaryDirectory(prefix="kinko-delivery-inspect-") as tmp:
-        for target in TARGETS:
-            member = f"kinko_{version}_{target}"
-            archive = directory / f"{member}.tar.gz"
-            archives.append(archive)
-            members = archive_members(archive)
-            assert set(members) == {member}, members.keys()
-            content, mode = members[member]
-            assert mode == 0o755
-            binary = Path(tmp) / member
-            binary.write_bytes(content)
-            binary.chmod(mode)
-            check_target(binary, target)
-            if native_output is not None and target == native_target():
-                shutil.copy2(binary, native_output)
-            print(f"Verified {archive.name} for {target}")
+        directory = Path(tmp)
+        binary, helper = directory / cli_name, directory / helper_name
+        for executable, name in ((binary, cli_name), (helper, helper_name)):
+            executable.parent.mkdir(parents=True, exist_ok=True)
+            executable.write_bytes(payload[name])
+            executable.chmod(0o755)
+        check_target(binary, target)
+        BUILD_HELPER.check_release(
+            helper, tuple(target.split("_")), native,
+            (Path.home(), ROOT, BUILD_HELPER._root(), ROOT / ".raven", archive.parent, directory),
+        )
+        if native:
+            check_version(binary, version, directory)
+    return notices
+
+
+def release_archive(directory, version, target):
+    return directory / f"kinko_{version}_{target}.tar.gz"
+
+
+def homebrew_archive(directory, version, target):
+    return directory / f"kinko-{version}-{BREW_TARGETS[target]}.tar.gz"
+
+
+def check_release(directory, version):
+    archives = {target: release_archive(directory, version, target) for target in TARGETS}
     all_archives = sorted(
         path for path in directory.iterdir()
         if path.is_file() and not path.is_symlink() and path.name.startswith("kinko_")
         and path.name.endswith(".tar.gz")
     )
-    assert set(archives) <= set(all_archives)
+    assert set(archives.values()) <= set(all_archives), "Missing release archives"
     assert (directory / "SHA256SUMS").read_text() == "".join(map(checksum_line, all_archives))
-    if native_output is not None:
-        assert native_output.is_file(), "No archive matches the host target"
+    notices = None
+    for target, archive in archives.items():
+        notices = inspect_archive(archive, target, version, False, notices)
+        print(f"Verified {archive.name} for {target}")
 
 
 def check_homebrew(directory, version):
     formula = (directory / "Formula/kinko.rb").read_text()
     assert f'version "{version}"' in formula
-    with tempfile.TemporaryDirectory(prefix="kinko-delivery-homebrew-") as tmp:
-        binary = Path(tmp) / "kinko"
-        for target in BREW_TARGETS:
-            archive = directory / f"kinko-{version}-{target}.tar.gz"
-            assert archive.with_name(archive.name + ".sha256").read_text() == checksum_line(archive)
-            assert f'/{archive.name}"\n      sha256 "{digest(archive)}"' in formula
-            members = archive_members(archive)
-            assert set(members) == {"bin/kinko", "README.md"}
-            assert members["README.md"] == ((ROOT / "README.md").read_bytes(), 0o644)
-            content, mode = members["bin/kinko"]
-            assert mode == 0o755
-            binary.write_bytes(content)
-            system, arch = target.split("-")
-            check_target(binary, f"{system}_{'amd64' if arch == 'x64' else arch}")
-            print(f"Verified {archive.name}, sidecar and formula entry")
+    assert "depends_on arch: :arm64" in formula
+    assert "darwin-x64" not in formula
+    notices = None
+    for target in TARGETS:
+        archive = homebrew_archive(directory, version, target)
+        checksum = checksum_line(archive)
+        assert archive.with_name(archive.name + ".sha256").read_text() == checksum
+        assert f'/{archive.name}"\n      sha256 "{checksum.split()[0]}"' in formula
+        notices = inspect_archive(archive, target, version, True, notices)
+        print(f"Verified {archive.name}, sidecar and formula entry")
+
+
+def compare_archives(release_dir, homebrew_dir, version):
+    for target in TARGETS:
+        release = release_archive(release_dir, version, target)
+        homebrew = homebrew_archive(homebrew_dir, version, target)
+        release_payload = archive_payload(release, False)
+        homebrew_payload = archive_payload(homebrew, True)
+        sources = (*archive_program_names(release, False), *NOTICES)
+        destinations = (*archive_program_names(homebrew, True), *NOTICES)
+        for source, destination in zip(sources, destinations, strict=True):
+            assert release_payload[source] == homebrew_payload[destination], (
+                f"{target}: {source} differs from {destination}"
+            )
+        print(f"Matched independent programs and notices for {target}")
 
 
 def native_target():
@@ -166,6 +239,43 @@ class ReleaseTests(unittest.TestCase):
         self.version = "0.2026.12-test+fixture"
         self.env = dict(os.environ, RELEASE_VERSION=self.version)
         self.env.pop("RELEASE_BASE_URL", None)
+
+    def helper_fixture(self, name, protocol=1, embed_path=None):
+        directory = self.root / name / native_target()
+        directory.mkdir(parents=True)
+        source = directory / "hello.c"
+        declaration = ""
+        if embed_path:
+            literal = json.dumps(str(embed_path), ensure_ascii=False)
+            declaration = f"volatile const char local_path[] = {literal};"
+        guard = "if (!local_path[0]) return 1;" if embed_path else ""
+        source.write_text(f"""#include <unistd.h>
+{declaration}
+int main(void) {{
+    {guard}
+    const unsigned char hello[] = {{1, 2, 0, 0, 0, {protocol}, 0}};
+    return write(STDOUT_FILENO, hello, sizeof hello) != sizeof hello;
+}}
+""", encoding="utf-8")
+        binary = directory / "kinko-iroh"
+        flags = ["-mmacosx-version-min=13.0"] if platform.system() == "Darwin" else ["-static", "-s"]
+        command("cc", *flags, source, "-o", binary)
+        return binary
+
+    def test_version_uses_an_isolated_directory(self):
+        binary = self.root / "fake kinko"
+        binary.write_text(f"""#!/bin/sh
+printf '%s\n' "$PWD" "$HOME" "$KINKO_DATA_DIR" "$KINKO_CONFIG" "$@" > version-call
+printf '%s\n' '{self.version}'
+""", encoding="ascii")
+        binary.chmod(0o755)
+        check_version(binary, self.version, self.root)
+        data, config = str(self.root / "data"), str(self.root / "bootstrap.toml")
+        self.assertEqual((self.root / "version-call").read_text().splitlines(), [
+            str(self.root), os.environ["HOME"], data, config, "--kinko-dir", data, "--config", config, "version",
+        ])
+        with self.assertRaises(AssertionError):
+            check_version(binary, "0.0.0", self.root)
 
     def test_release_raven_paths(self):
         checkout = self.root / "checkout"
@@ -191,7 +301,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(command(*argv, env=environment).strip(), str(expected / "release"))
             self.assertTrue((checkout / ".raven/release").samefile(expected / "release"))
 
-    @unittest.skipUnless(os.name != "nt" and shutil.which("mise") and shutil.which("ruby"),
+    @unittest.skipUnless(shutil.which("mise") and shutil.which("ruby"),
                          "The secret scan job test needs mise and Ruby on Unix")
     def test_secret_scan_uses_only_installed_gitleaks(self):
         steps = workflow()["jobs"]["secrets"]["steps"]
@@ -265,6 +375,34 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
         self.assertLess(commands.index("mise run test"),
                         commands.index("ODIN_CHECK_RELEASE=1 mise run verify:safety"))
 
+    @unittest.skipUnless(shutil.which("ruby"), "The workflow test needs Ruby")
+    def test_hosted_jobs_prepare_only_the_toolchains_they_need(self):
+        config = workflow()
+        self.assertEqual(config["permissions"], {"contents": "read"})
+        macos, archives = (config["jobs"][name] for name in ("macos", "archives"))
+        self.assertEqual(macos["timeout-minutes"], 90)
+        self.assertEqual(archives["timeout-minutes"], 60)
+        self.assertEqual(archives["strategy"]["matrix"], {"kind": ["release", "homebrew"]})
+        for name, job in config["jobs"].items():
+            for step in job["steps"]:
+                if "uses" in step:
+                    self.assertRegex(step["uses"], r"@[0-9a-f]{40}$")
+                    if step["uses"].startswith("actions/checkout@"):
+                        self.assertFalse(step["with"]["persist-credentials"])
+            commands = [step["run"] for step in job["steps"] if "run" in step]
+            if name in ("macos", "archives"):
+                preparation = commands.index("mise run helper:prepare")
+                setup = next(i for i, run in enumerate(commands) if "rustup toolchain install" in run)
+                self.assertLess(setup, preparation)
+                for i, run in enumerate(commands):
+                    if "mise run test" in run or "scripts/build-" in run:
+                        self.assertLess(preparation, i)
+                self.assertEqual("--target" in commands[setup], name == "archives")
+            if name == "linux":
+                self.assertEqual(commands, ["mise run vet"])
+        cache = next(step for step in macos["steps"] if step.get("uses", "").startswith("actions/cache@"))
+        self.assertIn("'scripts/check_run.py'", cache["with"]["key"])
+
     def test_missing_live_oracle_is_an_error_by_default(self):
         guard = self.root / "kinko-go"
         binary = self.root / "kinko-go.bin"
@@ -285,13 +423,13 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
         for extension in (".tar.gz", ".zip"):
             first, second = [self.root / (name + extension) for name in ("first", "second")]
             entries = ("bin/kinko", executable, "0755", "README.md", text, "0644")
-            pack(first, *entries, umask=0o077 if os.name != "nt" else -1)
+            pack(first, *entries, umask=0o077)
             executable.chmod(0o600)
             text.chmod(0o700)
             os.utime(executable, (123456789, 123456789))
             os.utime(text, (946684800, 946684800))
             # Reversing the input order and changing the output name also leaves bytes equal.
-            pack(second, *entries[3:], *entries[:3], umask=0o022 if os.name != "nt" else -1)
+            pack(second, *entries[3:], *entries[:3], umask=0o022)
             self.assertEqual(first.read_bytes(), second.read_bytes())
             self.assertEqual(archive_members(first), {
                 "README.md": (text.read_bytes(), 0o644),
@@ -316,11 +454,10 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
             with self.subTest(args=args):
                 pack(output, *args, expect_success=False)
                 self.assertEqual(output.read_bytes(), b"previous archive")
-        if os.name != "nt":
-            link = self.root / "link"
-            link.symlink_to(source)
-            pack(output, "link", link, "0644", expect_success=False)
-            self.assertEqual(output.read_bytes(), b"previous archive")
+        link = self.root / "link"
+        link.symlink_to(source)
+        pack(output, "link", link, "0644", expect_success=False)
+        self.assertEqual(output.read_bytes(), b"previous archive")
 
     def test_output_path_guards_and_arguments(self):
         target = native_target()
@@ -333,19 +470,27 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
             result = script(*argv, cwd=self.root, env=dict(self.env, RELEASE_DIR="dist/no-write"),
                             expect_success=False)
             self.assertIn("refusing to write under dist/", result)
-        if os.name != "nt":
-            link = self.root / "alias"
-            link.symlink_to(ROOT / "dist", target_is_directory=True)
-            for argv in commands:
-                self.assertIn("refusing to write under dist/",
-                              script(*argv, env=dict(self.env, RELEASE_DIR=str(link / "no-write")),
-                                     expect_success=False))
-            self.assertIn("refusing to write under dist/",
-                          script("build-target.sh", system, arch, link / "no-write", PACKAGE,
+            self.assertIn("--helper-dir requires --package",
+                          script(argv[0], "--helper-dir", self.root, argv[-1], env=self.env,
                                  expect_success=False))
+        link = self.root / "alias"
+        link.symlink_to(ROOT / "dist", target_is_directory=True)
+        for argv in commands:
+            self.assertIn("refusing to write under dist/",
+                          script(*argv, env=dict(self.env, RELEASE_DIR=str(link / "no-write")),
+                                 expect_success=False))
+        self.assertIn("refusing to write under dist/",
+                      script("build-target.sh", system, arch, link / "no-write", PACKAGE,
+                             expect_success=False))
         output = self.root / "must not exist"
         self.assertIn("unsupported release target",
                       script("build-target.sh", system, "unsupported-arch", output, PACKAGE,
+                             expect_success=False))
+        self.assertIn("unsupported release target",
+                      script("build-target.sh", "darwin", "amd64", output, PACKAGE,
+                             expect_success=False))
+        self.assertIn("unsupported Homebrew target",
+                      script("build-homebrew-release.sh", "--package", PACKAGE, "darwin-x64",
                              expect_success=False))
         self.assertIn("unsafe release version",
                       script(*commands[0], env=dict(self.env, RELEASE_VERSION="../unsafe",
@@ -366,50 +511,86 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
         except ValueError:
             release_dir = str(output)
         environment = dict(self.env, RELEASE_DIR=release_dir)
-        script("build-release.sh", "--package", PACKAGE, target, cwd=self.root, env=environment)
+        fixture = self.helper_fixture("test helpers")
+        script("build-release.sh", "--package", PACKAGE, "--helper-dir", fixture.parents[1],
+               target, cwd=self.root, env=environment)
         name = f"kinko_{self.version}_{target}"
         archive = output / (name + ".tar.gz")
         member = name
         members = archive_members(archive)
-        self.assertEqual(set(members), {member})
+        self.assertEqual(set(members), {member, "kinko-iroh", *NOTICES})
+        self.assertEqual(members["kinko-iroh"], (fixture.read_bytes(), 0o755))
         content, mode = members[member]
         self.assertEqual(mode, 0o755)
         binary = self.root / member
         binary.write_bytes(content)
         binary.chmod(mode)
-        self.assertEqual(command(binary, "version").strip(), self.version)
+        notices = inspect_archive(archive, target, self.version, False)
         self.assertIn("native storage errors matched", command(binary))
         self.assertEqual((output / "SHA256SUMS").read_text(),
                          checksum_line(retained) + checksum_line(archive))
         registered = os.environ.get("KINKO_TEST_ERRNO_VECTORS")
         if registered:
             self.assertIn("native storage errors matched", command(registered))
-            self.assertEqual(command(registered, "version").strip(), (ROOT / "VERSION").read_text().strip())
+            check_version(registered, (ROOT / "VERSION").read_text().strip(), self.root)
 
-    @unittest.skipIf(os.name == "nt", "Homebrew is supported on macOS and Linux")
+        entries = (member, binary, "0755")
+        for license_name in NOTICES:
+            path = self.root / license_name
+            path.write_bytes(notices[license_name])
+            entries += (license_name, path, "0644")
+        bad_hello = self.helper_fixture("wrong protocol", protocol=2)
+        local_path = self.helper_fixture("local path", embed_path=output)
+        wrong_arch = self.root / "wrong architecture"
+        image = bytearray(fixture.read_bytes())
+        if target.startswith("darwin_"):
+            self.assertEqual(image[:4], bytes.fromhex("cffaedfe"))
+            image[4:8] = (0x01000012).to_bytes(4, "little")  # Mach-O PowerPC64
+        else:
+            self.assertEqual(image[:4], b"\x7fELF")
+            image[18:20] = (243).to_bytes(2, "little")  # ELF RISC-V
+        wrong_arch.write_bytes(image)
+        cases = (
+            (entries, AssertionError, "unexpected inventory"),
+            ((*entries, "kinko-iroh", fixture, "0644"), AssertionError, "wrong mode for kinko-iroh"),
+            ((*entries, "kinko-iroh", fixture, "0755", "extra", sample, "0644"),
+             AssertionError, "unexpected inventory"),
+            ((*entries, "kinko-iroh", wrong_arch, "0755"), BUILD_HELPER.BuildError, "Wrong helper architecture"),
+            ((*entries, "kinko-iroh", bad_hello, "0755"), BUILD_HELPER.BuildError, "did not send its hello"),
+            ((*entries, "kinko-iroh", local_path, "0755"), BUILD_HELPER.BuildError, "embeds a local path"),
+        )
+        for layout, error, message in cases:
+            with self.subTest(message=message):
+                pack(archive, *layout)
+                with self.assertRaisesRegex(error, message):
+                    inspect_archive(archive, target, self.version, False)
+        path = self.root / NOTICES[0]
+        path.write_bytes(b"different terms\n")
+        pack(archive, *entries, "kinko-iroh", fixture, "0755")
+        with self.assertRaisesRegex(AssertionError, f"different {NOTICES[0]}"):
+            inspect_archive(archive, target, self.version, False, notices)
+
     def test_homebrew_builder_and_formula(self):
         system, arch = native_target().split("_")
         native = f"{system}-{'x64' if arch == 'amd64' else arch}"
         output = self.root / "homebrew output"
         environment = dict(self.env, RELEASE_DIR=os.path.relpath(output, ROOT))
-        script("build-homebrew-release.sh", "--package", PACKAGE, cwd=self.root, env=environment)
+        fixture = self.helper_fixture("test helpers")
+        script("build-homebrew-release.sh", "--helper-dir", fixture.parents[1], "--package", PACKAGE,
+               cwd=self.root, env=environment)
         expected = {}
         sample = self.root / "small binary"
         sample.write_bytes(b"foreign target fixture")
-        for target in BREW_TARGETS:
+        for target in BREW_TARGETS.values():
             archive = output / f"kinko-{self.version}-{target}.tar.gz"
             sidecar = archive.with_name(archive.name + ".sha256")
             if target == native:
                 self.assertEqual(sidecar.read_text(), checksum_line(archive))
                 members = archive_members(archive)
-                self.assertEqual(set(members), {"README.md", "bin/kinko"})
+                self.assertEqual(set(members), {"README.md", "bin/kinko", "libexec/kinko-iroh", *NOTICES})
                 self.assertEqual(members["README.md"], ((ROOT / "README.md").read_bytes(), 0o644))
-                content, mode = members["bin/kinko"]
-                self.assertEqual(mode, 0o755)
-                binary = self.root / "homebrew-kinko"
-                binary.write_bytes(content)
-                binary.chmod(mode)
-                self.assertEqual(command(binary, "version").strip(), self.version)
+                self.assertEqual(members["libexec/kinko-iroh"], (fixture.read_bytes(), 0o755))
+                inspect_archive(archive, native_target(), self.version, True)
             else:
                 pack(archive, "bin/kinko", sample, "0755", "README.md", ROOT / "README.md", "0644")
                 sidecar.write_text(checksum_line(archive), encoding="ascii")
@@ -422,6 +603,9 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
             self.assertIn(f'url "{url}"\n      sha256 "{check}"', rendered)
         self.assertIn(f'version "{self.version}"', rendered)
         self.assertIn('bin.install "bin/kinko"', rendered)
+        self.assertIn('libexec.install "libexec/kinko-iroh"', rendered)
+        self.assertIn('prefix.install "THIRD_PARTY_LICENSES", "RUST_LIBRARY_LICENSES.html"', rendered)
+        self.assertIn('assert_predicate libexec/"kinko-iroh", :executable?', rendered)
         if shutil.which("ruby"):
             self.assertIn("Syntax OK", command("ruby", "-c", formula))
         other_formula = self.root / "custom Formula.rb"
@@ -434,19 +618,42 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
                              env=environment, expect_success=False))
         self.assertEqual(formula.read_text(), rendered)
 
+    def test_compare_archives_rejects_either_changed_program(self):
+        release_dir, homebrew_dir = self.root / "release", self.root / "homebrew"
+        release_dir.mkdir()
+        homebrew_dir.mkdir()
+        binary, helper, changed, notice = (self.root / name for name in ("binary", "helper", "changed", "notice"))
+        for path in (binary, helper, changed, notice):
+            path.write_text(path.name, encoding="ascii")
+        licenses = tuple(item for name in NOTICES for item in (name, notice, "0644"))
+        for target in TARGETS:
+            release = release_archive(release_dir, self.version, target)
+            homebrew = homebrew_archive(homebrew_dir, self.version, target)
+            pack(release, release.name.removesuffix(".tar.gz"), binary, "0755",
+                 "kinko-iroh", helper, "0755", *licenses)
+            pack(homebrew, "bin/kinko", binary, "0755", "libexec/kinko-iroh", helper, "0755",
+                 "README.md", ROOT / "README.md", "0644", *licenses)
+        compare_archives(release_dir, homebrew_dir, self.version)
+        for app, sidecar, expected in ((changed, helper, "bin/kinko"), (binary, changed, "libexec/kinko-iroh")):
+            pack(homebrew, "bin/kinko", app, "0755", "libexec/kinko-iroh", sidecar, "0755",
+                 "README.md", ROOT / "README.md", "0644", *licenses)
+            with self.assertRaisesRegex(AssertionError, f"differs from {expected}"):
+                compare_archives(release_dir, homebrew_dir, self.version)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-release", type=Path)
     mode.add_argument("--check-homebrew", type=Path)
-    parser.add_argument("--native-output", type=Path, help="extract the verified native release binary")
+    mode.add_argument("--compare", nargs=2, type=Path, metavar=("RELEASE_DIR", "HOMEBREW_DIR"))
     parser.add_argument("--version", default=(ROOT / "VERSION").read_text().strip())
     args = parser.parse_args()
-    if args.native_output and not args.check_release:
-        parser.error("--native-output requires --check-release")
     if args.check_release:
-        check_release(args.check_release, args.version, args.native_output)
+        check_release(args.check_release, args.version)
     elif args.check_homebrew:
         check_homebrew(args.check_homebrew, args.version)
+    elif args.compare:
+        compare_archives(*args.compare, args.version)
     else:
         unittest.main(argv=[sys.argv[0]], verbosity=2)

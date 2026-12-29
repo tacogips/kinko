@@ -1,0 +1,2 @@
+mise.toml
+["[tools.rust]\nversion = \"1.99.1\"", "[toolchain]"]

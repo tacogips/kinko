@@ -20,9 +20,6 @@ offline_status_ignores_path_maps_and_online_requires_a_listing :: proc(t: ^testi
 	f := &format.FORMAT
 	c := context_for(f, a)
 	workspace, mapped, outside := "/fixture/work", "/fixture/work/<item>", "/outside"
-	when ODIN_OS == .Windows {
-		workspace, mapped, outside = `\??\c:\fixture\work`, `\??\c:\fixture\work\<item>`, `\??\c:\outside`
-	}
 	maps := [1]model.Path_Map{{"work", workspace}}
 	c.path_maps = maps[:]
 	s, _ := sync.make_selector({}, a)

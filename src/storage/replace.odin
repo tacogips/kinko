@@ -116,11 +116,7 @@ replace_step :: proc(sys: ^System, op: ^Replace_Op) {
 				delete(paths, a)
 			}
 		} else {
-			when ODIN_OS == .Windows {
-				op.outcome, op.phase = .Replaced, .Done
-			} else {
-				op.outcome, op.phase = .Replaced_Unsynced, .Open_Dir
-			}
+			op.outcome, op.phase = .Replaced_Unsynced, .Open_Dir
 		}
 	case .Open_Dir:
 		op.directory, err = open_file(sys, op.dir, .Directory, a)
@@ -137,8 +133,7 @@ replace_step :: proc(sys: ^System, op: ^Replace_Op) {
 }
 
 stage_file :: proc(sys: ^System, dir, prefix, suffix: string, data: []byte, allocator: mem.Allocator) -> (string, Error) {
-	if strings.contains_any(prefix, PATH_SEPARATOR) || strings.contains_any(suffix, PATH_SEPARATOR) ||
-	   (ODIN_OS == .Windows && (strings.contains(prefix, "/") || strings.contains(suffix, "/"))) {
+	if strings.contains(prefix, PATH_SEPARATOR) || strings.contains(suffix, PATH_SEPARATOR) {
 		return "", fault.fixed(1, "createtemp: pattern contains path separator", .Invalid)
 	}
 	op := Replace_Op{dir = dir, prefix = prefix, suffix = suffix, data = data, allocator = allocator}
@@ -169,10 +164,9 @@ replace_file :: proc(sys: ^System, path: string, data: []byte, allocator: mem.Al
 	if ae != nil do return .Not_Replaced, fault.out_of_memory()
 	defer delete(dir, allocator)
 	if strings.contains_rune(path, 0) do return .Not_Replaced, path_error(INVALID_PATH, "open", path, allocator)
-	separators := "/\\" when ODIN_OS == .Windows else "/"
 	end := len(path)
-	for end > 0 && strings.contains_rune(separators, rune(path[end-1])) do end -= 1
-	base := path[strings.last_index_any(path[:end], separators)+1:end]
+	for end > 0 && path[end-1] == '/' do end -= 1
+	base := path[strings.last_index_byte(path[:end], '/')+1:end]
 	prefix, pe := strings.concatenate({base, "."}, allocator)
 	if pe != nil do return .Not_Replaced, fault.out_of_memory()
 	defer delete(prefix, allocator)

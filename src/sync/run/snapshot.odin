@@ -60,13 +60,13 @@ lock_snapshot :: proc(h: ^Host, s: ^Snapshot) -> fault.Error {
 }
 
 @(private)
-load_snapshot :: proc(h: ^Host, t: Texts, s: ^Snapshot) -> fault.Error {
+load_snapshot :: proc(h: ^Host, t: Texts, s: ^Snapshot, a := context.allocator) -> fault.Error {
 	dir := h.rt.opts.data_dir
 	err: fault.Error
 	s.data, err = vault.load_vault(h.env.sys, dir, &s.dek, h.backing)
-	if err.kind != .None do return load_error(err, t.data)
+	if err.kind != .None do return load_error(err, t.data, a)
 	s.config, err = vault.load_config(h.env.sys, dir, &s.dek, h.backing)
-	if err.kind != .None do return load_error(err, t.config)
+	if err.kind != .None do return load_error(err, t.config, a)
 	return {}
 }
 

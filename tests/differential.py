@@ -26,7 +26,7 @@ import zipfile
 import oracle
 
 
-PLATFORMS = {"darwin", "linux", "windows"}
+PLATFORMS = {"darwin", "linux"}
 COMMON_FIELDS = "name platforms keychain secrets files links env"
 COMMAND_FIELDS = "args exit stdin env at masks save archives differs"
 ROLE_PAIRS = {1: ("Go", "Go"), 2: ("Odin", "Odin"), 3: ("Go", "Odin"), 4: ("Odin", "Go")}
@@ -224,7 +224,7 @@ def validate_observers(steps):
 
 
 def platform():
-    return {"win32": "windows"}.get(sys.platform, sys.platform)
+    return sys.platform
 
 
 def private_keychain():
@@ -236,7 +236,7 @@ def private_keychain():
         address = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
         return address.startswith(("unix:path=", "unix:abstract=")) and bool(
             shutil.which("secret-tool", path="/usr/bin:/bin"))
-    return platform() == "windows"
+    return False
 
 
 def skip_reason(case):
@@ -260,14 +260,12 @@ class Redactor:
 
 
 def relative(value, *, pattern=False):
-    # Accept portable fixture paths and reject Windows drives, ADS and aliases even on POSIX.
+    # Keep fixture paths portable across the supported hosts.
     require(value and not value.startswith("/") and not any(c in value for c in "\\:\0"),
             "expected a portable path below the root")
     parts = value.split("/")
     require(all(part and part not in (".", "..") for part in parts), "invalid relative path")
     if not pattern:
-        if os.name == "nt":
-            require(not any(os.path.isreserved(part) for part in parts), "invalid Windows path")
         require(parts[0].casefold() != "accounts.txt", "accounts.txt is reserved for the oracle")
     return value
 
@@ -279,7 +277,7 @@ def at_name(value):
 
 
 def is_link(path):
-    return path.is_symlink() or path.is_junction()
+    return path.is_symlink()
 
 
 def guarded(root, name, *, leaf_link=False):
@@ -310,9 +308,7 @@ def write_file(root, name, data):
 
 
 def remove_path(path, *, missing_ok=False):
-    if path.is_junction():
-        path.rmdir()
-    elif is_link(path):
+    if is_link(path):
         path.unlink()
     elif path.is_dir():
         oracle._remove_tree(path)
@@ -647,8 +643,6 @@ class Trial:
         if platform() == "linux" and "DBUS_SESSION_BUS_ADDRESS" in env:
             require(private_keychain() and env["DBUS_SESSION_BUS_ADDRESS"] ==
                     os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "child and cleanup must use the same private bus")
-        if os.name == "nt":
-            env = {key.upper(): value for key, value in env.items()}
         fake = env.get("KINKO_BWS_BIN") or str(self.path / "bin" / "missing-bws")
         env["KINKO_BWS_BIN"] = fake
         # LookPath only treats names with a separator as relative to the working directory.
@@ -869,6 +863,39 @@ def command_words(args):
 
 def command_name(args, *, depth=1):
     return " ".join(islice(command_words(args), depth))
+
+
+def scenario_needs(case) -> frozenset[str]:
+    resources = {"keychain"} if case.get("keychain") else set()
+    for step in case["steps"]:
+        args = step.get("args", [])
+        command = command_name(args, depth=2)
+        if command in ("folder add", "folder unlock", "folder lock"):
+            resources.add("disk-image")
+        if command == "password change" or command_name(args) == "unlock":
+            resources.add("keychain")
+        if command_name(args) == "init":
+            mode = step.get("env", {}).get("KINKO_KEYCHAIN_PREFLIGHT",
+                       case.get("env", {}).get("KINKO_KEYCHAIN_PREFLIGHT", "required"))
+            words = iter(args)
+            for option in words:
+                if option == "--":
+                    break
+                if option == "--keychain-preflight":
+                    mode = next(words, "")
+                elif option.startswith("--keychain-preflight="):
+                    mode = option.partition("=")[2]
+                elif option in ("--profile", "--path", "--config", "--kinko-dir"):
+                    next(words, None)
+            if mode != "off":
+                resources.add("keychain")
+    return frozenset(resources)
+
+
+def effective_scenario(case, roles, counts, redact):
+    print("[effective]", json.dumps(dict(name=redact(case["name"]), steps=len(case["steps"]),
+          roles=roles, deviations={redact(reason): count for reason, count in counts.items()}),
+          sort_keys=True))
 
 
 def response_matches(key, want, got, redact):
@@ -1096,6 +1123,7 @@ def main(argv=None, *, vectors=False):
                     skipped += 1
                     continue
                 if vector_only:
+                    effective_scenario(case, 0, {}, redact)
                     oracle.omitted_live(sum("args" in step for step in case["steps"]),
                                         redact(f"commands for scenario {case['name']}"))
                     vector_scenarios += 1
@@ -1103,6 +1131,7 @@ def main(argv=None, *, vectors=False):
                     continue
                 _, counts = run_scenario(case, programs, reference_only=options.reference_only)
                 deviations.update(counts)
+                effective_scenario(case, 1 if options.reference_only else len(ROLE_PAIRS), counts, redact)
                 if options.reference_only:
                     reference_checked += 1
                     print(redact(f"REFERENCE {case['name']} ({len(case['steps'])} steps)"))

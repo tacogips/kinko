@@ -37,12 +37,7 @@ resolve_direnv_scope :: proc(sys: ^storage.System, cwd, fallback, dir: string, e
 				scope := target
 				if info.kind != .Directory do scope = gostd.dir_path(target, a) or_return
 				defer if info.kind != .Directory do delete(scope, a)
-				absolute, ae := gostd.abs_path(cwd, scope, a)
-				switch ae {
-				case .None: return absolute, nil
-				case .Out_Of_Memory: return "", .Out_Of_Memory
-				case .Invalid: return gostd.clean_path(scope, a)
-				}
+				return gostd.abs_path(cwd, scope, a)
 			}
 		}
 	}

@@ -1,0 +1,3 @@
+helper/another/Cargo.toml
+[package]
+name = "test"

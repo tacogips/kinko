@@ -167,16 +167,14 @@ TestVaultMetadataErrorTexts :: proc(t: ^testing.T) {
 	expect_error(t, err, .Invalid, "unsupported restored vault version: 2")
 	if !expect_ok(t, storage.remove_file(&sys, path, a)) do return
 
-	when ODIN_OS != .Windows {
-		target := join(t, root, "target")
-		defer delete(target, a)
-		write(t, &sys, target, "fixture")
-		if !testing.expect(t, os.symlink(target, path) == nil) do return
-		link_outcome, link_err := vault.save_meta(&sys, root, &meta, a)
-		expect_error(t, link_err, .Invalid, "meta target must not be a symlink")
-		testing.expect_value(t, link_outcome, storage.Replace_Outcome.Not_Replaced)
-		if !expect_ok(t, storage.remove_file(&sys, path, a)) do return
-	}
+	target := join(t, root, "target")
+	defer delete(target, a)
+	write(t, &sys, target, "fixture")
+	if !testing.expect(t, os.symlink(target, path) == nil) do return
+	link_outcome, link_err := vault.save_meta(&sys, root, &meta, a)
+	expect_error(t, link_err, .Invalid, "meta target must not be a symlink")
+	testing.expect_value(t, link_outcome, storage.Replace_Outcome.Not_Replaced)
+	if !expect_ok(t, storage.remove_file(&sys, path, a)) do return
 	if !expect_ok(t, storage.make_dir(&sys, path, a)) do return
 	outcome, save_err := vault.save_meta(&sys, root, &meta, a)
 	expect_error(t, save_err, .Invalid, "meta target must be a regular file")

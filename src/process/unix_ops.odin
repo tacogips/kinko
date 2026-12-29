@@ -37,7 +37,7 @@ os_ops :: proc() -> Unix_Ops {
 @(private)
 write_pipe :: proc(_: rawptr, fd: posix.FD, bytes: []byte) -> (int, posix.Errno) {
 	when ODIN_OS == .Darwin {
-		// spawn_captured installed F_SETNOSIGPIPE on this descriptor.
+		// spawn_pipes installed F_SETNOSIGPIPE on this descriptor.
 		n := posix.write(fd, raw_data(bytes), len(bytes))
 		if n < 0 do return 0, posix.errno()
 		return int(n), nil

@@ -29,7 +29,6 @@ class Pipes(unittest.TestCase):
             received = self.run_helper("read", stdin=null, capture_output=True)
             self.assertEqual((received.returncode, received.stdout, received.stderr), (0, b"", b""))
 
-    @unittest.skipUnless(os.name == "posix", "POSIX signal and descriptor numbers")
     def test_sigpipe_default_ignored_and_blocked_on_standard_output(self):
         for fd in (1, 2):
             for mode in ("default", "ignore", "blocked", "quiet"):
@@ -43,13 +42,11 @@ class Pipes(unittest.TestCase):
                         os.close(writer)
                     self.assertEqual(result.returncode, 0 if mode == "quiet" else -signal.SIGPIPE)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX broken pipe text")
     def test_other_descriptor_reports_error(self):
         result = self.run_helper("write", "3", "default", "1", capture_output=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, b"write other: broken pipe\n")
 
-    @unittest.skipUnless(os.name == "posix", "POSIX nonblocking descriptors")
     def test_nonblocking_read_and_short_writes(self):
         reader, writer = os.pipe()
         os.set_blocking(reader, False)

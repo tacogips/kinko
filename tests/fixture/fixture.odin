@@ -75,17 +75,18 @@ make_runtime :: proc(t: ^testing.T, b: ^Bench, vars: ..string) {
 	b.rt.opts.data_dir_explicit = true
 	script_input(&owner.input, &b.rt.stdin)
 
-	snapshot, snapshot_err := make([]string, 4 + len(vars), allocator)
+	// Put HOME and PWD first so callers can omit the data and config overrides.
+	keys := [?]string{"HOME=", "PWD=", "KINKO_DATA_DIR=", "KINKO_CONFIG="}
+	paths := [len(keys)]string{home, work, data, config}
+	snapshot, snapshot_err := make([]string, len(keys) + len(vars), allocator)
 	testing.expect(t, snapshot_err == nil)
 	if snapshot_err != nil do return
-	keys := [4]string{"HOME=", "USERPROFILE=", "KINKO_DATA_DIR=", "KINKO_CONFIG="}
-	paths := [4]string{home, home, data, config}
 	for key, i in keys {
 		entry, alloc_err := strings.concatenate({key, paths[i]}, allocator)
 		testing.expect(t, alloc_err == nil)
 		if alloc_err != nil do return
 		snapshot[i] = entry
 	}
-	copy(snapshot[4:], vars)
+	copy(snapshot[len(keys):], vars)
 	b.rt.env.vars = snapshot
 }

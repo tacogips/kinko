@@ -1,0 +1,3 @@
+helper/kinko-iroh/Cargo.toml
+[patch.crates-io]
+example = {git = "https://example.org/bitwarden/sdk"}

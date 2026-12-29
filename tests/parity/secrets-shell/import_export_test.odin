@@ -245,12 +245,10 @@ TestRunImport_MissingFileExitCode :: proc(t: ^testing.T) {
 
 @(test)
 import_file_directory_read_error :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		r: Rig
-		start(t, &r)
-		defer finish(&r)
-		expect_import_file_error(t, &r, r.bench.root, "read", 21) // EISDIR
-	}
+	r: Rig
+	start(t, &r)
+	defer finish(&r)
+	expect_import_file_error(t, &r, r.bench.root, "read", 21) // EISDIR
 }
 
 expect_import_file_error :: proc(t: ^testing.T, r: ^Rig, path, operation: string, code: i32) {

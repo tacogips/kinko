@@ -4,11 +4,12 @@ import "core:mem"
 import "core:strings"
 
 import "../bws"
+import "../iroh"
 import "../provider"
 
-PROVIDERS := [?]provider.Descriptor{bws.DESCRIPTOR}
+PROVIDERS := [?]provider.Descriptor{bws.DESCRIPTOR, iroh.DESCRIPTOR}
 
-@(private)
+// Allocates usage strings in the caller's invocation arena.
 provider_names :: proc(table: []provider.Descriptor, a: mem.Allocator) -> (result: Usage_Names, err: mem.Allocator_Error) {
 	parts := make([dynamic]string, 0, len(table), a) or_return
 	defer delete(parts)

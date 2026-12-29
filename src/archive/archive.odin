@@ -74,25 +74,18 @@ absolute :: proc(rt: ^app.Runtime, path: string, $failure: string, a: mem.Alloca
 		return "", fault.fail(fault.EXIT_IO, failure, rt.env.cwd_err, .Path_Failed, a)
 	}
 	result, ae := gostd.abs_path(rt.env.cwd, path, a)
-	switch ae {
-	case .None: return result, {}
-	case .Out_Of_Memory: return "", fault.out_of_memory(fault.EXIT_IO)
-	case .Invalid: return "", fault.fixed(fault.EXIT_IO, failure, .Invalid)
-	}
-	unreachable()
+	if ae != nil do return "", fault.out_of_memory(fault.EXIT_IO)
+	return result, {}
 }
 
 // Borrows a cleaned path.
 @(private)
-base_name :: proc(input: string) -> string {
-	separators :: "/\\" when ODIN_OS == .Windows else "/"
-	path := input
-	when ODIN_OS == .Windows do path = path[gostd.volume_name_len(path):]
+base_name :: proc(path: string) -> string {
 	if path == "" do return "."
 	end := len(path)
-	for end > 0 && strings.contains_rune(separators, rune(path[end - 1])) do end -= 1
+	for end > 0 && path[end - 1] == '/' do end -= 1
 	if end == 0 do return storage.PATH_SEPARATOR
-	return path[strings.last_index_any(path[:end], separators) + 1:end]
+	return path[strings.last_index_byte(path[:end], '/') + 1:end]
 }
 
 @(private)
@@ -127,16 +120,12 @@ remove_quiet :: proc(sys: ^storage.System, path: string, a: mem.Allocator) {
 // Uses the directory phase shared with storage.commit_file.
 @(private)
 sync_directory :: proc(sys: ^storage.System, dir: string, a: mem.Allocator) -> fault.Error {
-	when ODIN_OS != .Windows {
-		op := storage.Replace_Op{dir = dir, allocator = a, phase = .Open_Dir, outcome = .Replaced_Unsynced}
-		for op.phase == .Open_Dir || op.phase == .Sync_Dir do storage.replace_step(sys, &op)
-		err := op.err
-		op.err = {}
-		storage.abandon_replace(&op)
-		return err
-	} else {
-		return {}
-	}
+	op := storage.Replace_Op{dir = dir, allocator = a, phase = .Open_Dir, outcome = .Replaced_Unsynced}
+	for op.phase == .Open_Dir || op.phase == .Sync_Dir do storage.replace_step(sys, &op)
+	err := op.err
+	op.err = {}
+	storage.abandon_replace(&op)
+	return err
 }
 
 @(private)

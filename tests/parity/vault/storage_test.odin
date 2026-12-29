@@ -42,14 +42,12 @@ TestRemoveEmptyDirRequiresMatchingEmptyDirectory :: proc(t: ^testing.T) {
 	foreign_dir, foreign_err := storage.lstat(nil, path, A())
 	if !expect_ok(t, foreign_err) do return
 	if !expect_ok(t, storage.remove_empty_dir(nil, path, foreign_dir, A())) do return
-	when ODIN_OS != .Windows {
-		if !testing.expect(t, os.symlink(old, path) == nil) do return
-		expect_kind(t, storage.remove_empty_dir(nil, path, identity, A()), .Path_Failed)
-		link, le := storage.lstat(nil, path, A())
-		if !expect_ok(t, le) do return
-		testing.expect_value(t, link.kind, storage.File_Kind.Symlink)
-		if !expect_ok(t, storage.remove_file(nil, path, A())) do return
-	}
+	if !testing.expect(t, os.symlink(old, path) == nil) do return
+	expect_kind(t, storage.remove_empty_dir(nil, path, identity, A()), .Path_Failed)
+	link, le := storage.lstat(nil, path, A())
+	if !expect_ok(t, le) do return
+	testing.expect_value(t, link.kind, storage.File_Kind.Symlink)
+	if !expect_ok(t, storage.remove_file(nil, path, A())) do return
 	if !expect_ok(t, storage.remove_empty_dir(nil, old, identity, A())) do return
 	_, err = storage.lstat(nil, old, A())
 	expect_kind(t, err, .Not_Exist)
@@ -87,37 +85,35 @@ TestRemoveEmptyDirPreservesFileAtRemovalBoundary :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(actual), "unrelated file")
 }
 
-when ODIN_OS != .Windows {
-	@(test)
-	TestRemoveTreePreservesUnlinkPermissionError :: proc(t: ^testing.T) {
-		// Privileged callers can unlink entries from a read-only directory.
-		if os.get_euid() == 0 do return
-		root := temp_root(t)
-		defer drop_root(root)
-		dir := join(t, root, "read-only")
-		defer delete(dir, A())
-		path := join(t, dir, "file")
-		defer delete(path, A())
-		link := join(t, dir, "link")
-		defer delete(link, A())
-		if !expect_ok(t, storage.make_dir(nil, dir, A())) do return
-		write(t, nil, path, "fixture")
-		if !testing.expect(t, os.symlink(path, link) == nil) do return
-		if !testing.expect(t, os.chmod(dir, {.Read_User, .Execute_User}) == nil) do return
-		defer { testing.expect(t, os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) == nil) }
+@(test)
+TestRemoveTreePreservesUnlinkPermissionError :: proc(t: ^testing.T) {
+	// Privileged callers can unlink entries from a read-only directory.
+	if os.get_euid() == 0 do return
+	root := temp_root(t)
+	defer drop_root(root)
+	dir := join(t, root, "read-only")
+	defer delete(dir, A())
+	path := join(t, dir, "file")
+	defer delete(path, A())
+	link := join(t, dir, "link")
+	defer delete(link, A())
+	if !expect_ok(t, storage.make_dir(nil, dir, A())) do return
+	write(t, nil, path, "fixture")
+	if !testing.expect(t, os.symlink(path, link) == nil) do return
+	if !testing.expect(t, os.chmod(dir, {.Read_User, .Execute_User}) == nil) do return
+	defer { testing.expect(t, os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) == nil) }
 
-		for entry in ([2]string{path, link}) {
-			want := fmt.aprintf("unlinkat %s: permission denied", entry, allocator = A())
-			defer delete(want, A())
-			expect_error(t, storage.remove_tree(nil, entry, A()), .Path_Failed, want)
-		}
-		err := storage.remove_tree(nil, dir, A())
-		defer fault.destroy(&err)
-		testing.expect_value(t, err.kind, fault.Kind.Path_Failed)
-		testing.expect(t, strings.has_prefix(err.text, "unlinkat ") && strings.has_suffix(err.text, ": permission denied"))
+	for entry in ([2]string{path, link}) {
+		want := fmt.aprintf("unlinkat %s: permission denied", entry, allocator = A())
+		defer delete(want, A())
+		expect_error(t, storage.remove_tree(nil, entry, A()), .Path_Failed, want)
 	}
-
+	err := storage.remove_tree(nil, dir, A())
+	defer fault.destroy(&err)
+	testing.expect_value(t, err.kind, fault.Kind.Path_Failed)
+	testing.expect(t, strings.has_prefix(err.text, "unlinkat ") && strings.has_suffix(err.text, ": permission denied"))
 }
+
 
 @(test)
 TestRemoveTreeSpansDirectoryBatches :: proc(t: ^testing.T) {
@@ -147,7 +143,6 @@ TestReplaceFailureSteps :: proc(t: ^testing.T) {
 	steps := [?]storage.Step{.Create, .Chmod, .Write, .Sync_File, .Close, .Rename, .Open_Dir, .Sync_Dir}
 	safe_sys := storage.system()
 	for step in steps {
-		if ODIN_OS == .Windows && (step == .Open_Dir || step == .Sync_Dir) do continue
 		write(t, &safe_sys, path, "old")
 		plan := Fault_Plan{step, 1, 0}
 		fake := vaults.Fake_System{fault = inject_once, fault_data = &plan}
@@ -369,14 +364,12 @@ TestTreeAppendTruncateAndContainment :: proc(t: ^testing.T) {
 	if expect_ok(t, ye) do testing.expect(t, yes)
 	no, ne := storage.contains(&sys, other, path, A())
 	if expect_ok(t, ne) do testing.expect(t, !no)
-	when ODIN_OS != .Windows {
-		link := join(t, dir, "other")
-		defer delete(link, A())
-		if !testing.expect(t, os.symlink(other, link) == nil) do return
-		info, se := storage.lstat(&sys, link, A())
-		if expect_ok(t, se) do testing.expect_value(t, info.kind, storage.File_Kind.Symlink)
-		expect_kind(t, storage.remove_tree(&sys, dir, A()), .None)
-		outside, oe := storage.stat(&sys, other, A())
-		if expect_ok(t, oe) do testing.expect_value(t, outside.kind, storage.File_Kind.Directory)
-	}
+	link := join(t, dir, "other")
+	defer delete(link, A())
+	if !testing.expect(t, os.symlink(other, link) == nil) do return
+	info, se := storage.lstat(&sys, link, A())
+	if expect_ok(t, se) do testing.expect_value(t, info.kind, storage.File_Kind.Symlink)
+	expect_kind(t, storage.remove_tree(&sys, dir, A()), .None)
+	outside, oe := storage.stat(&sys, other, A())
+	if expect_ok(t, oe) do testing.expect_value(t, outside.kind, storage.File_Kind.Directory)
 }

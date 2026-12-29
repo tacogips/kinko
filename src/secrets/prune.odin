@@ -100,7 +100,7 @@ scan_prune_profile :: proc(sys: ^storage.System, profile: string, paths: map[str
 	if se != nil do return fault.out_of_memory()
 	counts := make(map[string]int, a) // safety: this overload only sets the allocator
 	for raw, i in raw_paths {
-		normalized[i], states[i] = normalize_stored_path(raw, NATIVE_PATH, a)
+		normalized[i], states[i] = normalize_stored_path(raw, a)
 		if states[i] == .No_Memory do return fault.out_of_memory()
 		if states[i] != .Absolute do continue
 		path := normalized[i]
@@ -115,8 +115,8 @@ scan_prune_profile :: proc(sys: ^storage.System, profile: string, paths: map[str
 		state := Path_State.Skipped
 		ae: mem.Allocator_Error
 		switch states[i] {
-		case .Empty, .Invalid:
-			item.reason, ae = invalid_prune_path(raw, states[i], a)
+		case .Empty:
+			item.reason, ae = invalid_prune_path(raw, a)
 		case .Relative:
 			item.reason = "stored path is relative"
 		case .Absolute:
@@ -144,11 +144,10 @@ scan_prune_profile :: proc(sys: ^storage.System, profile: string, paths: map[str
 }
 
 @(private)
-invalid_prune_path :: proc(raw: string, state: Stored_Path, a: mem.Allocator) -> (result: string, err: mem.Allocator_Error) {
+invalid_prune_path :: proc(raw: string, a: mem.Allocator) -> (result: string, err: mem.Allocator_Error) {
 	q := gostd.quote(raw, a) or_return
 	defer delete(q, a)
-	if state == .Empty do return strings.concatenate({"stored path ", q, " is invalid"}, a)
-	return strings.concatenate({"normalize stored path ", q, ": invalid argument"}, a)
+	return strings.concatenate({"stored path ", q, " is invalid"}, a)
 }
 
 // Failed uses the corresponding operation's error text supplied by classify_path.
@@ -206,10 +205,6 @@ stat_result :: proc(info: storage.Stat, err: fault.Error) -> Stat_Result {
 	if strings.has_suffix(err.text, ": permission denied") ||
 	   strings.has_suffix(err.text, ": operation not permitted") {
 		return .Denied
-	}
-	when ODIN_OS == .Windows {
-		buffer: [gostd.ERRNO_TEXT_MIN]byte
-		if strings.has_suffix(err.text, gostd.errno_text(5, buffer[:])) do return .Denied
 	}
 	return .Failed
 }

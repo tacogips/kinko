@@ -32,17 +32,21 @@ before using them. Keep the source repository and tap checkout distinct.
 
 ## Stage portable archives
 
-Use `<formula>-<version>-<platform>.tar.gz` with a top-level `bin/<executable>`.
-The tap suffixes for macOS are `darwin-arm64` and `darwin-x64`. Include
-`linux-arm64` or `linux-x64` when supported and tested. Odin calls x64 `amd64`.
-Only advertise platforms backed by verified artifacts.
+Use `<formula>-<version>-<platform>.tar.gz` with `bin/kinko`,
+`libexec/kinko-iroh`, `README.md`, `THIRD_PARTY_LICENSES`, and
+`RUST_LIBRARY_LICENSES.html`.
+The kinko tap uses `darwin-arm64`, `linux-arm64` and `linux-x64`.
+Odin calls x64 `amd64`. Verify each archived artifact.
 
-From macOS, run `mise run build:homebrew -- darwin-arm64 darwin-x64 linux-arm64 linux-x64`
-and `mise run homebrew:formula -- "$(cat VERSION)"`. Both use `.raven/homebrew`.
+From macOS arm64, make the pinned Rust toolchain with both Linux musl
+targets available and run `mise run helper:prepare`. Stage with
+`mise run build:homebrew -- darwin-arm64 linux-arm64 linux-x64` and render
+with `mise run homebrew:formula -- "$(cat VERSION)"`. Both use `.raven/homebrew`.
 Verify the archives with `mise exec -- python -B tests/release_scripts.py --check-homebrew .raven/homebrew`.
-The macOS executable uses system frameworks and has a macOS 13.0 minimum.
-The Linux executable is statically linked with musl. Run `version` on the
-unpacked executable on each target with isolated vault and bootstrap paths.
+The macOS executables use system libraries and have a macOS 13.0 minimum.
+Linux executables are statically linked with musl and verified as artifacts.
+The verifier runs macOS arm64 `version` with isolated vault and bootstrap
+paths, and checks the helper's protocol greeting.
 
 Archive only the staging tree, preserving executable permissions. Record the
 SHA-256 of each final archive. Keep build products and verification traces out
@@ -59,9 +63,9 @@ of the source commit.
    Match the tap's class naming, description, homepage and license conventions.
    Set the stable version and select each asset by OS and CPU. Use the exact
    GitHub release URL and SHA-256 for each branch. Restrict unsupported targets.
-   Install the staged binary with `bin.install`, install required libraries,
-   and add a `test do` block that runs a real command and asserts its output.
-   The kinko formula checks that `version` prints the staged version.
+   Install the CLI with `bin.install`, the helper with `libexec.install`,
+   and both license files with `prefix.install`. The kinko formula checks
+   that `version` prints the staged version and that the helper is executable.
 3. Run the following against the candidate tap in a clean Homebrew environment.
    Confirm Homebrew resolves the candidate checkout and the expected version.
    Use the actual formula token if it differs from the default.

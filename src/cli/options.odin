@@ -23,15 +23,11 @@ finalize :: proc(rt: ^app.Runtime, p: ^Parsed, explicit_dir: bool, sys: ^storage
 	}
 	if gostd.trim_space(opts.profile) == "" do return fault.fixed(1, "--profile must not be empty")
 	opts.path = app.normalize_path_input(opts.path)
-	paths := [?]struct { value: ^string, label: string }{
-		{&opts.path, "resolve --path"},
-		{&opts.data_dir, "resolve --kinko-dir"},
-		{&opts.config_path, "resolve --config"},
-	}
+	paths := [?]^string{&opts.path, &opts.data_dir, &opts.config_path}
 	for path in paths {
-		absolute, err := absolute_option(rt.env.cwd, path.value^, path.label, a)
+		absolute, err := absolute_option(rt.env.cwd, path^, a)
 		if err.kind != .None do return err
-		path.value^ = absolute
+		path^ = absolute
 	}
 	switch opts.keychain_preflight {
 	case "required", "best-effort", "off":
@@ -42,12 +38,8 @@ finalize :: proc(rt: ^app.Runtime, p: ^Parsed, explicit_dir: bool, sys: ^storage
 }
 
 @(private)
-absolute_option :: proc(cwd, raw, label: string, a: mem.Allocator) -> (string, fault.Error) {
+absolute_option :: proc(cwd, raw: string, a: mem.Allocator) -> (string, fault.Error) {
 	path, err := gostd.abs_path(cwd, raw, a)
-	switch err {
-	case .None: return path, {}
-	case .Out_Of_Memory: return "", fault.out_of_memory()
-	case .Invalid: return "", fault.wrap(fault.fixed(1, "invalid argument", .Invalid), label, a)
-	}
-	unreachable()
+	if err != nil do return "", fault.out_of_memory()
+	return path, {}
 }

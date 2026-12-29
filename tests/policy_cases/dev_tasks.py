@@ -43,7 +43,7 @@ def main():
         release = area / "staged archives"
         release.mkdir()
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        for target in ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"):
+        for target in ("darwin-arm64", "linux-arm64", "linux-x64"):
             archive = f"kinko-{version}-{target}.tar.gz"
             (release / f"{archive}.sha256").write_text(f"{'0' * 64}  {archive}\n", encoding="ascii")
 

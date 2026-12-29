@@ -26,6 +26,8 @@ This directory contains reference materials for system design and implementation
 | Bitwarden Secrets Manager Overview | https://bitwarden.com/help/secrets-manager-overview/ | Concepts: organizations, projects, machine accounts, access tokens |
 | Bitwarden Access Tokens | https://bitwarden.com/help/access-tokens/ | Machine-account access token format, scoping, and rotation |
 | Bitwarden Machine Accounts | https://bitwarden.com/help/machine-accounts/ | Project assignment and read versus read/write permission model |
+| iroh | https://github.com/n0-computer/iroh | Peer-to-peer connections of the helper program `kinko-iroh` |
+| Cargo configuration | https://doc.rust-lang.org/cargo/reference/config.html | Offline and isolated builds of the helper program |
 
 ## Reference Documents
 

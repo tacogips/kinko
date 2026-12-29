@@ -1,0 +1,34 @@
+Push vault secrets using a remote provider
+
+Usage:
+  kinko sync push [flags]
+
+Flags:
+      --allow-secret-argv             allow legacy BWS mutations to expose values in argv
+      --bws-config-file string        BWS config file
+      --bws-profile string            BWS config profile
+      --bws-server-url string         BWS server base URL
+      --bws-transport string          BWS transport: auto|cli-legacy (default "auto")
+      --delete string                 deletion policy: auto|keep|confirm (default "auto")
+      --dry-run                       print the sync plan without mutations
+      --exclude-key stringArray       exclude a key (repeatable)
+      --exclude-path stringArray      exclude a logical or local path (repeatable)
+      --exclude-profile stringArray   exclude a profile (repeatable)
+  -h, --help                          help for push
+      --json                          emit JSON output
+      --map-path stringArray          map logical anchor to an absolute root (repeatable)
+      --max-retries int               maximum transient read retries (default 5)
+      --on-conflict string            conflict policy: fail|local|remote|skip
+      --progress string               progress mode: auto|plain|none|jsonl (default "auto")
+      --project-id string             BWS project id
+      --provider string               sync provider (bws|iroh; default: sync.provider or the only configured one)
+      --resolve stringArray           resolve entry-id=policy (repeatable)
+      --resume string                 checkpoint policy: auto|require|never (default "auto")
+      --retry-max-delay duration      maximum retry delay (default 30s)
+      --select-key stringArray        select an exact key or glob:<pattern> (repeatable)
+      --select-path stringArray       select logical:<path> or local:<absolute-path> (repeatable)
+      --select-profile stringArray    select an exact profile (repeatable)
+      --shared string                 shared selection: include|exclude|only (default "include")
+      --timeout duration              how long to wait for the device (iroh) (default 10m0s)
+      --to string                     allowed device that receives the send (iroh)
+  -y, --yes                           confirm a plan containing deletion when --delete=confirm

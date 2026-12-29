@@ -83,6 +83,7 @@
     "src/bws/kernel": [],
     "src/cli": [
       "slap",
+      "src/peer",
       "src/admin",
       "src/app",
       "src/archive",
@@ -116,7 +117,8 @@
     ],
     "src/cli/kernel": [],
     "src/cli/providers.odin": [
-      "src/bws"
+      "src/bws",
+      "src/iroh"
     ],
     "src/fault": [],
     "src/folder": [
@@ -132,6 +134,33 @@
     ],
     "src/gostd": [],
     "src/input": [
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/iroh": [
+      "src/iroh/kernel",
+      "src/iroh/peers",
+      "src/provider",
+      "src/process",
+      "src/sync/model",
+      "src/app",
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/iroh/kernel": [],
+    "src/iroh/peers": [
+      "src/secret",
+      "src/fault",
+      "src/gostd"
+    ],
+    "src/peer": [
+      "src/iroh/peers",
+      "src/session",
+      "src/vault",
+      "src/storage",
       "src/app",
       "src/secret",
       "src/fault",
@@ -222,6 +251,7 @@
     ],
     "src/sync/run": [
       "src/sync/run/durable",
+      "src/sync/run/one_shot",
       "src/sync",
       "src/sync/model",
       "src/sync/kernel",
@@ -237,6 +267,7 @@
       "src/gostd"
     ],
     "src/sync/run/durable": [],
+    "src/sync/run/one_shot": [],
     "src/vault": [
       "src/vault/kernel",
       "src/storage",
@@ -252,6 +283,8 @@
     "src/archive/kernel": "archive_kernel",
     "src/bws/kernel": "transport",
     "src/cli/kernel": "cli_kernel",
+    "src/iroh/kernel": "iroh_kernel",
+    "src/iroh/peers": "iroh_peers",
     "src/process/kernel": "capture",
     "src/session/kernel": "session_kernel",
     "src/sync": "kinko_sync",

@@ -70,7 +70,7 @@ def native_mutant(label, file, edits, expected):
         parity.unlink()
         parity.mkdir()
         shutil.copytree(ROOT / "tests/parity/admin", parity / "admin")
-        binary = private / ("admin_mutant.exe" if os.name == "nt" else "admin_mutant")
+        binary = private / "admin_mutant"
         names = ",".join(f"parity_admin.{name}" for name in expected)
         cmd = ["odin", "test", "tests/parity/admin", "-o:none", "-vet",
                "-ignore-unknown-attributes", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",

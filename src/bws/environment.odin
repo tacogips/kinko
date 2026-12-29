@@ -32,13 +32,7 @@ isolated_config_contents :: proc(endpoints: Endpoints, a: mem.Allocator) -> (str
 
 make_home :: proc(env: app.Environment, a: mem.Allocator) -> (string, fault.Error) {
 	parent := env_get(env, "TMPDIR")
-	when ODIN_OS == .Windows {
-		temp, e := bws_temp_directory(a)
-		if e != nil || temp == "" do return "", fault.fixed(1, "could not resolve the temporary directory")
-		parent = temp
-	} else {
-		if parent == "" do parent = "/tmp"
-	}
+	if parent == "" do parent = "/tmp"
 	sys := storage.system()
 	for _ in 0..<10_000 {
 		random: u32
@@ -77,20 +71,18 @@ isolated_environment :: proc(c: ^Client, home: ^string, a: mem.Allocator) -> ([]
 	if ae != nil do return nil, fault.out_of_memory()
 	e = write_child_config(config_file, contents, a)
 	if e.kind != .None do return nil, e
-	names := [?]string{"BWS_ACCESS_TOKEN", "HOME", "BWS_CONFIG_FILE", "BWS_PROFILE", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT"}
+	names := [?]string{"BWS_ACCESS_TOKEN", "HOME", "BWS_CONFIG_FILE", "BWS_PROFILE", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 	values := [len(names)]string{0 = c.token, 1 = path, 2 = config_file, 3 = "default"}
-	n := len(names) - 1
-	when ODIN_OS == .Windows do n += 1
-	count := 4 + (1 when ODIN_OS == .Windows else 0)
-	for i in 4..<n {
+	count := 4
+	for i in 4..<len(names) {
 		values[i] = env_get(c.env, names[i])
-		if values[i] != "" && i != len(names) - 1 do count += 1
+		if values[i] != "" do count += 1
 	}
 	result, re := make([]string, count, a)
 	if re != nil do return nil, fault.out_of_memory()
 	at := 0
-	for i in 0..<n {
-		if i >= 4 && i != len(names) - 1 && values[i] == "" do continue
+	for i in 0..<len(names) {
+		if i >= 4 && values[i] == "" do continue
 		entry, ee := strings.concatenate({names[i], "=", values[i]}, a)
 		if ee != nil do return nil, fault.out_of_memory()
 		result[at] = entry

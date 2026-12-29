@@ -3,7 +3,7 @@
   "check": ["tests/errno_vectors"],
   "programs": [{"package": "tests/errno_vectors", "name": "errno_vectors"}],
   "scripts": [
-    ["python", "-B", "tests/release_scripts.py"],
+    {"argv": ["python", "-B", "tests/release_scripts.py"], "heavy": true},
     ["gitleaks", "dir", "--redact", "."],
     ["shellcheck", "scripts/build-target.sh", "scripts/build-release.sh", "scripts/build-homebrew-release.sh", "scripts/render-homebrew-formula.sh"]
   ]

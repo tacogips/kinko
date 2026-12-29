@@ -120,14 +120,16 @@ field_equal :: proc(name, tag: string) -> bool {
 type_error :: proc(v: gostd.Json_Value, structure, field, target: string, a: mem.Allocator) -> fault.Error {
 	names := [?]string{"null", "bool", "number", "string", "array", "object"}
 	if structure == "" do return message(a, "json: cannot unmarshal ", names[v.kind], " into Go value of type ", target)
-	return message(a, "json: cannot unmarshal ", names[v.kind], " into Go struct field ", structure, ".", field, " of type ", target)
+	last := field[strings.last_index_byte(field, '.') + 1:]
+	into := "" if last != "" && strings.trim_left(last, "0123456789") == "" else "Go struct field "
+	return message(a, "json: cannot unmarshal ", names[v.kind], " into ", into, structure, ".", field, " of type ", target)
 }
 
 @(private)
-decode_record :: proc(node: gostd.Json_Value, dst: ^Record, index: int, a: mem.Allocator) -> fault.Error {
-	index_buf: [32]byte
-	prefix := fmt.bprintf(index_buf[:], "folders.%d", index)
+decode_record :: proc(node: gostd.Json_Value, dst: ^Record, key: string, index: int, a: mem.Allocator) -> fault.Error {
 	if node.kind == .Null do return {}
+	index_buf: [48]byte
+	prefix := fmt.bprintf(index_buf[:], "%s.%d", key, index)
 	if node.kind != .Object do return type_error(node, "folderConfigPayload", prefix, "kinko.FolderRecord", a)
 	fields := record_fields(dst)
 	for member in node.members {
@@ -135,7 +137,7 @@ decode_record :: proc(node: gostd.Json_Value, dst: ^Record, index: int, a: mem.A
 			if !field_equal(member.name, tag) do continue
 			if member.value.kind == .Null do break
 			if member.value.kind != .String {
-				field_buf: [64]byte
+				field_buf: [48 + 64]byte
 				field := fmt.bprintf(field_buf[:], "%s.%s", prefix, member.name)
 				target := "time.Time" if i >= 5 else "string"
 				return type_error(member.value, "folderConfigPayload", field, target, a)
@@ -144,7 +146,7 @@ decode_record :: proc(node: gostd.Json_Value, dst: ^Record, index: int, a: mem.A
 			time_buf: [35]byte
 			if i >= 5 {
 				normalized, ok := gostd.normalize_rfc3339(value, time_buf[:])
-				if !ok do return quoted_error(a, "parsing time ", value, ": invalid RFC 3339 time")
+				if !ok do return time_error(value, a)
 				value = normalized
 			}
 			owned, ae := strings.clone(value, a)
@@ -175,7 +177,7 @@ decode_records :: proc(root: gostd.Json_Value, r: ^Records, a: mem.Allocator) ->
 		}
 		if resize(&r.items, len(nodes)) != nil do return fault.out_of_memory()
 		for node, i in nodes {
-			err := decode_record(node, &r.items[i], i, a)
+			err := decode_record(node, &r.items[i], member.name, i, a)
 			if err.kind != .None do return err
 		}
 	}

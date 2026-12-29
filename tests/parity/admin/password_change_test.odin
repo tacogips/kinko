@@ -1,6 +1,7 @@
 #+test
 package parity_admin
 
+import "core:crypto"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
@@ -143,6 +144,49 @@ TestPasswordChangeRenameFailureLeavesVaultAndSessionIntact :: proc(t: ^testing.T
 	fails(t, admin.password_change(&f.host, CHANGE), 13, "Failed to persist password update atomically. No changes were applied.")
 	testing.expect_value(t, read(t, &f, f.meta), before)
 	expect_session(t, &f, true)
+}
+
+Meta_Sync_Fault :: struct { directory: string, attempted, failures: int }
+
+@(test)
+password_change_reports_unsynced_commit :: proc(t: ^testing.T) {
+	for failures in ([2]int{1, 2}) {
+		f: Fixture
+		defer destroy(&f)
+		if !setup(t, &f) do return
+		syncs := Meta_Sync_Fault{path(&f, "vault"), 0, failures}
+		f.clock.fault_data = &syncs
+		f.clock.fault = proc(data: rawptr, step: storage.Step, path: string) -> storage.Os_Code {
+			s := (^Meta_Sync_Fault)(data)
+			if step != .Sync_Dir || path != s.directory do return 0
+			s.attempted += 1
+			return 5 if s.attempted <= s.failures else 0
+		}
+		send(&f, "pw\nnext-fixture\n")
+		err := admin.password_change(&f.host, CHANGE)
+		defer fault.destroy(&err)
+		testing.expect_value(t, fault.exit_status(err), 13)
+		testing.expect_value(t, syncs.attempted, 2)
+		testing.expect_value(t, stdout(&f), "")
+		if failures == 1 {
+			testing.expect_value(t, err.text, "Failed to persist password update atomically. No changes were applied.")
+			password_works(t, &f, PASS)
+			password_works(t, &f, "next-fixture", false)
+		} else {
+			testing.expect_value(t, err.text, "Failed to confirm password update, and rollback failed. The new password may already be in effect.")
+			meta, load_err := vault.load_meta(&f.sys, dir(&f), context.allocator)
+			if !ok(t, load_err) do return
+			defer vault.destroy_meta(&meta)
+			dek: vault.Dek
+			defer crypto.zero_explicit(&dek, size_of(dek))
+			old_err := vault.unwrap_dek(&meta, PASS, &dek, context.allocator)
+			new_err := vault.unwrap_dek(&meta, "next-fixture", &dek, context.allocator)
+			defer fault.destroy(&old_err)
+			defer fault.destroy(&new_err)
+			testing.expect(t, (old_err.kind == .None && new_err.kind == .Decrypt_Failed) ||
+				(new_err.kind == .None && old_err.kind == .Decrypt_Failed))
+		}
+	}
 }
 
 STALE :: `{"pid":1003,"hostname":"test-host","created_at":"1970-01-01T00:00:00Z"}`

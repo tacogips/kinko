@@ -38,7 +38,6 @@ benchmark :: proc(n: int) -> bool {
 		key := fmt.aprintf("VALUE_%d", i, allocator = a)
 		profile := fmt.aprintf("profile-%d", i % 50, allocator = a)
 		path := "/fixture"
-		when ODIN_OS == .Windows do path = "\\??\\c:\\fixture"
 		entry = {{profile = profile, path = path}, key, LOCAL_VALUE}
 		if i >= len(remote) do continue
 		id := model.Identity{provider = PROVIDER, realm = c.boundary.realm, machine = MACHINE, profile = profile, scope = "path", key = key}

@@ -52,6 +52,7 @@ native_open :: proc(path: string, mode: Open_Mode, a: mem.Allocator) -> (Handle,
 	flags: posix.O_Flags = {.CLOEXEC}
 	switch mode {
 	case .Read:
+	case .Read_Regular: flags += {.NOFOLLOW, .NONBLOCK}
 	case .Replace, .Intent, .Lock: flags += {.WRONLY, .CREAT, .EXCL}
 	case .Append_New: flags += {.RDWR, .APPEND, .CREAT, .EXCL}
 	case .Append: flags += {.RDWR, .APPEND, .NOFOLLOW}

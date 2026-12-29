@@ -8,6 +8,6 @@ The D-Bus tables contain hexadecimal request and reply frames encoded by godbus 
 
 The benchmark baseline is the median of five samples of 10,000 consecutive Go `loadUnlockedDEK` calls on macOS arm64 after 100 warmup calls. The benchmark used Go 1.27.3, the temporary vault, and the in-memory store.
 
-The Darwin command vectors run with an injected subprocess runner. The Linux and Windows stores have compiler coverage, and native store behavior on those platforms is unverified. The D-Bus protocol tests run against a scripted peer on the host.
+The Darwin command vectors run with an injected subprocess runner. The Linux store has compiler coverage. Native Secret Service behavior is unverified. The D-Bus protocol tests run against a scripted peer on the host.
 
 `go-doctor.json` records seven Go `doctor` results for token files in a temporary vault without keychain access. The unreadable-file case replaces the temporary root with `{root}` and retains the rest of the diagnostic exactly.

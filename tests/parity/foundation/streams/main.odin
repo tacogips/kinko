@@ -26,7 +26,7 @@ main :: proc() {
 		fd, fd_ok := strconv.parse_int(os.args[2], 10)
 		n, n_ok := strconv.parse_int(os.args[4], 10)
 		if !fd_ok || !n_ok || n < 0 || n > 1 << 20 do os.exit(2)
-		when ODIN_OS != .Windows do prepare_signal(os.args[3])
+		prepare_signal(os.args[3])
 		out := app.Output{file = os.stdout, name = "/dev/stdout"}
 		owned := false
 		if fd == 2 {

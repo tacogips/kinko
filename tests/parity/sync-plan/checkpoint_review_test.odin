@@ -16,9 +16,6 @@ mapped_pull_rejects_local_and_remote_aliases :: proc(t: ^testing.T) {
 	a := arena_for(t, &arena)
 	defer virtual.arena_destroy(&arena)
 	root, path, physical := "/work", "/work/demo", "local:/work/demo"
-	when ODIN_OS == .Windows {
-		root, path, physical = `\??\c:\work`, `\??\c:\work\demo`, `local:\??\c:\work\demo`
-	}
 	logical :: "logical:work/demo"
 	maps := [1]model.Path_Map{{"work", root}}
 	formats := [?]^model.Format{&format.FORMAT, &peer.PEER_FORMAT}
@@ -77,9 +74,6 @@ mapped_pull_checks_stored_destinations :: proc(t: ^testing.T) {
 	a := arena_for(t, &arena)
 	defer virtual.arena_destroy(&arena)
 	root, path, physical := "/work", "/work/demo", "local:/work/demo"
-	when ODIN_OS == .Windows {
-		root, path, physical = `\??\c:\work`, `\??\c:\work\demo`, `local:\??\c:\work\demo`
-	}
 	f := &format.FORMAT
 	c := context_for(f, a)
 	c.path_maps = {{"work", root}}

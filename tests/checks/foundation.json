@@ -51,11 +51,7 @@
     }
   ],
   "scripts": [
-    [
-      "python",
-      "-B",
-      "tests/test_package_checks.py"
-    ],
+    {"argv": ["python", "-B", "tests/test_package_checks.py"], "heavy": true, "needs": ["veil"]},
     [
       "python",
       "-B",

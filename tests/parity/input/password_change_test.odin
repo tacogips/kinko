@@ -27,61 +27,39 @@ TestNormalizeConfirmedPassword_TrimsBeforeComparison :: proc(t: ^testing.T) {
 
 @(test)
 TestReadPasswordFromFD_RejectsOversizedInput :: proc(t: ^testing.T) {
-	when ODIN_OS == .Windows {
-		check_fd_unsupported(t)
-	} else {
-		r, w, pipe_err := os.pipe()
-		if !testing.expect(t, pipe_err == nil) do return
-		defer testing.expect(t, os.close(r) == nil)
-		payload: [4097]byte
-		for &b in payload do b = 'a'
-		written, write_err := os.write(w, payload[:])
-		close_err := os.close(w)
-		if !testing.expect(t, close_err == nil && write_err == nil && written == len(payload)) do return
-		value: secret.Secret
-		secret.init(&value, context.allocator)
-		defer secret.destroy(&value)
-		env := app.Environment{vars = {"KINKO_PASSWORD_FD_TIMEOUT=1s"}}
-		err := input.read_fd(&env, int(os.fd(r)), &value)
-		defer fault.destroy(&err)
-		testing.expect_value(t, err.text, "password input exceeds maximum size (4096 bytes)")
-		testing.expect(t, secret.view(&value) == "")
-	}
+	r, w, pipe_err := os.pipe()
+	if !testing.expect(t, pipe_err == nil) do return
+	defer testing.expect(t, os.close(r) == nil)
+	payload: [4097]byte
+	for &b in payload do b = 'a'
+	written, write_err := os.write(w, payload[:])
+	close_err := os.close(w)
+	if !testing.expect(t, close_err == nil && write_err == nil && written == len(payload)) do return
+	value: secret.Secret
+	secret.init(&value, context.allocator)
+	defer secret.destroy(&value)
+	env := app.Environment{vars = {"KINKO_PASSWORD_FD_TIMEOUT=1s"}}
+	err := input.read_fd(&env, int(os.fd(r)), &value)
+	defer fault.destroy(&err)
+	testing.expect_value(t, err.text, "password input exceeds maximum size (4096 bytes)")
+	testing.expect(t, secret.view(&value) == "")
 }
 
 @(test)
 TestReadPasswordFromFD_TimesOutOnNonEOFStream :: proc(t: ^testing.T) {
-	when ODIN_OS == .Windows {
-		check_fd_unsupported(t)
-	} else {
-		r, w, pipe_err := os.pipe()
-		if !testing.expect(t, pipe_err == nil) do return
-		defer testing.expect(t, os.close(r) == nil)
-		defer testing.expect(t, os.close(w) == nil)
-		value: secret.Secret
-		secret.init(&value, context.allocator)
-		defer secret.destroy(&value)
-		env := app.Environment{vars = {"KINKO_PASSWORD_FD_TIMEOUT=50ms"}}
-		err := input.read_fd(&env, int(os.fd(r)), &value)
-		defer fault.destroy(&err)
-		testing.expect_value(t, err.text, "password input read timed out after 50ms")
-	}
+	r, w, pipe_err := os.pipe()
+	if !testing.expect(t, pipe_err == nil) do return
+	defer testing.expect(t, os.close(r) == nil)
+	defer testing.expect(t, os.close(w) == nil)
+	value: secret.Secret
+	secret.init(&value, context.allocator)
+	defer secret.destroy(&value)
+	env := app.Environment{vars = {"KINKO_PASSWORD_FD_TIMEOUT=50ms"}}
+	err := input.read_fd(&env, int(os.fd(r)), &value)
+	defer fault.destroy(&err)
+	testing.expect_value(t, err.text, "password input read timed out after 50ms")
 }
 
-when ODIN_OS == .Windows {
-	check_fd_unsupported :: proc(t: ^testing.T) {
-		r, w, pipe_err := os.pipe()
-		if !testing.expect(t, pipe_err == nil) do return
-		defer testing.expect(t, os.close(r) == nil)
-		defer testing.expect(t, os.close(w) == nil)
-		value: secret.Secret
-		secret.init(&value, context.allocator)
-		defer secret.destroy(&value)
-		err := input.read_fd(nil, int(os.fd(r)), &value)
-		defer fault.destroy(&err)
-		testing.expect_value(t, err.text, "fd password input is not supported on this platform; use --current-stdin/--new-stdin")
-	}
-}
 
 @(test)
 TestPasswordFDReadTimeout_InvalidEnvFallsBackToDefault :: proc(t: ^testing.T) {

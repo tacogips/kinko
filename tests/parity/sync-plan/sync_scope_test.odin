@@ -12,19 +12,15 @@ import "../../../src/sync/model"
 TestDeriveScopeHashFixedVectorsAndSeparation :: proc(t: ^testing.T) {
 	hash := format.scope_hash(1, "", "shared", "")
 	testing.expect_value(t, string(hash[:]), "402883a7")
-	when ODIN_OS != .Windows {
-		path := format.scope_hash(1, "p<1>", "path", "/w/é&")
-		other := format.scope_hash(1, "p<2>", "path", "/w/é&")
-		testing.expect_value(t, string(path[:]), "d238664a")
-		testing.expect(t, path != other && other != hash)
-	}
+	path := format.scope_hash(1, "p<1>", "path", "/w/é&")
+	other := format.scope_hash(1, "p<2>", "path", "/w/é&")
+	testing.expect_value(t, string(path[:]), "d238664a")
+	testing.expect(t, path != other && other != hash)
 }
 
 @(test)
 TestDeriveScopeHashNormalizesTrailingSlash :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		testing.expect(t, format.scope_hash(1, "profile", "path", "/fixture/project/") == format.scope_hash(1, "profile", "path", "/fixture/project"))
-	}
+	testing.expect(t, format.scope_hash(1, "profile", "path", "/fixture/project/") == format.scope_hash(1, "profile", "path", "/fixture/project"))
 }
 
 @(test)
@@ -52,17 +48,12 @@ TestDetectScopeHashCollisions :: proc(t: ^testing.T) {
 	a := arena_for(t, &arena)
 	defer virtual.arena_destroy(&arena)
 	left, right := "/x", "/y"
-	when ODIN_OS == .Windows {
-		left, right = `\??\c:\x`, `\??\c:\y`
-	}
 	scopes := [?]model.Scope{{profile = "p", path = left}, {profile = "p", path = right}}
 	testing.expect_value(t, format.check_scopes(scopes[:], a).text, "")
 	err := format.check_scopes_with_hash(scopes[:], a, fake_scope_hash)
 	testing.expect_value(t, err.code, 11)
 	testing.expect(t, strings.has_prefix(err.text, "Scope hash collision 00000000 between"))
-	when ODIN_OS != .Windows {
-		testing.expect_value(t, err.text, `Scope hash collision 00000000 between profile="p" path="/x" and profile="p" path="/y".`)
-	}
+	testing.expect_value(t, err.text, `Scope hash collision 00000000 between profile="p" path="/x" and profile="p" path="/y".`)
 }
 
 
@@ -99,24 +90,22 @@ check_name_error_survives_temp_allocator_reset :: proc(t: ^testing.T) {
 
 @(test)
 TestBWSNoteEncodeParseAndVerify :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		arena: virtual.Arena
-		a := arena_for(t, &arena)
-		defer virtual.arena_destroy(&arena)
-		n := format.Note{1, MACHINE, "p<1>", "path", "/w/é&/", "K1"}
-		text, err := format.encode_note(n, a)
-		testing.expect_value(t, err.text, "")
-		testing.expect_value(t, text, `{"kinko_sync_format":1,"machine_id":"0123456789abcdef","profile":"p\u003c1\u003e","scope":"path","path":"/w/é\u0026","key":"K1"}`)
-		got, parse_err := format.parse_note(text, a)
-		testing.expect_value(t, parse_err.text, "")
-		testing.expect_value(t, got.path, "/w/é&")
-		testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_d238664a_K1", n).text, "")
-		testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_d238664a_K2", got).text, "BWS note key does not match secret name")
-		testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_a238664a_K1", got).text, "BWS note scope does not match secret name")
-		failure := Fail_Allocator{backing = context.allocator, fail_at = 0}
-		failing := mem.Allocator{fail_allocation, &failure}
-		testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_d238664a_K1", n, failing).kind, .Out_Of_Memory)
-	}
+	arena: virtual.Arena
+	a := arena_for(t, &arena)
+	defer virtual.arena_destroy(&arena)
+	n := format.Note{1, MACHINE, "p<1>", "path", "/w/é&/", "K1"}
+	text, err := format.encode_note(n, a)
+	testing.expect_value(t, err.text, "")
+	testing.expect_value(t, text, `{"kinko_sync_format":1,"machine_id":"0123456789abcdef","profile":"p\u003c1\u003e","scope":"path","path":"/w/é\u0026","key":"K1"}`)
+	got, parse_err := format.parse_note(text, a)
+	testing.expect_value(t, parse_err.text, "")
+	testing.expect_value(t, got.path, "/w/é&")
+	testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_d238664a_K1", n).text, "")
+	testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_d238664a_K2", got).text, "BWS note key does not match secret name")
+	testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_a238664a_K1", got).text, "BWS note scope does not match secret name")
+	failure := Fail_Allocator{backing = context.allocator, fail_at = 0}
+	failing := mem.Allocator{fail_allocation, &failure}
+	testing.expect_value(t, format.check_name(MACHINE, "0123456789abcdef_d238664a_K1", n, failing).kind, .Out_Of_Memory)
 }
 
 @(test)

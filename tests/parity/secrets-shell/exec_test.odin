@@ -47,6 +47,21 @@ child_path :: proc(t: ^testing.T) -> string {
 }
 
 @(test)
+exec_all_reports_first_invalid_key_in_order :: proc(t: ^testing.T) {
+	r: Rig
+	start(t, &r)
+	defer finish(&r)
+	helper := child_path(t)
+	if helper == "" do return
+	// The normal vault writer sorts maps. Seal the fixture in its original order.
+	write_codec_fixture(t, &r, `{"profiles":{},"shared":{"2BAD":"second","1BAD":"first","GOOD":"valid"}}`)
+	marker := path_at(&r, "exec-marker", context.temp_allocator)
+	check(t, shell.exec(&r.host, {all = true, cmd_args = {helper, "env", marker, "GOOD"}}),
+		1, "invalid environment key \"1BAD\"")
+	testing.expect(t, !os.exists(marker))
+}
+
+@(test)
 exec_passes_values_only_in_selected_child_environment :: proc(t: ^testing.T) {
 	r: Rig
 	start(t, &r, "FOO=parent-value", "PARENT_ONLY=parent-kept")
@@ -123,9 +138,7 @@ exec_checks_child_words_and_reports_child_status :: proc(t: ^testing.T) {
 	check(t, shell.exec(&r.host, {all = true, cmd_args = {helper, "exit", "1"}}), 1, "exit status 1")
 	check(t, shell.exec(&r.host, {all = true, cmd_args = {helper, "exit", "127"}}), 127, "exit status 127")
 	check(t, shell.exec(&r.host, {all = true, cmd_args = {helper, "exit", "255"}}), 255, "exit status 255")
-	when ODIN_OS != .Windows {
-		check(t, shell.exec(&r.host, {all = true, cmd_args = {helper, "signal", "15"}}), 255, "signal: terminated")
-	}
+	check(t, shell.exec(&r.host, {all = true, cmd_args = {helper, "signal", "15"}}), 255, "signal: terminated")
 	seed(t, &r, "NUL_VALUE", "value\x00suffix")
 	check(t, shell.exec(&r.host, {env = "NUL_VALUE", cmd_args = {helper, "exit", "0"}}), 1, "environment variable contains NUL")
 	audit_output(t, &r)

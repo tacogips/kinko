@@ -50,7 +50,7 @@ sync_reconcile :: proc(h: ^Host, o: Reconcile_Options) -> fault.Error {
 	defer close_snapshot(&s)
 	d, err := maintenance_snapshot(h, o.common, .Reconcile, false, &s)
 	if err.kind != .None do return err
-	p, open_err := maintenance_provider(h, o.common, &s, d)
+	p, open_err := maintenance_provider(h, o.common, &s, d, .Reconcile)
 	defer close_provider(&p)
 	if open_err.kind != .None do return open_err
 	batch, problem := p.list(p.data, a)

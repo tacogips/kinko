@@ -212,11 +212,9 @@ fake_restored :: proc() -> archive.Restored {
 }
 
 expect_private :: proc(t: ^testing.T, path: string, mode := os.Permissions{.Read_User, .Write_User}) {
-	when ODIN_OS != .Windows {
-		info, err := os.lstat(path, A())
-		if testing.expect(t, err == nil) {
-			defer os.file_info_delete(info, A())
-			testing.expect_value(t, info.mode & os.Permissions_All, mode)
-		}
+	info, err := os.lstat(path, A())
+	if testing.expect(t, err == nil) {
+		defer os.file_info_delete(info, A())
+		testing.expect_value(t, info.mode & os.Permissions_All, mode)
 	}
 }

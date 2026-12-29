@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import signal
@@ -17,19 +18,14 @@ import time
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
-if os.name == "posix":
-    import pwd
-
-    REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
-else:
-    REAL_HOME = Path.home()
+REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 ORACLE = REAL_HOME / ".builds/kinko-oracle/kinko-go"
 ORACLE_BIN = ORACLE.with_name("kinko-go.bin")
 DEFAULT_TIMEOUT = 60
 SERVICE = "kinko-session-wrap"
 ACCOUNT = re.compile(r"kinko-session-wrap:[0-9a-f]{64}\Z")
-RESERVED = {"HOME", "USERPROFILE", "KINKO_DATA_DIR", "KINKO_CONFIG", "KINKO_ORACLE_NO_KEYCHAIN"}
+RESERVED = {"HOME", "KINKO_DATA_DIR", "KINKO_CONFIG", "KINKO_ORACLE_NO_KEYCHAIN"}
 
 
 class Result(NamedTuple):
@@ -55,6 +51,15 @@ def output_root() -> Path:
 
 
 def build(name: str, release: bool = False) -> Path:
+    if not release and os.environ.get("KINKO_CHECK_PROGRAM_ROOT"):
+        configured = os.environ.get(f"KINKO_TEST_{name.upper()}")
+        if configured:
+            try:
+                binary = Path(configured).resolve(strict=True)
+                if binary.is_file() and binary.is_relative_to(output_root()):
+                    return binary
+            except (OSError, RuntimeError):
+                pass
     command = [sys.executable, "-B", str(ROOT / "scripts/package_checks.py"), "program", name]
     if release:
         command.append("--release")
@@ -73,13 +78,9 @@ def _program(program: Path) -> Path:
 
 
 def _child_env(tmp: Path, data: Path, config: Path, extra: dict[str, str]) -> dict[str, str]:
-    if os.name == "nt":
-        system = os.environ.get("SYSTEMROOT", r"C:\Windows")
-        fixed = {"SYSTEMROOT": system, "PATH": str(Path(system) / "System32")}
-    else:
-        fixed = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
-        if sys.platform.startswith("linux") and "DBUS_SESSION_BUS_ADDRESS" in os.environ:
-            fixed["DBUS_SESSION_BUS_ADDRESS"] = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+    fixed = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+    if sys.platform.startswith("linux") and "DBUS_SESSION_BUS_ADDRESS" in os.environ:
+        fixed["DBUS_SESSION_BUS_ADDRESS"] = os.environ["DBUS_SESSION_BUS_ADDRESS"]
     result = dict(fixed, HOME=str(REAL_HOME), TMPDIR=str(tmp), TZ="UTC", LC_ALL="C",
                   KINKO_DATA_DIR=str(data), KINKO_CONFIG=str(config))
     for name, value in extra.items():
@@ -121,54 +122,25 @@ def _safe_args(args: list[str]) -> None:
 
 
 def _reap(process: subprocess.Popen, deadline: float) -> int:
-    if hasattr(os, "wait4"):
-        try:
-            while True:
-                pid, status, usage = os.wait4(process.pid, os.WNOHANG)
-                if pid:
-                    process.returncode = os.waitstatus_to_exitcode(status)
-                    return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(process.args[0], 0)
-                time.sleep(min(remaining, 0.002))
-        finally:
-            if process.returncode is None:
-                # Avoid Popen.poll here, which would reap the child before wait4.
-                try:
-                    os.kill(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                _, status, _ = os.wait4(process.pid, 0)
-                process.returncode = os.waitstatus_to_exitcode(status)
     try:
-        process.wait(timeout=max(0, deadline - time.monotonic()))
-        return _windows_peak(process)
+        while True:
+            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            if pid:
+                process.returncode = os.waitstatus_to_exitcode(status)
+                return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args[0], 0)
+            time.sleep(min(remaining, 0.002))
     finally:
         if process.returncode is None:
-            process.kill()
-            process.wait()
-
-
-def _windows_peak(process: subprocess.Popen) -> int:
-    import ctypes
-    from ctypes import wintypes
-
-    class Counters(ctypes.Structure):
-        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD),
-                    ("peak", ctypes.c_size_t), ("working", ctypes.c_size_t),
-                    ("peak_paged", ctypes.c_size_t), ("paged", ctypes.c_size_t),
-                    ("peak_nonpaged", ctypes.c_size_t), ("nonpaged", ctypes.c_size_t),
-                    ("pagefile", ctypes.c_size_t), ("peak_pagefile", ctypes.c_size_t)]
-
-    counters = Counters()
-    counters.cb = ctypes.sizeof(counters)
-    query = ctypes.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
-    query.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
-    query.restype = wintypes.BOOL
-    if not query(int(process._handle), ctypes.byref(counters), counters.cb):
-        raise ctypes.WinError(ctypes.get_last_error())
-    return counters.peak
+            # Avoid Popen.poll here, which would reap the child before wait4.
+            try:
+                os.kill(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            _, status, _ = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
 
 
 def _accounts(path: Path) -> set[str]:
@@ -187,7 +159,7 @@ def _record_accounts(path: Path) -> None:
     alternate = _safe_path(path, path / "at")
     try:
         parents.extend(candidate for candidate in alternate.iterdir()
-                       if not candidate.is_symlink() and not candidate.is_junction() and candidate.is_dir())
+                       if not candidate.is_symlink() and candidate.is_dir())
     except OSError:
         pass
     current = set()
@@ -196,7 +168,7 @@ def _record_accounts(path: Path) -> None:
         metadata = data / "vault/meta.v1.json"
         # A scenario may deliberately use a symlink to exercise rejection.
         try:
-            if any(p.is_symlink() or p.is_junction() for p in (data, data / "vault", metadata)):
+            if any(p.is_symlink() for p in (data, data / "vault", metadata)):
                 continue
             if not metadata.is_file():
                 continue
@@ -243,15 +215,6 @@ def _delete_account(account: str) -> None:
                                 stderr=subprocess.PIPE, timeout=30)
         if result.returncode not in (0, 1) or result.stderr:
             raise RuntimeError(f"could not delete temporary Secret Service account {account}")
-    elif os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-
-        delete = ctypes.WinDLL("Advapi32", use_last_error=True).CredDeleteW
-        delete.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD)
-        delete.restype = wintypes.BOOL
-        if not delete(f"{SERVICE}:{account}", 1, 0) and ctypes.get_last_error() != 1168:
-            raise ctypes.WinError(ctypes.get_last_error())
 
 
 def recover(path: Path) -> None:
@@ -267,19 +230,17 @@ def _remove_tree(path: Path) -> None:
         shutil.rmtree(path)
         return
     except PermissionError:
-        # Scenarios can leave inaccessible directories or Windows read-only files.
+        # Scenarios can leave inaccessible directories.
         pass
 
     def restore_access(directory: Path) -> None:
         directory.chmod(stat.S_IRWXU)
         for child in directory.iterdir():
-            if child.is_symlink() or child.is_junction():
+            if child.is_symlink():
                 continue
             info = child.lstat()
             if stat.S_ISDIR(info.st_mode):
                 restore_access(child)
-            elif os.name == "nt" and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                child.chmod(info.st_mode | stat.S_IWRITE)
 
     restore_access(path)
     shutil.rmtree(path)
@@ -335,11 +296,6 @@ class Root:
         if at:
             if at in (".", "..") or any(char in at for char in ("/", "\\", "\0")):
                 raise ValueError("invalid alternate data directory name")
-            if os.name == "nt":
-                import ntpath
-
-                if ntpath.isreserved(at) or Path(at).drive:
-                    raise ValueError("invalid Windows data directory name")
             alternate = _safe_path(self.path, self.path / "at")
             alternate.mkdir(mode=0o700, exist_ok=True)
             parent = _safe_path(self.path, alternate / at)

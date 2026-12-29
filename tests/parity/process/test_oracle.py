@@ -26,8 +26,6 @@ def write_fake(path, contents, mode):
 
 
 def main():
-    if os.name != "posix":
-        raise SystemExit("The Go comparison uses POSIX executable fixtures")
     probe = os.environ.get("KINKO_TEST_PROCESS_PROBE") or build("process_probe")
     vectors = vector_mode()
     cases = json.loads(VECTORS.read_text())["cases"]

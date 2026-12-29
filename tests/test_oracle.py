@@ -21,6 +21,32 @@ class Isolation(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name).resolve()
 
+    def test_build_reuses_only_valid_runner_programs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            build_root = root / "build"
+            build_root.mkdir()
+            inside = build_root / "program"
+            inside.touch()
+            outside = root / "outside"
+            outside.touch()
+            env = {"ODIN_BUILD_ROOT": str(build_root), "KINKO_TEST_PROBE": str(inside)}
+            with (patch.dict(os.environ, env), patch.object(oracle.subprocess, "run") as run):
+                os.environ.pop("KINKO_CHECK_PROGRAM_ROOT", None)
+                run.return_value.stdout = os.fsencode(inside) + b"\n"
+                with patch.dict(os.environ, {"KINKO_CHECK_PROGRAM_ROOT": str(root / "nested")}):
+                    self.assertEqual(oracle.build("probe"), inside.resolve())
+                    run.assert_not_called()
+                    self.assertEqual(oracle.build("probe", release=True), inside.resolve())
+                    self.assertEqual(run.call_args.args[0][-1], "--release")
+                    run.reset_mock()
+                    with patch.dict(os.environ, {"KINKO_TEST_PROBE": str(outside)}):
+                        self.assertEqual(oracle.build("probe"), inside.resolve())
+                    run.assert_called_once()
+                run.reset_mock()
+                self.assertEqual(oracle.build("probe"), inside.resolve())
+                run.assert_called_once()
+
     @unittest.skipIf(oracle.vector_mode(), "CI vector mode omits 1 live Go version check")
     def test_reference_version(self):
         with oracle.Root(self.base / "reference") as root:
@@ -42,7 +68,7 @@ class Isolation(unittest.TestCase):
     def test_clean_environment_and_managed_paths(self):
         with oracle.Root(self.base / "private") as root, patch.object(
                 oracle, "_program", return_value=Path(sys.executable)):
-            for name in ("HOME", "UserProfile", "KINKO_DATA_DIR", "KINKO_CONFIG",
+            for name in ("HOME", "Home", "KINKO_DATA_DIR", "KINKO_CONFIG",
                          "KINKO_ORACLE_NO_KEYCHAIN", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
                 with self.subTest(name=name), self.assertRaises(ValueError):
                     root.run(Path(sys.executable), ["unused"], env={name:"synthetic"})
@@ -108,8 +134,7 @@ class Isolation(unittest.TestCase):
                             meta.chmod(0)
                             read_bytes.side_effect = PermissionError
                         self.assertEqual(root.run(Path(sys.executable), []).code, 2)
-                        if os.name == "posix":
-                            meta.parent.chmod(0o500)
+                        meta.parent.chmod(0o500)
                         root.close()
                         if kind == "directory":
                             read_bytes.assert_not_called()

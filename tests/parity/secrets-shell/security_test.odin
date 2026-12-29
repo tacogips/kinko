@@ -1,18 +1,47 @@
 #+test
 package parity_secrets_shell
 
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
 
+import "../../../src/fault"
 import "../../../src/process"
 import "../../../src/secret"
+import "../../../src/secrets"
 import "../../../src/shell"
 import "../../fixture"
 
 @(test)
+failed_output_write_is_an_error :: proc(t: ^testing.T) {
+	r: Rig
+	start(t, &r)
+	defer finish(&r)
+	seed(t, &r, "SAFE", VALUE)
+	path := filename(t, &r, "read-only-output", "", context.temp_allocator)
+	file, open_err := os.open(path, {.Read}, {})
+	if !testing.expect(t, open_err == nil) do return
+	defer testing.expect(t, os.close(file) == nil)
+	r.host.rt.stdout = {file = file, name = "/dev/stdout"}
+	r.host.rt.opts.force = true
+	message :: "write output: write /dev/stdout: bad file descriptor"
+	show := secrets.show(&r.host, {})
+	get := secrets.get(&r.host, {key = "SAFE"})
+	export := shell.export_scopes(&r.host, {shell = "posix"})
+	enter := shell.hook_enter(&r.host, {shell = "bash"})
+	leave := shell.hook_leave(&r.host, {shell = "bash"})
+	for case_ in ([5]struct { err: fault.Error, code: int, text: string }{
+		{show, 1, message}, {get, 1, message}, {export, 13, message},
+		{enter, 13, "failed to write hook tracking state"}, {leave, 13, "failed to write hook cleanup"},
+	}) {
+		testing.expect_value(t, case_.err.text, case_.text)
+		check(t, case_.err, case_.code)
+	}
+}
+
+@(test)
 TestExportCommentMetadataCannotExecuteShellCommands :: proc(t: ^testing.T) {
-	when ODIN_OS == .Windows do return
 	for profile in ([2]bool{false, true}) {
 		r: Rig
 		start(t, &r)

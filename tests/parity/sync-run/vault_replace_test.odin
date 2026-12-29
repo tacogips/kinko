@@ -23,10 +23,8 @@ TestPullReportsOnlyDurableEffectsAtEveryVaultReplacementFailure :: proc(t: ^test
 	for step in ([?]storage.Step{.Create, .Chmod, .Write, .Sync_File, .Close, .Rename}) {
 		pull_replacement_failure(t, step, false)
 	}
-	when ODIN_OS != .Windows {
-		pull_replacement_failure(t, .Open_Dir, true)
-		pull_replacement_failure(t, .Sync_Dir, true)
-	}
+	pull_replacement_failure(t, .Open_Dir, true)
+	pull_replacement_failure(t, .Sync_Dir, true)
 }
 
 pull_replacement_failure :: proc(t: ^testing.T, step: storage.Step, replaced: bool) {

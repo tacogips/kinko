@@ -76,26 +76,24 @@ TestLoadBWSSyncStateRejectsSemanticallyInvalidEntries :: proc(t: ^testing.T) {
 
 @(test)
 TestLoadBWSSyncStateRejectsScopeHashCollision :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		arena: virtual.Arena
-		a := arena_for(t, &arena)
-		defer virtual.arena_destroy(&arena)
-		c := context_for(&format.FORMAT, a)
-		left := id_for(c, "LEFT", "p", "local:/fixture/left")
-		right := id_for(c, "RIGHT", "p", "local:/fixture/right")
-		left_name, right_name := format.build_name(1, left, a), format.build_name(1, right, a)
-		digest := model.sha256_hex("fixture-value")
-		hash := model.digest_text(&digest)
-		entry :: `%q:{{"secret_id":%q,"name":%q,"profile":"p","scope":"path","path":%q,"key":%q,"revision_date":"r1","value_sha256":%q}}`
-		first := fmt.aprintf(entry, left_name, "s1", left_name, "/fixture/left", "LEFT", hash, allocator = a)
-		second := fmt.aprintf(entry, right_name, "s2", right_name, "/fixture/right", "RIGHT", hash, allocator = a)
-		text := fmt.aprintf(`{{"format":1,"machine_id":%q,"project_id":%q,"entries":{{%s,%s}}}}`, c.machine, c.boundary.realm, first, second, allocator = a)
-		s := opened(t, text, a)
-		state, valid := format.read_state(&s, nil, a)
-		testing.expect_value(t, valid.text, "")
-		testing.expect_value(t, len(state.baselines), 2)
-		_, err := format.read_state_with_scope_hash(&s, nil, a, fake_scope_hash)
-		testing.expect_value(t, err.kind, fault.Kind.Sync_State_Invalid)
-		testing.expect(t, strings.has_prefix(err.text, "validate legacy BWS sync state: state scope collision: Scope hash collision"))
-	}
+	arena: virtual.Arena
+	a := arena_for(t, &arena)
+	defer virtual.arena_destroy(&arena)
+	c := context_for(&format.FORMAT, a)
+	left := id_for(c, "LEFT", "p", "local:/fixture/left")
+	right := id_for(c, "RIGHT", "p", "local:/fixture/right")
+	left_name, right_name := format.build_name(1, left, a), format.build_name(1, right, a)
+	digest := model.sha256_hex("fixture-value")
+	hash := model.digest_text(&digest)
+	entry :: `%q:{{"secret_id":%q,"name":%q,"profile":"p","scope":"path","path":%q,"key":%q,"revision_date":"r1","value_sha256":%q}}`
+	first := fmt.aprintf(entry, left_name, "s1", left_name, "/fixture/left", "LEFT", hash, allocator = a)
+	second := fmt.aprintf(entry, right_name, "s2", right_name, "/fixture/right", "RIGHT", hash, allocator = a)
+	text := fmt.aprintf(`{{"format":1,"machine_id":%q,"project_id":%q,"entries":{{%s,%s}}}}`, c.machine, c.boundary.realm, first, second, allocator = a)
+	s := opened(t, text, a)
+	state, valid := format.read_state(&s, nil, a)
+	testing.expect_value(t, valid.text, "")
+	testing.expect_value(t, len(state.baselines), 2)
+	_, err := format.read_state_with_scope_hash(&s, nil, a, fake_scope_hash)
+	testing.expect_value(t, err.kind, fault.Kind.Sync_State_Invalid)
+	testing.expect(t, strings.has_prefix(err.text, "validate legacy BWS sync state: state scope collision: Scope hash collision"))
 }

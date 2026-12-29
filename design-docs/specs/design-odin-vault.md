@@ -24,7 +24,7 @@ This area defines no slap command types. Its procedures are called by handlers o
 | Package | Files | Imports | Content |
 |---|---|---|---|
 | `src/gostd` | `json_parse.odin`, `json_write.odin`, `base64.odin`, `text.odin`, `print_table.odin`, `path.odin`, `time.odin`, `errno.odin`, `csv.odin` | `core:` only | Byte-exact Go library behaviour. No I/O, no `core:os`. Written by the foundation package. |
-| `src/storage` | `system.odin`, `tree.odin`, `sys_posix.odin`, `sys_darwin.odin`, `sys_linux.odin`, `sys_windows.odin`, `layout.odin`, `replace.odin`, `lock.odin`, `bootstrap.odin` | `src/fault`, `src/gostd` | Files, directory trees, locks, layout, bootstrap configuration |
+| `src/storage` | `system.odin`, `tree.odin`, `sys_posix.odin`, `sys_darwin.odin`, `sys_linux.odin`, `layout.odin`, `replace.odin`, `lock.odin`, `bootstrap.odin` | `src/fault`, `src/gostd` | Files, directory trees, locks, layout, bootstrap configuration |
 | `src/vault/kernel` | `kernel.odin` | none | KDF decisions, extracted to Lean |
 | `src/vault` | `crypto.odin`, `meta.odin`, `data.odin`, `init.odin`, `password.odin` | `fault`, `gostd`, `secret`, `storage`, `vault/kernel` | Formats and key operations |
 
@@ -72,9 +72,7 @@ errno_text :: proc(code: i32, buffer: []byte) -> string // static text, or "errn
 - A number outside the table, or without a text (0 on both, 41 and 58 on Linux), gives `errno N`, as Go. A negative `i32` needs 17 bytes, so the buffer has at least 20.
 - The file has no build tag, so the vector test checks both tables on every platform. `errno_text` selects one with `when`.
 
-On Windows `<reason>` is `FormatMessageW` without the trailing line break, as Go. `errno_text` makes this call too, with a buffer of 1,024 bytes.
-
-`Not_Exist` is ENOENT, or `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND` and code 53 on Windows. `Exist` is EEXIST, or `ERROR_FILE_EXISTS` and `ERROR_ALREADY_EXISTS`. A path with a NUL byte fails with reason `invalid argument` before any system call.
+`Not_Exist` is ENOENT and `Exist` is EEXIST. A path with a NUL byte fails with reason `invalid argument` before any system call.
 
 ### Messages and exit codes
 
@@ -125,7 +123,7 @@ system :: proc() -> System // production values
 
 - `Step` names each file system operation: `Open, Read, Stat, Lstat, List_Dir, Make_Dir, Create, Chmod, Write, Truncate, Sync_File, Close, Rename, Open_Dir, Sync_Dir, Remove`.
 - `fault` runs before the operation. A code other than zero makes the operation fail with that code without a system call. This replaces the Go test variable `atomicRename`: a test fails `.Rename` and may filter on `path`.
-- `Os_Code :: distinct i32` holds errno or the Windows error number.
+- `Os_Code :: distinct i32` holds errno.
 - `random` calls `crypto.rand_bytes` and returns true. That procedure returns no value and stops the process if the system has no entropy, as Go's `crypto/rand` does. The Boolean result exists for tests: `false` becomes the error `read random bytes`, which lets a test check that a failure leaves the files unchanged.
 - `Stat` and its `File_Kind :: enum u8 { Other, Regular, Directory, Symlink }` are in `tree.odin`, see the [contract](design-odin-migration.md#storage-and-vault). `stat` follows links and never returns `Symlink`.
 - Tests give each simulated process its own `System`. Nothing in the packages is a mutable global.
@@ -168,7 +166,7 @@ Json_Error_Kind :: enum u8 { None, Syntax, Type, Out_Of_Memory }
 Json_Error :: struct { kind: Json_Error_Kind, text: string, allocator: mem.Allocator } // same ownership as fault.Error
 ```
 
-`raw` borrows from `input`. `text` is the decoded string or member name. Members keep document order and repeated names. The document owns its nodes and decoded text; `json_destroy` wipes the text. `prefix = true` stops after the first value, like a Go `Decoder`, and sets `doc.used`. The parser keeps an explicit stack of containers instead of recursing, because 10,000 levels must work on a 1 MiB Windows stack. Level 10,001 fails with `exceeded max depth`.
+`raw` borrows from `input`. `text` is the decoded string or member name. Members keep document order and repeated names. The document owns its nodes and decoded text; `json_destroy` wipes the text. `prefix = true` stops after the first value, like a Go `Decoder`, and sets `doc.used`. The parser keeps an explicit stack of containers instead of recursing, because 10,000 levels must work on a small thread stack. Level 10,001 fails with `exceeded max depth`.
 
 The parser checks syntax of the whole input first. A syntax error wins over a type error. `storage` and `vault` map `Syntax` and `Type` to `Kind.Syntax`, and `Out_Of_Memory` to the same kind.
 
@@ -231,12 +229,12 @@ format_rfc3339    :: proc(unix_ns: i64, nanos: bool, buffer: []byte) -> string /
 - **Space.** Go knows 25 space characters: U+0009-000D, U+0020, U+0085, U+00A0, U+1680, U+2000-200A, U+2028, U+2029, U+202F, U+205F and U+3000. Do not use `strings.trim_space`: Odin also counts U+200B, U+200E, U+200F and U+FEFF, which would change a password that ends in one of them.
 - **Printable.** `core:unicode.is_print` differs from Go for 2,542 code points. `print_table.odin` holds the 741 ranges of Go's `strconv.IsPrint` (Unicode 17). The test hashes one byte (1 or 0) per code point from 0 to U+10FFFF and expects `0557adde1a9973a2936eb4f729e5dfdc215ee3edd6b4069a6fef886f4eca826a`.
 - **Quote.** `\a \b \f \n \r \t \v \\ \"`, `\x01` for the other bytes below 0x20, for 0x7F and for each byte of invalid UTF-8. Every other character that is not printable is `\u3000` or, above U+FFFF, `\U000e0001`. This includes the C1 controls: U+0080 is `\u0080` and U+009F is `\u009f`, confirmed with Go. Everything else stays raw.
-- **Paths.** Port Go's `Clean` from `internal/filepathlite/path.go`, about 40 lines. `clean_path_posix` and `clean_path_windows` are pure procedures without `core:os`, compiled and tested on every platform; `clean_path` selects one. The Windows version adds `volumeNameLen`, `validVolumeNameLen` and `postClean`. An Odin prototype of the POSIX version gave Go's result for 300,000 generated paths. A prototype of the Windows version passed 34 cases of Go's `wincleantests`; include the whole table.
+- **Paths.** Port Go's `Clean` from `internal/filepathlite/path.go`, about 40 lines, as the one pure procedure `clean_path` without `core:os`. An Odin prototype gave Go's result for 300,000 generated paths.
 - **Time.** `2026-12-27T05:40:16Z`. With `nanos` the fraction has no trailing zeros and disappears when it is zero.
 
 ## On-disk formats
 
-All files are created with mode 0600 and all directories with 0700. Existing directories keep their mode, as Go. Windows ignores the modes, as Go.
+All files are created with mode 0600 and all directories with 0700. Existing directories keep their mode, as Go.
 
 | File | Bytes |
 |---|---|
@@ -279,7 +277,6 @@ Two-space JSON with `pid`, `hostname` and `created_at` (RFC 3339 with nanosecond
 
 - macOS: `gethostname`. Confirmed equal to Go.
 - Linux: `uname` node name. If it is empty or 64 bytes long, read `/proc/sys/kernel/hostname`.
-- Windows: `GetComputerNameExW` with format 5. `core:sys/windows` lacks it; declare it in `sys_windows.odin`.
 
 ## Storage
 
@@ -299,8 +296,8 @@ remove_file           :: proc(sys: ^System, path: string, allocator: mem.Allocat
 - `ensure_layout` creates the data directory, `vault` and `lock`, with the prefix `create dir PATH`. Port Go's `os.MkdirAll`. `os.make_directory_all` returns `.Exist` for an existing directory, and must not be used. If the path is a file, the error is `mkdir PATH: not a directory`.
 - `write_private` is Go's `os.WriteFile`: create or truncate, no rename, follows links. The marker and the bootstrap config use it. A user may keep the bootstrap config as a link into a dotfiles directory; a rename would replace that link.
 - `validate_purge_layout` ports `validateKinkoDataDirLayout` and also accepts regular `.session.lock` and `.session.lock.takeover` files in the lock directory. `purge_data_files` removes the token and vault data. Normal lock release removes the lock file. The caller verifies the target, mounts and authorization.
-- `remove_empty_dir` checks the directory identity recorded at creation. On Windows it deletes by handle. On POSIX it pins the parent directory, checks the leaf identity without following links, then calls directory-only `unlinkat`. POSIX has no atomic compare-and-remove for directory entries. If another writer swaps the leaf after the check, the kernel still refuses files, symlinks and nonempty directories, but an empty directory can be removed.
-- `remove_file` is Go's `os.Remove`: `unlink`, then `rmdir`. If both fail, it reports the `rmdir` error, unless that is ENOTDIR; then it reports the `unlink` error. On Windows port `Remove` of `os/file_windows.go`, including the retry after clearing the read-only attribute.
+- `remove_empty_dir` checks the directory identity recorded at creation. It pins the parent directory, checks the leaf identity without following links, then calls directory-only `unlinkat`. POSIX has no atomic compare-and-remove for directory entries. If another writer swaps the leaf after the check, the kernel still refuses files, symlinks and nonempty directories, but an empty directory can be removed.
+- `remove_file` is Go's `os.Remove`: `unlink`, then `rmdir`. If both fail, it reports the `rmdir` error, unless that is ENOTDIR; then it reports the `unlink` error.
 - Every open sets close-on-exec. Loop over short reads and writes, and repeat open, read, write and sync after EINTR.
 
 ### Atomic replacement
@@ -326,20 +323,6 @@ commit_file  :: proc(sys: ^System, staged, path: string, allocator: mem.Allocato
 A failure in steps 1 to 6 closes and removes the temporary and returns `Not_Replaced`. A failure in step 7 returns `Replaced_Unsynced` with an error: readers already see the new file, but a power failure may bring the old one back. Go returns the same error for both cases. The outcome lets a caller choose the right message or roll back.
 
 **Sync.** On macOS Go uses `fcntl(F_FULLFSYNC)` and falls back to `fsync` on ENOTSUP. `posix.FCNTL_Cmd` lacks the constant, so use `posix.FCNTL_Cmd(51)`. Confirmed for files and directories: about 3 ms, against 2 microseconds for plain `fsync`, which does not flush the drive cache. Linux uses `fsync`.
-
-**Windows.** Rename with `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`, and skip the directory sync. See deviation D2.
-
-Every `CreateFileW` in `sys_windows.odin` goes through one procedure with an explicit share mode:
-
-| Open | Share mode |
-|---|---|
-| reads (data files, metadata, lock content), temporary files, intent file, `write_private` | `FILE_SHARE_READ \| FILE_SHARE_WRITE \| FILE_SHARE_DELETE` |
-| creation of the lock file, whose handle stays open while the lock is held | `FILE_SHARE_READ \| FILE_SHARE_WRITE` |
-
-- Another process can thus read a held lock and report `Lock_Conflict` instead of a sharing violation. The reader must share writing, because the owner's handle has write access.
-- The lock handle does not share deletion. Go 1.27.3 does not either: `os.OpenFile` calls `syscall.Open`, which passes only the read and write flags. Windows therefore refuses to delete a lock that a live process holds. Sharing deletion would remove this protection and is not needed, because `release_lock` closes the handle before it calls `DeleteFileW`.
-- Readers share deletion, unlike Go (D9). A reader then blocks neither the rename nor the removal of a released lock.
-- Exclusive creation uses `CREATE_NEW` with `FILE_FLAG_OPEN_REPARSE_POINT`, as Go.
 
 ### Mutation lock
 
@@ -424,7 +407,7 @@ Failed operations. The error is the file system error with the prefix shown:
 - "Retry" returns to `Try` and increments `retries`. If `retries` already equals `max_retries`, the phase becomes `Failed` with `Lock_Conflict` instead. Its path is the intent file if `blocked_by_intent` is set, otherwise the lock file.
 - `lock_step` never waits. `acquire_lock` calls `sys.pause` for 10 ms after each retry, so 200 retries take about 2 s.
 
-**Process state.** On macOS and Linux call `posix.kill(pid, .NONE)`: success or EPERM is `Running`, ESRCH is `Gone`, anything else is `Unknown`. All three were confirmed on macOS. A `pid` above the `i32` maximum is `Unknown`. Windows always returns `Unknown`, because Go cannot detect a dead process there either, so a stale lock on Windows needs manual removal, as today.
+**Process state.** On macOS and Linux call `posix.kill(pid, .NONE)`: success or EPERM is `Running`, ESRCH is `Gone`, anything else is `Unknown`. All three were confirmed on macOS. A `pid` above the `i32` maximum is `Unknown`.
 
 ### Bootstrap configuration
 
@@ -547,16 +530,16 @@ migrate_legacy_session_key :: proc(sys: ^System, data_dir: string, meta: ^Meta, 
 | ID | Deviation | Reason |
 |---|---|---|
 | D1 | An intent file left by a crash gives `Lock_Conflict` after about 2 s, naming that file. The same limit applies to every other retry. | Go loops forever at full CPU load. Confirmed: the oracle was still running after 5 s and had to be killed. |
-| D2 | On Windows the directory sync is skipped and the rename writes through. | Go opens the directory read-only and calls `FlushFileBuffers`, which needs write access. By the Go source and the Windows documentation each atomic save then reports an error after the rename. Not run, because no Windows system was available. |
+| D2 | Retired on 2026-12-29: it concerned Windows only, which kinko no longer supports. The number is not reused. | – |
 | D3 | KDF memory below `8 * threads` KiB is rejected as `Metadata_Invalid`. | `core:crypto/argon2id` stops the process there, and Go silently uses more memory. No kinko version wrote such values. |
 | D4 | An unwrapped DEK that is not 32 bytes long is rejected as `Metadata_Invalid`. | Go would use a 16- or 24-byte key. No kinko version wrote one. |
 | D5 | A stored session key whose public half does not match its seed is rejected with `invalid session private key`. | Go would sign with the wrong public key and create a session that never verifies. |
 | D6 | Ed25519 verification rejects small-order public keys and non-canonical encodings, and uses the cofactored equation. | Property of `core:crypto`. Signatures by an honest key verify equally in both. |
 | D7 | If a new process creates the lock while a takeover replaces it, the takeover retries. | Go prints a raw `file exists` error. |
 | D8 | Memory exhaustion returns an error. | Go stops the process. An entropy failure stops the process in both; only tests can make `System.random` fail. |
-| D9 | On Windows readers share deletion. | Go's readers do not, so a Go reader can make a rename or the removal of a released lock fail. Read from the Go source, not run. |
+| D9 | Retired on 2026-12-29: it concerned Windows only, which kinko no longer supports. The number is not reused. | – |
 
-Windows on arm64 is a Go release target that Odin `dev-2026-12` does not support: the compiler reports `Unknown target 'windows_arm64'`. The decision belongs to cli-delivery. These packages have no code that depends on the processor.
+These packages have no code that depends on the processor.
 
 ## Verification
 
@@ -596,14 +579,13 @@ Two specifications, each with an action variable `last` and generated adapters.
 - `clean`: no temporary remains after success or a reported failure.
 - Witness: `never_unsynced`. Mutants: no file sync, and no directory sync.
 
-In a trial with TLC the lock model had 431,860 distinct states (14 s) and the replacement model 25. Both satisfied their invariants, all five mutants were rejected and all four witnesses were reached. Raven generated adapters for both.
+In a trial with TLC, which the project no longer uses, the lock model had 431,860 distinct states (14 s) and the replacement model 25. Both satisfied their invariants, all five mutants were rejected and all four witnesses were reached. Raven generated adapters for both.
 
 Practical notes for the implementer:
 
 - `next`, `then`, `to`, `set`, `put` and `fail` are reserved names in Quint 0.35.0.
 - A `match` arm of an action must update all variables. Exclude terminal phases with a guard before the `match`, not with an arm that returns `false`.
 - Declare the mutation switches as `pure val`. The mutant check rewrites them in a private copy. Instances with constants prefix every variable name in a trace.
-- Two parallel `quint verify` runs collide on port 8822. `raven-quint verify` gives each run a free port.
 
 ### Replay
 
@@ -642,8 +624,7 @@ Additional tests:
 6. Layout: missing, partial, old and malformed directories, links in place of directories and files, NUL bytes in paths.
 7. An allocator that fails at each allocation, for every constructor, save and mutation procedure. The kind is always `Out_Of_Memory`, also inside base64 and JSON decoding. `-sanitize:address` and `-sanitize:thread` for the lock and replacement tests.
 8. KDF parameters through `load_meta`, `unwrap_dek` and `floor_kdf`: `algorithm` omitted, empty and `ARGON2ID`; `key_len` omitted and 0; the object omitted, `null`, `{}`, and `null` after an object; memory below the lane minimum with its text. Saving after `load_meta` writes what Go writes.
-9. On Windows: while one process holds the lock, a second one reads it and gets `Lock_Conflict`, deleting the file fails, and `release_lock` removes it while a reader has it open.
-10. A scan of the freed heap in a test allocator that no DEK, password or secret value remains after `destroy_*`.
+9. A scan of the freed heap in a test allocator that no DEK, password or secret value remains after `destroy_*`.
 
 Every oracle call sets both flags and both environment variables to a temporary directory and keeps the real `HOME`.
 
@@ -687,7 +668,6 @@ The contract settled the open points of this area:
 | Clock | `System.now_unix_ns` is the only one |
 | Folder storage before a purge | `storage.FOLDER_ROOT`; `admin` gets the mount check from `folder` through `admin.Mount_Guard` |
 | `gostd`, `errno_text` | Written by the foundation package. `tests/errno_vectors` runs the vectors in the musl build |
-| Windows arm64 | Not built, see the [open question](../user-qa/pending-windows-arm64.md) |
 
 ## References
 

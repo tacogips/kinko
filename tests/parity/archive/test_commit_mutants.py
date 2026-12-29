@@ -33,7 +33,7 @@ def main():
             case.unlink()
             case.mkdir()
             shutil.copytree(ROOT / "tests/parity/archive", case / "archive")
-            binary = private / ("mutant.exe" if os.name == "nt" else "mutant")
+            binary = private / "mutant"
             command = ["odin", "test", "tests/parity/archive", "-o:none", "-vet",
                        "-ignore-unknown-attributes", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
                        "-define:ODIN_TEST_NAMES=parity_archive.restore_commit_fault_sweep",

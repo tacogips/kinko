@@ -35,17 +35,15 @@ go_known_answers :: proc(t: ^testing.T) {
 		testing.expect_value(t, token, c.expected)
 	}
 
-	when ODIN_OS != .Windows {
-		meta := vault.Meta{session_pub_key_b64 = "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="}
-		table := #load("../../vectors/session/account.tsv", string)
-		for line in strings.split_lines_iterator(&table) {
-			tab := strings.index_byte(line, '\t')
-			if !testing.expect(t, tab > 0) do return
-			actual, e := session.wrap_key_account(line[:tab], &meta)
-			if !ok(t, e) do return
-			defer delete(actual, A())
-			testing.expect_value(t, actual, line[tab+1:])
-		}
+	meta := vault.Meta{session_pub_key_b64 = "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="}
+	table := #load("../../vectors/session/account.tsv", string)
+	for line in strings.split_lines_iterator(&table) {
+		tab := strings.index_byte(line, '\t')
+		if !testing.expect(t, tab > 0) do return
+		actual, e := session.wrap_key_account(line[:tab], &meta)
+		if !ok(t, e) do return
+		defer delete(actual, A())
+		testing.expect_value(t, actual, line[tab+1:])
 	}
 }
 

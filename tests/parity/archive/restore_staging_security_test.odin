@@ -22,7 +22,6 @@ TestRestoreStagingDoesNotFollowPreexistingSymlink :: proc(t: ^testing.T) {
 	defer delete(staged, A())
 	write(t, target, "original")
 	if os.symlink(target, staged) != nil {
-		when ODIN_OS == .Windows do return
 		testing.expect(t, false, "could not plant staging symlink")
 		return
 	}
@@ -48,7 +47,7 @@ TestRestoreStagingDoesNotReusePermissiveFile :: proc(t: ^testing.T) {
 	defer delete(staged, A())
 	write(t, staged, "pre-existing")
 	mode := os.Permissions{.Read_User, .Write_User, .Read_Group, .Read_Other}
-	when ODIN_OS != .Windows do testing.expect(t, os.chmod(staged, mode) == nil)
+	testing.expect(t, os.chmod(staged, mode) == nil)
 	before, err := storage.lstat(nil, staged, A())
 	_ = expect_code(t, err, 0)
 	r := fake_restored()
@@ -127,7 +126,7 @@ sweep_commit :: proc(t: ^testing.T, at: int, crash: bool) -> Fault_Sweep {
 	defer delete(foreign_path, A())
 	write(t, foreign_path, "prior")
 	mode := os.Permissions{.Read_User, .Write_User, .Read_Group}
-	when ODIN_OS != .Windows do testing.expect(t, os.chmod(foreign_path, mode) == nil)
+	testing.expect(t, os.chmod(foreign_path, mode) == nil)
 	before, be := storage.lstat(nil, foreign_path, A())
 	_ = expect_code(t, be, 0)
 	s := Fault_Sweep{at = at, crash = crash}
@@ -167,6 +166,31 @@ sweep_commit :: proc(t: ^testing.T, at: int, crash: bool) -> Fault_Sweep {
 }
 
 @(test)
+restore_reports_rename_onto_directory :: proc(t: ^testing.T) {
+	root := temp(t)
+	defer drop(root)
+	if !expect_code(t, storage.ensure_layout(nil, root, A()), 0) do return
+	target := vpath(t, root, storage.VAULT_FILE)
+	defer delete(target, A())
+	sys := storage.system()
+	sys.data = t
+	sys.fault = proc(data: rawptr, step: storage.Step, path: string) -> storage.Os_Code {
+		if step == .Rename && strings.has_suffix(path, "/" + storage.VAULT_FILE) {
+			testing.expect_value((^testing.T)(data), os.make_directory(path), nil)
+		}
+		return 0
+	}
+	r := fake_restored()
+	err := archive.commit_restored(&sys, root, &r, A())
+	testing.expect(t, strings.has_prefix(err.text, "commit restore file " + storage.VAULT_FILE + ": rename "))
+	testing.expect(t, strings.has_suffix(err.text, ": is a directory"))
+	_ = expect_code(t, err, fault.EXIT_IO)
+	info, stat_err := storage.lstat(nil, target, A())
+	if expect_code(t, stat_err, 0) do testing.expect_value(t, info.kind, storage.File_Kind.Directory)
+	assert_directory_size(t, root, 1)
+}
+
+@(test)
 backup_writer_fault_sweep :: proc(t: ^testing.T) {
 	rows := sample_entries()
 	root := temp(t)
@@ -179,7 +203,7 @@ backup_writer_fault_sweep :: proc(t: ^testing.T) {
 	if !expect_code(t, archive.write_archive(&sys, path, PASSWORD, rows[:], A()), 0) do return
 	_ = expect_code(t, storage.remove_file(nil, path, A()), 0)
 	steps := s.n
-	when ODIN_OS != .Windows do steps -= 3 // Directory open, sync and close are best effort.
+	steps -= 3 // Directory open, sync and close are best effort.
 	for i in 1..=steps {
 		s = {at = i}
 		_ = expect_code(t, archive.write_archive(&sys, path, PASSWORD, rows[:], A()), 13)

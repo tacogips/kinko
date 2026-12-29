@@ -82,85 +82,81 @@ serialize_checkpoint :: proc(c: ^model.Checkpoint, a: mem.Allocator) -> string {
 
 @(test)
 go_plan_and_checkpoint_bytes :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		arena: virtual.Arena
-		a := arena_for(t, &arena)
-		defer virtual.arena_destroy(&arena)
-		root := parse_vector(t, PLAN_VECTORS, a)
-		f := &format.FORMAT
-		c := context_for(f, a)
-		remote := [1]model.Record{record_for(t, c, f, "K1", "remote", a, profile = "p<1>", path = "local:/w/é&")}
-		testing.expect_value(t, remote[0].metadata, model.json_get(root, "note").text)
-		testing.expect_value(t, remote[0].name, model.json_get(root, "name").text)
-		local := [?]sync.Local{
-			{{profile = "p<1>", path = "/w/é&"}, "K1", "local"},
-			{{shared = true}, "NEW", "x"},
+	arena: virtual.Arena
+	a := arena_for(t, &arena)
+	defer virtual.arena_destroy(&arena)
+	root := parse_vector(t, PLAN_VECTORS, a)
+	f := &format.FORMAT
+	c := context_for(f, a)
+	remote := [1]model.Record{record_for(t, c, f, "K1", "remote", a, profile = "p<1>", path = "local:/w/é&")}
+	testing.expect_value(t, remote[0].metadata, model.json_get(root, "note").text)
+	testing.expect_value(t, remote[0].name, model.json_get(root, "name").text)
+	local := [?]sync.Local{
+		{{profile = "p<1>", path = "/w/é&"}, "K1", "local"},
+		{{shared = true}, "NEW", "x"},
+	}
+	s, err := sync.make_selector({}, a)
+	testing.expect_value(t, err.kind, fault.Kind.None)
+	ops := [?]model.Operation{.Push, .Pull}
+	for op in ops {
+		plan, plan_err := sync.build_plan({operation = op, local = local[:], records = remote[:], selector = &s, ctx = &c, format = f}, a)
+		testing.expect_value(t, plan_err.text, "")
+		testing.expect_value(t, model.check_plan(&plan, f, a).text, "")
+		testing.expect_value(t, serialize_plan(&plan, f, a), model.json_get(root, model.operation_name(op)).text)
+		if op == .Push {
+			cp := model.Checkpoint{operation = op, provider_identity = plan.provider_identity, selector_digest = s.digest, plan_digest = plan.digest, actions = plan.actions}
+			checkpoint := serialize_checkpoint(&cp, a)
+			testing.expect_value(t, checkpoint, model.json_get(root, "checkpoint").text)
+			state_text, e := f.write_state(nil, &model.Edit{checkpoint = &cp}, a)
+			testing.expect_value(t, e.kind, fault.Kind.None)
+			stored, open_err := f.open_state(state_text, a)
+			testing.expect_value(t, open_err.kind, fault.Kind.None)
+			state, failure := f.read_state(&stored, nil, a)
+			testing.expect_value(t, failure.text, "")
+			if got, ok := state.checkpoint.?; testing.expect(t, ok) {
+				testing.expect_value(t, serialize_checkpoint(&got, a), checkpoint)
+			}
 		}
-		s, err := sync.make_selector({}, a)
-		testing.expect_value(t, err.kind, fault.Kind.None)
-		ops := [?]model.Operation{.Push, .Pull}
-		for op in ops {
-			plan, plan_err := sync.build_plan({operation = op, local = local[:], records = remote[:], selector = &s, ctx = &c, format = f}, a)
-			testing.expect_value(t, plan_err.text, "")
-			testing.expect_value(t, model.check_plan(&plan, f, a).text, "")
-			testing.expect_value(t, serialize_plan(&plan, f, a), model.json_get(root, model.operation_name(op)).text)
+		policies := [?]sync.Conflict_Policy{.Local, .Remote}
+		for policy in policies {
+			copy_plan := plan
+			testing.expect_value(t, sync.resolve_conflicts(&copy_plan, f, policy, nil, false, a).text, "")
+			testing.expect_value(t, model.check_plan(&copy_plan, f, a).text, "")
+			key := ""
 			if op == .Push {
-				cp := model.Checkpoint{operation = op, provider_identity = plan.provider_identity, selector_digest = s.digest, plan_digest = plan.digest, actions = plan.actions}
-				checkpoint := serialize_checkpoint(&cp, a)
-				testing.expect_value(t, checkpoint, model.json_get(root, "checkpoint").text)
-				state_text, e := f.write_state(nil, &model.Edit{checkpoint = &cp}, a)
-				testing.expect_value(t, e.kind, fault.Kind.None)
-				stored, open_err := f.open_state(state_text, a)
-				testing.expect_value(t, open_err.kind, fault.Kind.None)
-				state, failure := f.read_state(&stored, nil, a)
-				testing.expect_value(t, failure.text, "")
-				if got, ok := state.checkpoint.?; testing.expect(t, ok) {
-					testing.expect_value(t, serialize_checkpoint(&got, a), checkpoint)
-				}
+				key = "push_local" if policy == .Local else "push_remote"
+			} else {
+				key = "pull_local" if policy == .Local else "pull_remote"
 			}
-			policies := [?]sync.Conflict_Policy{.Local, .Remote}
-			for policy in policies {
-				copy_plan := plan
-				testing.expect_value(t, sync.resolve_conflicts(&copy_plan, f, policy, nil, false, a).text, "")
-				testing.expect_value(t, model.check_plan(&copy_plan, f, a).text, "")
-				key := ""
-				if op == .Push {
-					key = "push_local" if policy == .Local else "push_remote"
-				} else {
-					key = "pull_local" if policy == .Local else "pull_remote"
-				}
-				testing.expect_value(t, serialize_plan(&copy_plan, f, a), model.json_get(root, key).text)
-			}
+			testing.expect_value(t, serialize_plan(&copy_plan, f, a), model.json_get(root, key).text)
 		}
 	}
 }
 
 @(test)
 go_state_roundtrip_and_truncation :: proc(t: ^testing.T) {
-	when ODIN_OS != .Windows {
-		arena: virtual.Arena
-		a := arena_for(t, &arena)
-		defer virtual.arena_destroy(&arena)
-		corpus := parse_vector(t, STATE_VECTORS, a)
-		testing.expect_value(t, len(corpus.items), 200)
-		for vector in corpus.items {
-			run: virtual.Arena
-			scratch := arena_for(t, &run)
-			defer virtual.arena_destroy(&run)
-			stored, err := format.open_state(vector.text, scratch)
-			testing.expect_value(t, err.text, "")
-			_, e := format.read_state(&stored, nil, scratch)
-			testing.expect_value(t, e.text, "")
-			out, write_err := format.write_state(&stored, &model.Edit{}, scratch)
-			testing.expect_value(t, write_err.text, "")
-			testing.expect_value(t, out, vector.text)
-		}
-		if len(corpus.items) == 0 do return
-		valid := corpus.items[0].text
-		for i in 0..<len(valid) {
-			_, err := format.open_state(valid[:i], a)
-			testing.expect_value(t, err.kind, fault.Kind.Sync_State_Invalid)
-		}
+	arena: virtual.Arena
+	a := arena_for(t, &arena)
+	defer virtual.arena_destroy(&arena)
+	corpus := parse_vector(t, STATE_VECTORS, a)
+	testing.expect_value(t, len(corpus.items), 200)
+	for vector in corpus.items {
+		run: virtual.Arena
+		scratch := arena_for(t, &run)
+		defer virtual.arena_destroy(&run)
+		stored, err := format.open_state(vector.text, scratch)
+		testing.expect_value(t, err.text, "")
+		_, e := format.read_state(&stored, nil, scratch)
+		testing.expect_value(t, e.text, "")
+		out, write_err := format.write_state(&stored, &model.Edit{}, scratch)
+		testing.expect_value(t, write_err.text, "")
+		testing.expect_value(t, out, vector.text)
+	}
+	if len(corpus.items) == 0 do return
+	valid := corpus.items[0].text
+	for i in 0..<len(valid) {
+		_, err := format.open_state(valid[:i], a)
+		testing.expect_value(t, err.kind, fault.Kind.Sync_State_Invalid)
 	}
 }
 

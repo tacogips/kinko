@@ -34,10 +34,10 @@ Contents:
 | Path | Content | Imports from this repository |
 |---|---|---|
 | `src/session/kernel` | Token classification and expiry arithmetic. No imports. Extracted to Lean. | none |
-| `src/session` | `token.odin` (bytes, unlock, lock, status, load), `store.odin` (interface, account names, wrap key, preflight), `verify.odin` (password check), `store_darwin.odin`, `store_linux.odin`, `store_windows.odin` | `session/kernel`, `session/dbus` (Linux only), `process`, `app`, `fault`, `gostd`, `secret`, `storage`, `vault` |
+| `src/session` | `token.odin` (bytes, unlock, lock, status, load), `store.odin` (interface, account names, wrap key, preflight), `verify.odin` (password check), `store_darwin.odin`, `store_linux.odin` | `session/kernel`, `session/dbus` (Linux only), `process`, `app`, `fault`, `gostd`, `secret`, `storage`, `vault` |
 | `src/session/dbus` | Secret Service client over an injected byte transport. Compiles on every host, so its codec is tested on macOS. | `fault`, `gostd`, `secret` |
-| `src/input` | `line.odin`, `prompt.odin`, `password.odin`, `term_unix.odin`, `term_windows.odin`, `fd_unix.odin`, `fd_other.odin` | `app`, `fault`, `gostd`, `secret` (`sanitize_password`) |
-| `src/admin` | `lifecycle.odin` (init, unlock, lock, status), `doctor.odin`, `migration.odin`, `password_change.odin`, `explosion.odin`, `base_path.odin`, `config.odin`, `localtime.odin`, `localtime_unix.odin`, `localtime_windows.odin` | `session`, `input`, `storage`, `vault`, `app`, `fault`, `gostd`, `secret` |
+| `src/input` | `line.odin`, `prompt.odin`, `password.odin`, `term_unix.odin`, `fd_unix.odin` | `app`, `fault`, `gostd`, `secret` (`sanitize_password`) |
+| `src/admin` | `lifecycle.odin` (init, unlock, lock, status), `doctor.odin`, `migration.odin`, `password_change.odin`, `explosion.odin`, `base_path.odin`, `config.odin`, `localtime.odin`, `localtime_unix.odin` | `session`, `input`, `storage`, `vault`, `app`, `fault`, `gostd`, `secret` |
 
 - The credential readers are in `src/input`, because backup, restore, folder and secrets handlers read passwords too.
 - `admin` does not import `folder`. It checks for mounted folders through `Host.mounts`, a procedure value that `src/cli` fills.
@@ -45,7 +45,7 @@ Contents:
 
 `verify:packages` checks this with the [import table](design-odin-migration.md#import-rules) of the contract: `src/session/kernel` imports nothing, `src/input` neither `src/session` nor `src/admin`, `src/session` neither `src/admin` nor `src/input`, and `src/admin` neither `src/cli` nor `src/bws`.
 
-Core packages used: `core:crypto`, `core:crypto/ed25519`, `core:crypto/sha2`, `core:encoding/hex`, `core:encoding/base64` (encoding only), `core:io`, `core:os`, `core:sys/posix`, `core:sys/linux`, `core:sys/windows`, `core:time`, `core:time/datetime`, `core:encoding/endian`, `core:fmt` (never with secrets), `core:unicode`, `core:unicode/utf8`. `core:time/timezone` is not used (see [Local time](#local-time)). No third-party package replaces go-keyring, godbus or x/term.
+Core packages used: `core:crypto`, `core:crypto/ed25519`, `core:crypto/sha2`, `core:encoding/hex`, `core:encoding/base64` (encoding only), `core:io`, `core:os`, `core:sys/posix`, `core:sys/linux`, `core:time`, `core:time/datetime`, `core:encoding/endian`, `core:fmt` (never with secrets), `core:unicode`, `core:unicode/utf8`. `core:time/timezone` is not used (see [Local time](#local-time)). No third-party package replaces go-keyring, godbus or x/term.
 
 ## Types from other areas
 
@@ -86,7 +86,7 @@ Store :: struct {
 	set:    proc(ctx: rawptr, service, account: string, secret: []byte) -> fault.Error,
 	delete: proc(ctx: rawptr, service, account: string) -> fault.Error,
 }
-STORE_MAX :: 2560                                    // Windows blob limit
+STORE_MAX :: 2560                                    // bounds the buffers of the keychain stores
 Env   :: struct { store: Store, sys: ^storage.System } // sys holds the clock, entropy and file faults
 State :: struct { permanent: bool, expires_at: i64 }   // expires_at is 0 when permanent
 Password_Result :: enum u8 { Ok, Unreadable, Wrong, Invalid_Metadata }
@@ -104,7 +104,7 @@ os_store_init    :: proc(s: ^OS_Store, env: ^app.Environment, allocator := conte
 os_store_destroy :: proc(s: ^OS_Store) // safe on a zero value and when called twice
 ```
 
-- `OS_Store` holds the environment and the allocator. On Linux it also holds the `dbus.Client`, the socket and a `connected` flag. On macOS and Windows `os_store_destroy` has nothing to release.
+- `OS_Store` holds the environment and the allocator. On Linux it also holds the `dbus.Client`, the socket and a `connected` flag. On macOS `os_store_destroy` has nothing to release.
 - `Store.ctx` points to the `OS_Store`. Do not copy or move it after `os_store_init`, and let it outlive every `session.Env` that uses the handle.
 - `os_store_init` does no I/O and cannot fail. The connection opens at the first operation.
 - `os_store_destroy` calls `dbus.destroy`, then closes the socket. A transport error does the same before the next operation reconnects.
@@ -290,19 +290,6 @@ delete_secret :: proc(c: ^Client, service, account: string) -> fault.Error
 destroy    :: proc(c: ^Client) // wipes and frees the message buffers; safe on a zero value. The caller closes the transport.
 ```
 
-### Windows
-
-Credential Manager through Advapi32. `core:sys/windows` has no binding for it, so `store_windows.odin` declares `CredReadW`, `CredWriteW`, `CredDeleteW` and `CredFree` and asserts `size_of(CREDENTIALW) == 80`.
-
-| Field | Value |
-|---|---|
-| Target name | `SERVICE:ACCOUNT` |
-| Type, persist | generic (1), local machine (2) |
-| User name | `ACCOUNT` |
-| Blob | the secret bytes, at most 2560: `data passed to Set was too big` |
-
-Error 1168 (`ERROR_NOT_FOUND`) is `Not_Found`. Delete reads first, then deletes. Wipe the blob before `CredFree`. Other errors use the Windows system message, as Go's `syscall.Errno` does.
-
 ## Credential input
 
 ### Types
@@ -333,7 +320,7 @@ An `app.Input` without a file is never a terminal. Terminal tests pass a pseudo-
 | `fd_read_timeout(env)` | `passwordFDReadTimeout` | In `password.odin`, on all platforms: `proc(env: ^app.Environment) -> time.Duration`, with `DEFAULT_FD_TIMEOUT :: 5 * time.Second`. Reads `KINKO_PASSWORD_FD_TIMEOUT` in `app.Environment`. Only this package and its tests use it. |
 | `normalize`, `normalize_confirmed` | `normalizePasswordInput`, `normalizeConfirmedPassword` | The second applies `secret.sanitize_password` to both values. |
 | `confirm(r, stderr, prompt)` | `confirmPrompt` | True for `y` or `yes` after trimming, any ASCII case. End of input is not an error. |
-| `confirm_tty(src, stderr, prompt)` | `confirmPromptTTYAware` | Opens `/dev/tty`, or `CONIN$` on Windows. |
+| `confirm_tty(src, stderr, prompt)` | `confirmPromptTTYAware` | Opens `/dev/tty`. |
 | `answers(src, reader)` | `passwordVerificationInputFor` | Returns `Answers`: the terminal, or one shared `Line_Reader` for the password and all later answers. |
 
 `src` is a `^app.Input` and `stderr` a `^app.Output`. `secret.sanitize_password` applies in this order: trim, `password must not be empty after trimming whitespace`, `password must be valid UTF-8`, `control characters are not allowed in password`.
@@ -368,15 +355,13 @@ A negative descriptor counts as not given, so `--current-fd=-5` falls through to
 
 Texts: `password input read timed out after 5s`, `password input fd reported poll error`, `password input exceeds maximum size (4096 bytes)`. The deadline uses the monotonic clock. `KINKO_PASSWORD_FD_TIMEOUT` is trimmed and parsed as a Go duration. Empty, invalid or not positive means 5s, without a warning.
 
-`fd_other.odin` (`#+build windows`) returns `fd password input is not supported on this platform; use --current-stdin/--new-stdin`.
-
 ### No-echo reading
 
-Unix, as `x/term` does: save the terminal state, clear `ECHO`, set `ICANON`, `ISIG` and `ICRNL`, apply with `TCSANOW`, restore on return. Windows: clear `ENABLE_ECHO_INPUT` and `ENABLE_LINE_INPUT`, set `ENABLE_PROCESSED_INPUT`, restore on return.
+As `x/term` does: save the terminal state, clear `ECHO`, set `ICANON`, `ISIG` and `ICRNL`, apply with `TCSANOW`, restore on return.
 
-Then read one byte at a time. Backspace (`0x08`) deletes the last byte. On Unix `\n` ends the line and `\r` is dropped; on Windows `\r` ends it and `\n` is dropped. End of input returns what was read, or `EOF` if nothing was.
+Then read one byte at a time. Backspace (`0x08`) deletes the last byte. `\n` ends the line and `\r` is dropped. End of input returns what was read, or `EOF` if nothing was.
 
-A descriptor is a terminal when `tcgetattr` (Unix) or `GetConsoleMode` (Windows) succeeds. Do not use `os.is_tty`: on Windows it also accepts `NUL`.
+A descriptor is a terminal when `tcgetattr` succeeds, see `app.is_terminal`.
 
 As in Go, a signal during the prompt ends the process without restoring echo. See [Decisions](#decisions-and-deviations).
 
@@ -519,16 +504,14 @@ Follow `runExplosionFlow`. It takes a `^input.Line_Reader` as storage and return
 Order is the three `DANGER` lines, password, target validation, mount check, confirmation and token prompt. Then take the mutation lock, validate the target and layout again, and take the session lock. Compare the authenticated metadata bytes and reload the folder configuration for a fresh mount check before deleting the wrap key and purging. Both locks are held through the purge. Failure to take the mutation lock gives exit 12 and `Explosion could not acquire mutation lock.` Other failures exit 1. A wrap key deletion failure warns and the purge proceeds. Declining or typing a wrong token prints `aborted` on stdout and exits 0. An empty token line gives `empty secret not allowed`. The token prompt is `Type confirmation token "TOKEN" to proceed: `.
 
 - Token: upper hex of the first 6 bytes of SHA256(`kinko.explosion.v1:` + Clean(dir)).
-- Allowed bases are `HOME/.local` and the temp directory, both cleaned. The home and temp directories come only from `rt.env`, never from the process or a Win32 call.
-- Resolve the home directory first: `HOME`, or `USERPROFILE` on Windows. Empty or missing gives `resolve home dir: $HOME is not defined` (`%userprofile%` on Windows).
-- Temp directory on Unix: `TMPDIR` if not empty, else `/tmp`.
-- Temp directory on Windows: the first of `TMP`, `TEMP` and `USERPROFILE` that is not empty, made absolute with `abs_path` of secrets-shell. This is the search order of `GetTempPathW`. `USERPROFILE` is known to be set by then, so no fallback and no system call is needed. `GetTempPath2W` is not used: `core:sys/windows` lacks it, and older Windows 10 builds do not export it.
-- Containment is `is_within`, which decides like Go's `filepath.Rel`. The [draft](#path-containment-draft) was compared with Go. It works on path elements after the volume name:
-  - A base that ends with a separator, such as `/` or `C:\`, contains everything below it.
+- Allowed bases are `HOME/.local` and the temp directory, both cleaned. The home and temp directories come only from `rt.env`, never from the process.
+- Resolve the home directory first: `HOME`. Empty or missing gives `resolve home dir: $HOME is not defined`.
+- Temp directory: `TMPDIR` if not empty, else `/tmp`.
+- Containment is `is_within`, which decides like Go's `filepath.Rel`. It was compared with Go and works on path elements:
+  - A base that ends with a separator, such as `/`, contains everything below it.
   - `/tmpfoo` is not inside `/tmp`.
   - A remainder that begins with `..` is refused, also for a name such as `..x`.
   - One rooted and one relative path never match.
-  - On Windows every element and the volume, not only the drive letter, compare with `strings.equal_fold`.
 - The denylist also contains the temp directory and compares exact bytes, as in Go.
 - The layout check is `storage.validate_purge_layout` and the purge `storage.purge_data_files`. This handler owns the base, denylist, marker and mount checks. The purge must not follow symlinks inside `folders`. The data, `vault` and `lock` directories remain.
 
@@ -558,7 +541,7 @@ Trim, base64, quoting, path cleaning, JSON and file error texts are specified in
 
 ```odin
 Zone :: struct { name: string, offset: i64, dst: bool }
-local_zone   :: proc(env: ^app.Environment, sec: i64) -> Zone // localtime_unix.odin, localtime_windows.odin; name in the temp allocator
+local_zone   :: proc(env: ^app.Environment, sec: i64) -> Zone // localtime_unix.odin; name in the temp allocator
 parse_tzif   :: proc(data: []byte) -> (f: Tz_File, ok: bool) // borrows data
 lookup       :: proc(f: ^Tz_File, sec: i64) -> Zone          // sec > 0
 format_local :: proc(sec: i64, zone: Zone, allocator := context.temp_allocator) -> string
@@ -582,7 +565,7 @@ Behaviour of the port:
 - Footer: names in `<...>` or at least 3 characters, offsets up to 168 hours, rules `Jn`, `n` and `Mm.w.d`, times that may be negative. A daylight name without rules means `,M3.2.0,M11.1.0`. If the second rule comes first in the year, the two zones swap (southern hemisphere).
 - The abbreviation is printed as stored, for example `JST` or `-03`. An empty one prints the offset as `+0900`.
 
-Zone source on Unix, from `rt.env`:
+Zone source, from `rt.env`:
 
 | `TZ` | Source |
 |---|---|
@@ -592,12 +575,6 @@ Zone source on Unix, from `rt.env`:
 | other name, after one leading `:` is dropped | the first file that loads and parses in `/usr/share/zoneinfo/`, `/usr/share/lib/zoneinfo/`, `/usr/lib/locale/TZ/`, `/etc/zoneinfo/` |
 
 If nothing loads, use the name `UTC` and offset 0. Files above 10 MiB count as not loaded.
-
-Windows ignores `TZ`. `core:sys/windows` has the struct `TIME_ZONE_INFORMATION` but not the procedure, so declare `GetTimeZoneInformation` from `Kernel32`. Without a standard date the offset is `-Bias` minutes. Otherwise follow `initLocalFromTZI` and `pseudoUnix`, but compute the two transitions only for the year of the instant and its neighbours. Names follow Go's `abbrev`:
-
-1. Look up the standard name in a copy of Go's `abbrs` table (`zoneinfo_abbrs_windows.go`, Go 1.27.3, BSD licence note in the file). Core's similar table is private.
-2. If it is missing, find the English key name in the registry as `toEnglishName` does, and look that up.
-3. Otherwise take the capital letters A to Z of the Windows names.
 
 Vectors from Go with the system zone files:
 
@@ -685,14 +662,12 @@ Rules for the CLI layer:
 | 7 | Each init attempt on raw stdin keeps its own reader. | Matches the oracle. |
 | 8 | A wrap key orphaned by the race between unlock and password change is not cleaned up. | Matches Go. It opens nothing without a valid token. |
 | 9 | A dismissed Secret Service prompt fails set and delete with `prompt dismissed`. | go-keyring ignores the flag. A password change could then report success while the old wrap key remains. |
-| 10 | On Windows the temp directory for explosion comes from `TMP`, `TEMP`, `USERPROFILE` in `rt.env`. | Go calls `GetTempPath2W` where it exists. The result differs only for a process running as SYSTEM: Go allows `C:\Windows\SystemTemp`, Odin the directory in `TMP`. The denylist, marker, layout, password and token checks apply in both cases. |
+| 10 | Retired on 2026-12-29: it concerned Windows only, which kinko no longer supports. The number is not reused. | – |
 | 11 | The last zone source of Go, `$GOROOT/lib/time/zoneinfo.zip`, is not read. | It exists only on machines with a Go installation. Without system zone files the time prints in UTC. |
-| 12 | On Windows daylight rules apply to every year. | Go builds a table that ends 99 years after the current year and keeps the last zone from then on. Only the printed time of an expiry a century away differs. |
+| 12 | Retired on 2026-12-29: it concerned Windows only, which kinko no longer supports. The number is not reused. | – |
 | 13 | Initialization rechecks all vault artifacts and holds the mutation lock through initialization and bootstrap publication. | A concurrent initializer can otherwise publish a vault while the first initializer waits for input. |
 | 14 | Explosion and reinitialization revalidate authorization and mount status after confirmation and coordinate with session publication through the session lock. | A replacement vault, a new mount or an active session publisher can invalidate the assumptions made before confirmation. |
 | 15 | Expiry cleanup removes only the token it observed. Session publication rejects a changed vault machine ID. | A concurrent refresh could otherwise be revoked by an expiry reader, or an unlock could publish into a purged or replaced vault. |
-
-Not possible with this toolchain: **`windows_arm64` is not an Odin target** in `dev-2026-12`. Go ships that archive. This affects delivery row D04, which cli-delivery owns.
 
 ## What was confirmed
 
@@ -709,11 +684,11 @@ The signatures in this document type-check against stub packages. Small programs
 | slap handles these structs | `slap.check` passes only if the first field is named `_`. Later duplicates win. slap has no `-y`, no `--` and no empty values. |
 | Core time zones differ from Go | 12 of 140 samples: exactly at transitions and after 2262. `parse_tzif` returned no region for `GMT`. For New York it returned the March rule as `std_date` and the November rule as `dst_date`. |
 | The local time draft agrees with Go 1.27.3 | 423,775 samples from 10,249 files: every system zone file, each also cut down to version 1, 3,000 damaged copies, and 6,000 random footers. Samples include each transition and one second on either side, and years up to 2350. Two samples differ. Both use an artificial footer whose daylight period runs past New Year. There Go's answer depends on the current date, because it caches the present zone period. |
-| The path containment draft agrees with Go | 200,000 pairs. Unix cases against `filepath.Rel`; Windows cases against a copy of that function with the Windows separator and `strings.EqualFold`. |
+| Path containment agrees with Go | 200,000 pairs against `filepath.Rel`, with an earlier draft. The present version equals it for 1,000,000 random cases, see the [platform cleanup](design-odin-platform-cleanup.md#what-was-confirmed). |
 | The store lifecycle works | A program with an owner on the stack, a real socket and a tracking allocator: reuse, destroy, a second destroy and reconnection left no allocation and no open descriptor. |
 | The old model missed the expiry cleanup | `unlock(0, 1)`, `tick`, `unlock(7, 1)` kept the wrap key. The corrected model removes it. |
 | Trim and base64 differ from Go | As described above. |
-| The platform calls exist and type-check | `odin check` of small programs: Credential Manager, console and `GetTimeZoneInformation` calls for `windows_amd64`; both drafts for `windows_amd64` and `linux_amd64`; Unix socket, descriptor and terminal calls for `linux_amd64` and `linux_arm64`. **None of it was executed.** |
+| The platform calls exist and type-check | `odin check` of small programs: both drafts for `linux_amd64`; Unix socket, descriptor and terminal calls for `linux_amd64` and `linux_arm64`. **None of it was executed.** |
 
 `core:crypto/ed25519` also rejects public keys of small order and uses the cofactored equation. Neither matters for keys that kinko generates.
 
@@ -763,7 +738,7 @@ One test per Go test, with the same name, in `tests/parity/session` (T43), `test
 | T23 | `init_reinit_test.odin` | 5 | Piped input must continue in the explosion reader. |
 | T25 | `migration_test.odin` | 5 | T25:70 and T25:97 run the CLI entry point. |
 | T27 | `password_change_fd_unix_test.odin` | 2 | |
-| T28 | `password_change_test.odin` | 21 | 17 in `tests/parity/admin`. T28:201 (`normalize_confirmed`), T28:558 and T28:575 (`read_fd`, any error, so they also hold on Windows) and T28:590 (`fd_read_timeout`) are in `tests/parity/input`, in a file of the same name. T28:388 to T28:473 test the vault lock. T28:473 uses 12 threads and follows the thread rules of the odin-coding skill. |
+| T28 | `password_change_test.odin` | 21 | 17 in `tests/parity/admin`. T28:201 (`normalize_confirmed`), T28:558 and T28:575 (`read_fd`, any error) and T28:590 (`fd_read_timeout`) are in `tests/parity/input`, in a file of the same name. T28:388 to T28:473 test the vault lock. T28:473 uses 12 threads and follows the thread rules of the odin-coding skill. |
 | T30 | `permanent_unlock_test.odin` | 7 | T30:157 and T30:195 run the CLI entry point. |
 | T43 | `session_test.odin` | 9 | T43:376 needs no thread. The lock fails at once in this code base, so a success while it is held proves that unlock did not take it. |
 
@@ -774,7 +749,7 @@ One test per Go test, with the same name, in `tests/parity/session` (T43), `test
 - Password change with each fault in the model: failure before the rename, after the rename, after the rename twice, wrap key deletion, deletion with failed rollback, token removal.
 - Duration, trim and base64 tables from Go.
 - Local time: the vectors above, with small zone files stored under `tests/vectors/zoneinfo` instead of the system's. Add version 1, version 4, a truncation at every length, each case of `lookupFirstZone`, an invalid footer, and `TZ` unset, empty, `:NAME` and an absolute path.
-- Path containment: bases `/`, `C:\` and `\\host\share`, `/tmpfoo` against `/tmp`, a name `..x`, relative against rooted, drive and element case on Windows. Explosion with `TMPDIR=/` and a valid marker reaches the next check.
+- Path containment: base `/`, `/tmpfoo` against `/tmp`, a name `..x`, relative against rooted. Explosion with `TMPDIR=/` and a valid marker reaches the next check.
 - `inspect` on an expired token leaves the token file and the wrap key in place; `status` removes both.
 - D-Bus: byte-exact messages against captures from godbus, a scripted peer for each call in the table, truncated and oversized lengths, a prompt with an unrelated signal first.
 - D-Bus prompts: a dismissed prompt fails unlock, set and delete with the texts above, and the match rule is removed.
@@ -787,7 +762,7 @@ One test per Go test, with the same name, in `tests/parity/session` (T43), `test
 
 Run Odin and the oracle against two copies of the same temporary vault and compare stdout, stderr, exit code and the resulting files, except for random and time fields. Cover the exit-code rows above that need no fault. Then swap the binaries on one vault, in both directions, for `unlock`, `status`, `config set`, `password change` and `lock`.
 
-The keychain part runs only on macOS with the real `HOME` and a temporary data directory, and deletes its items. Linux needs a private `dbus-daemon` with `gnome-keyring-daemon --unlock`, and Windows a native runner. Until those run, the matrix must show both stores as unverified.
+The keychain part runs only on macOS with the real `HOME` and a temporary data directory, and deletes its items. Linux needs a private `dbus-daemon` with `gnome-keyring-daemon --unlock`. Until that runs (D03), the matrix must show the Linux store as unverified.
 
 ## Quint model
 
@@ -816,9 +791,9 @@ Four witnesses must be violated, which shows that the interesting states are rea
 | `mutant_go_sync` | reports "no changes" without undo, as Go does | rejected |
 | `mutant_relock` | asks for the password before locking | rejected |
 
-Results of the draft: 5000 random traces of 12 steps without a violation. TLC with `short_step` found no error in 13,165 distinct states, in about 9 seconds. The reported depth is 9 or 10, because the workers run in parallel. Every mutant fails in under 100 ms, each on exactly one invariant: `inside_deadline`, `current_password_only`, `honest_change` and `failed_refresh_locks`, in the order of the table. Every witness is violated. Two plain `quint verify` runs at once fail, because both use port 8822; `raven-quint verify` picks a free one.
+Results of the draft: 5000 random traces of 12 steps without a violation. TLC, which the project no longer uses, found no error with `short_step` in 13,165 distinct states, in about 9 seconds. The reported depth is 9 or 10, because the workers run in parallel. Every mutant fails in under 100 ms, each on exactly one invariant: `inside_deadline`, `current_password_only`, `honest_change` and `failed_refresh_locks`, in the order of the table. Every witness is violated.
 
-**Running it.** `session_admin` has constants, so every run needs an instance: `--main session_ok` for the check, the witnesses and the traces, with `--step short_step` for TLC only. The mutants are verified with `--main mutant_expiry` and so on, the two regression runs with `quint test --main session_regression`. In a trace each variable then has the prefix `session_ok::session_admin::`. The check runner removes it, see the [contract](design-odin-migration.md#replay-entries); `raven.model.json` names the module `session_admin`.
+**Running it.** `session_admin` has constants, so every run needs an instance: `--main session_ok` for the check, the witnesses and the traces. The registered check uses the step `short_step`. Run it with `python -B scripts/package_checks.py run admin --only quint`. The mutants are verified with `--main mutant_expiry` and so on, the two regression runs with `quint test --main session_regression`. In a trace each variable then has the prefix `session_ok::session_admin::`. The check runner removes it, see the [contract](design-odin-migration.md#replay-entries); `raven.model.json` names the module `session_admin`.
 
 **Replay adapter**, `replay/session_admin/main.odin`. It drives the real `session` and `admin` procedures on a temporary vault, with the fake store and a `storage.System` with a fake clock and `fault` hook.
 
@@ -876,7 +851,7 @@ Targets: no case slower than Go by more than 10 percent, and peak memory not abo
 
 - The token holds the data key encrypted under a key in the OS store. Another program of the same user that can read both can open the session. Go has the same property.
 - Expiry uses the wall clock. Setting the clock back extends a bounded session.
-- The D-Bus client ran against scripted peers on Darwin. The Linux Secret Service and Windows Credential Manager adapters passed compiler checks for their targets and still need native runtime verification.
+- The D-Bus client ran against scripted peers on Darwin. The Linux Secret Service adapter passed compiler checks for its targets and still needs native runtime verification.
 - The session suite uses a fake store or an injected macOS runner. Live Odin keychain operations and cross-binary session reuse await the command scenarios.
 - Wiping covers memory that kinko owns. It does not cover pipe buffers in the kernel, the terminal, or the `security` process.
 
@@ -896,11 +871,10 @@ Targets: no case slower than Go by more than 10 percent, and peak memory not abo
 
 | From | Need |
 |---|---|
-| vault | The interface listed for session-admin in its design. In addition: `storage.remove_file` with the semantics of `os.Remove` above, reporting through the `.Remove` step, and a mode-0600 `replace_file` for `lock/session.token`. From `gostd`: the length of a path's volume name (0 on Unix), next to `clean_path_windows`. |
+| vault | The interface listed for session-admin in its design. In addition: `storage.remove_file` with the semantics of `os.Remove` above, reporting through the `.Remove` step, and a mode-0600 `replace_file` for `lock/session.token`. |
 | cli, folder-archive | `Mount_Guard`: `folder.load_records` and `folder.ensure_none_mounted` |
 | cli-delivery | `Runtime`, options and preflight as designed there, an `env_lookup` that tells an empty `TZ` from an unset one, a call to `os_store_destroy` between `cli.run` and `os.exit`, and the no-op SIGPIPE handler: the macOS and D-Bus stores rely on `EPIPE`. |
 | bws | `doctor` for `--provider=bws`; `src/cli` calls it through the provider table |
-| gostd | `abs_path` for the Windows temp directory |
 | secrets-shell | Scope resolution and `profile list` from `runtime_admin.go` |
 
 ## References
@@ -1295,43 +1269,11 @@ format_local :: proc(sec: i64, zone: Zone, allocator := context.temp_allocator) 
 
 ### Path containment draft
 
-`src/admin/base_path.odin`. Both paths are cleaned; the volume lengths are 0 on Unix.
+`src/admin/base_path.odin`. Both paths are cleaned. The draft with volume names and case folding is gone together with Windows support.
 
 ```odin
-// is_within reports whether the cleaned path equals the cleaned base or lies below it, as Go's filepath.Rel decides.
-is_within :: proc(path, base: string, path_volume, base_volume: int, windows: bool) -> bool {
-	same :: proc(a, b: string, fold: bool) -> bool { return strings.equal_fold(a, b) if fold else a == b }
-	sep := byte('\\') if windows else byte('/')
-	if same(path, base, windows) {
-		return true
-	}
-	if !same(path[:path_volume], base[:base_volume], windows) {
-		return false
-	}
-	p, b := path[path_volume:], base[base_volume:]
-	if b == "." || b == "" && base_volume <= 2 {
-		b = ""
-	} else if b == "" {
-		b = "\\" // \\host\share
-	}
-	rooted :: proc(s: string, sep: byte) -> bool { return s != "" && s[0] == sep }
-	if rooted(p, sep) != rooted(b, sep) {
-		return false
-	}
-	next :: proc(s: ^string, sep: byte) -> string { // one element, and the separator after it
-		i := strings.index_byte(s^, sep)
-		if i < 0 { i = len(s) }
-		word := s[:i]
-		s^ = s[min(i + 1, len(s)):]
-		return word
-	}
-	for b != "" {
-		if !same(next(&p, sep), next(&b, sep), windows) {
-			return false
-		}
-	}
-	return !strings.has_prefix(p, "..")
-}
+// Reports whether path equals base or lies below it, as Go's filepath.Rel followed by the ".." prefix test decides.
+is_within :: proc(path, base: string) -> bool
 ```
 
 ### Quint draft

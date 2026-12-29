@@ -64,6 +64,27 @@ main :: proc() {
 		close_standard(0)
 		time.sleep(20 * time.Millisecond)
 		os.exit(7)
+	case "piped-echo":
+		emit_streams(0, 3 << 20)
+		buffer: [60_000]byte
+		for at := 0; at < len(buffer); {
+			n, err := os.read(os.stdin, buffer[at:])
+			if err != nil || n <= 0 do os.exit(2)
+			at += n
+		}
+		write_all(os.stdout, buffer[:])
+		trailer: [1]byte
+		n, err := os.read(os.stdin, trailer[:])
+		if n != 0 || err != .EOF do os.exit(2)
+		os.exit(7)
+	case "piped-drop-input":
+		close_standard(0)
+		write_all(os.stdout, transmute([]byte)string("readyrest"))
+		os.exit(7)
+	case "piped-held-output":
+		// The finite sleeper keeps stdout open after this process exits.
+		_, err := os.process_start({command = {"/bin/sleep", "1"}, stdout = os.stdout})
+		os.exit(7 if err == nil else 2)
 	case "close-streams":
 		close_standard(1)
 		close_standard(2)

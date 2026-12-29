@@ -1,0 +1,2 @@
+.agents/skills/example/SKILL.md
+`quint verify --backend apalache`

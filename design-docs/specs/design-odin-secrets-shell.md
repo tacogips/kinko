@@ -15,7 +15,7 @@ Shared names, owners, signatures, errors and test paths are fixed by the [migrat
 
 The Go source stays the specification. This document fixes what the Go source does not say: the Odin shape, the library behaviour that differs, and the order of checks that decides which error wins. Where a rule is not repeated here, follow the named Go function.
 
-Statements marked **confirmed** were checked with small programs with the oracle `kinko-go`, or with the Go package of `main` in a temporary copy with an in-memory keyring, always on a temporary vault. The programs were deleted. The platform was darwin arm64. Linux was only type-checked. Of Windows, the pure path and command-line rules were compared with Go's Windows source compiled on macOS, and the start call was type-checked. No Windows program was run.
+Statements marked **confirmed** were checked with small programs with the oracle `kinko-go`, or with the Go package of `main` in a temporary copy with an in-memory keyring, always on a temporary vault. The programs were deleted. The platform was darwin arm64. Linux was only type-checked.
 
 ## Technical Details
 
@@ -27,13 +27,13 @@ Statements marked **confirmed** were checked with small programs with the oracle
 | `src/secrets/keys` | `keys.odin`: `validate_env_key` with its texts | `envkey`, `fault`, `gostd` |
 | `src/secrets` | `scope`, `validate`, `mutation`, `copy`, `move`, `display`, `profile`, `prune` (`.odin`) | `keys`, `vault`, `storage`, `session`, `input`, `app`, `fault`, `gostd`, `secret` |
 | `src/shell` | `codec`, `import_scan`, `import_export`, `exclude`, `direnv`, `hook`, `exec` (`.odin`) | `secrets`, `process`, and the imports of `secrets` |
-| `src/process` | `lookup`, `env`, `windows_rules`, `start_posix`, `start_windows`, `signal_darwin`, `signal_linux` (`.odin`), and the files of the [bws design](design-odin-bws.md#packages) | `fault`, `gostd`, `secret` |
+| `src/process` | Lookup, environment, start and status, and the files of the [bws design](design-odin-bws.md#packages) | `fault`, `gostd`, `secret` |
 
 - `shell` imports `secrets`, never the reverse. Neither imports the command-line package or slap. The CLI fills the option structs below and calls one handler per leaf.
 - The codec and the import scanner (`codec`, `import_scan`, `exclude`) need no vault. They are written first, by the package `shell-codec`.
 - [exec](#exec-c43-e06) describes lookup, environment, start and wait. This code is `src/process`, because the key store, folders and BWS use it too. `src/shell/exec.odin` holds only the selection and the handler.
 - Helpers that reproduce the Go library belong to `src/gostd` of the [vault design](design-odin-vault.md).
-- Each file stays below 1000 lines. Platform files use build tags. `windows_rules.odin` has none: its rules are pure and tested on every platform. Odin takes only a `_windows` at the end of the name as a tag (**confirmed**).
+- Each file stays below 1000 lines. Platform files use build tags.
 
 ### Data model and ownership
 
@@ -81,11 +81,11 @@ Several areas need these rules, so they have one owner, `src/gostd`. The table l
 | Helper | Go rule | Core call (confirmed) |
 |--------|---------|-----------------------|
 | `gostd.quote`, here `go_quote(s)` | `strconv.Quote`, used for every `%q` and for scope titles | `%q` in `core:fmt` writes ESC as `\e` and escapes combining marks, which occur in macOS NFD paths |
-| `gostd.clean_path(p, allocator)` | `filepath.Clean` | `os.clean_path` equals Go on POSIX only (400,000 cases). Its Windows branch is wrong, see [Path rules](#path-rules) |
-| `gostd.is_abs_path(p)` | `filepath.IsAbs` | `os.is_absolute_path` equals Go on POSIX only |
-| `gostd.dir_path(p, allocator)` | `filepath.Dir`, used for `DIRENV_DIR` | `os.dir` is wrong on POSIX too: it returns an empty string where Go has `.` |
+| `gostd.clean_path(p, allocator)` | `filepath.Clean` | `os.clean_path` gave the same result for 400,000 cases. The areas use the `gostd` name so that there is one rule |
+| `gostd.is_abs_path(p)` | `filepath.IsAbs` | `os.is_absolute_path` gives the same result |
+| `gostd.dir_path(p, allocator)` | `filepath.Dir`, used for `DIRENV_DIR` | `os.dir` returns an empty string where Go has `.` |
 | `gostd.abs_path(rt.env.cwd, p, allocator)` | `filepath.Abs`, see [Absolute paths](design-odin-cli-delivery.md#absolute-paths) | `os.get_absolute_path` resolves symlinks and fails for missing paths |
-| `getwd` | `os.Getwd` with `$PWD` on POSIX | `os.get_working_directory` ignores `$PWD`: scope keys of existing vaults under symlinked directories would no longer match |
+| `getwd` | `os.Getwd` with `$PWD` | `os.get_working_directory` ignores `$PWD`: scope keys of existing vaults under symlinked directories would no longer match |
 | `fields(s)` | `strings.Fields`, as `strings.fields_proc(s, strings.is_space)` | `strings.fields` also splits at U+200B, U+200E, U+200F and U+FEFF |
 | `gostd.trim_space` | `strings.TrimSpace` | `strings.trim_space` gives the same result for all runes, including the four above. The areas use the `gostd` name so that there is one rule |
 | `to_lower` | `strings.ToLower` | `strings.to_lower` is equal for all runes |
@@ -100,37 +100,9 @@ Several areas need these rules, so they have one owner, `src/gostd`. The table l
 | linux amd64 | 132 `operation not possible due to RF-kill`; 133 is `errno 133` |
 | linux arm64 | 133 `memory page has hardware error` |
 
-On Windows the text is that of `FormatMessageW` with the flags `FROM_SYSTEM`, `ARGUMENT_ARRAY` and `IGNORE_INSERTS` into 300 UTF-16 units, language 0x0409, then language 0, else `winapi error #N`. Trailing CR and LF are removed, the case is kept. The result is cloned into the command arena when it becomes part of a message.
-
 #### Path rules
 
-`os.clean_path` and `os.is_absolute_path` must not be used in this area. On Windows they decide differently from Go (read in `core/os/path_windows.odin`, Go results **confirmed**):
-
-| Input | Go | Core on Windows |
-|-------|----|-----------------|
-| clean `C:` | `C:.` | `C:` |
-| clean `C:a\..\..\b` | `C:..\b` | `C:b` |
-| clean `a\..\c:` | `.\c:` | `c:` |
-| clean `\a\..\??\c:\x` | `\.\??\c:\x` | `\??\c:\x` |
-| absolute `\foo`, `\\i\..\c$`, `CON` | no | yes |
-| absolute `\\server\share` | yes | yes, because of the first separator alone |
-
-```odin
-package gostd
-volume_name_len :: proc(p: string) -> int // 0 on POSIX
-is_abs_path     :: proc(p: string) -> bool
-dir_path        :: proc(p: string, allocator: mem.Allocator) -> (string, mem.Allocator_Error)
-```
-
-Each has a `_posix` and a `_windows` version, like `clean_path`. All versions are pure, have no build tag and are tested on every platform; the plain name selects one with `when`.
-
-- **`is_abs_path_posix`**: the first byte is `/`.
-- **`is_abs_path_windows`**: `n = volume_name_len_windows(p)`. No if `n` is 0. Yes if the first two bytes are separators. Otherwise yes exactly if a separator follows at `n`. Both `\` and `/` are separators. Reserved device names have no special rule.
-- **`volume_name_len_windows`**: port `volumeNameLen` with `validVolumeNameLen`, `pathHasPrefixFold`, `uncLen` and `cutPath` from Go's `internal/filepathlite/path_windows.go`. A volume with a `..` element has length 0, so `\\i\..\c$` is not absolute.
-- **`dir_path`**: port `Dir` from `path.go`. The volume part of the result has its `/` changed to `\` on Windows.
-- **`clean_path_windows`**: port the lazy buffer of Go literally, including when it is allocated and that `postClean` reads the whole buffer, not only the used part. Two shorter versions failed: `:c:/x/..` gives `.\:c:`, and `/??host\..` gives `\.\` because Go still sees the overwritten bytes.
-
-An Odin prototype of the four Windows rules and of the POSIX versions of `is_abs_path` and `dir_path` gave Go's result for 400,000 generated paths, with no difference.
+`is_abs_path`, `clean_path`, `dir_path` and `abs_path` have the signatures of the [contract](design-odin-migration.md#go-library-rules). A path is absolute if its first byte is `/`. `dir_path` is a port of `Dir` from Go's `path.go`. A prototype gave Go's result for 400,000 generated paths.
 
 `go_quote` rules:
 
@@ -298,7 +270,7 @@ All handlers have the form `proc(h: ^Host, o: X_Options) -> fault.Error`. `Host`
 - `get`: validate, load, `lookup`. A missing key is `secret not found`, code 1, with empty stdout. The disclosure guard runs after the lookup and only with `--reveal`. Without it the output is `********`.
 - `show`: load, then guard if `--reveal`, then print. Format as in `runShowWithOptions`. Two empty scopes print nothing. The path in `# path=` is raw.
 - `show --all-scopes`: password first, then guard, load, path normalisation and output. The DEK comes from the password, so it works with a locked session. The order means that a wrong password is reported even when the redirect guard would fail too.
-- Stored paths are normalised with `normalize_stored_path`: `normalize_path_input`, the empty check, `gostd.is_abs_path`, then `gostd.abs_path`. On Windows `\foo`, `C:foo` and `CON` are therefore relative, and `\\server\share` is accepted. Bad data fails before any output: `cannot render all scopes: stored path %q is invalid`, `cannot render all scopes: stored path %q is relative; only normalized absolute paths are supported`, and `cannot render all scopes: stored paths %q and %q normalize to the same path %q`, with the two raw paths in the order Go sorts them. Case variants are different scopes.
+- Stored paths are normalised with `normalize_stored_path`: `normalize_path_input`, the empty check, `gostd.is_abs_path`, then `gostd.abs_path`. Bad data fails before any output: `cannot render all scopes: stored path %q is relative; only normalized absolute paths are supported`, and `cannot render all scopes: stored paths %q and %q normalize to the same path %q`, with the two raw paths in the order Go sorts them. Case variants are different scopes.
 - The profile and `# shared` headers are always printed. Empty path scopes are omitted.
 
 `guard_sensitive_output(h, answers, action)` is `guardSensitiveOutput`:
@@ -387,7 +359,6 @@ This table is a pure procedure over the two results, `classify_stat(path, stat, 
 - The NUL check must come before `stat`. A C `stat` stops at the NUL and would answer for another path (**confirmed**), which could delete a valid scope.
 - The normalised path is that of `normalize_stored_path`. `<path>` in the reasons is the normalised path. Invalid and relative paths take no part in the collision check.
 - Only `ENOENT` from both calls allows deletion. Go also deletes when `lstat` fails in another way or finds a directory that was created in between; both `lstat` error rows are therefore new (see [Deviations](#deviations)). Deletion uses the raw path, so exactly the listed entry is removed. The shared scope is never touched.
-- On Windows `ENOENT` means `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND` or code 53, and no permission means `ERROR_ACCESS_DENIED`. The call name in the text is that of Go's `stat_windows.go`, `GetFileAttributesEx` or `CreateFile`.
 - Candidates are sorted by profile, normalised path and raw path, skipped entries by profile, raw path and reason.
 - Text output is that of `renderPathPruneMissingText`. JSON has one line plus newline, uses Go's HTML escaping, and has these keys in order: `mode` (`preview` or `prune`), `pruned` or `candidates` (`profile`, `path`, `keyCount`), `skipped` (`profile`, `path`, `reason`), `totalScopes`, `totalKeys`. Empty lists are omitted. The string encoder comes from the vault area.
 
@@ -510,7 +481,7 @@ The replacement:
 package process // exact signatures: contract, Child processes
 Env_Pair     :: struct { key, value: string }
 Child_Status :: struct { code: int, text: string } // text is empty for code 0
-Child        :: struct { handle: uintptr }         // process ID, or the process handle on Windows
+Child        :: struct { handle: uintptr }         // process ID
 look_path   :: proc(name: string, inherited: []string, allocator: mem.Allocator) -> (path: string, err: fault.Error)
 child_env   :: proc(inherited: []string, selected: []Env_Pair, secret: mem.Allocator) -> ([]string, fault.Error)
 start_child :: proc(path: string, argv, env: []string, secret, allocator: mem.Allocator) -> (Child, fault.Error)
@@ -518,10 +489,10 @@ wait_child  :: proc(child: Child, allocator: mem.Allocator) -> (Child_Status, fa
 ```
 
 - `src/process` does not know `secrets.Entry`; the handler turns the selected entries into `[]process.Env_Pair`, which borrow.
-- `inherited` is the environment snapshot of kinko. `look_path` takes `PATH` from it, and on Windows also `PATHEXT` and `NoDefaultCurrentDirectoryInExePath`, with names compared without regard to case.
+- `inherited` is the environment snapshot of kinko. `look_path` takes `PATH` from it.
 - `path` is the result of `look_path`; `argv[0]` is the name as typed. They differ for every command found through `PATH`.
-- `child_env` gives `KEY=VALUE` strings on every platform. Only `start_child` converts to the native form: `[]cstring` on POSIX, one UTF-16 block on Windows. No platform type appears in a shared signature.
-- `secret` is the secret arena of the handler; `start_child` builds the native strings and the block in it. `allocator` is the command arena and holds messages.
+- `child_env` gives `KEY=VALUE` strings. Only `start_child` converts to the native form, `[]cstring`.
+- `secret` is the secret arena of the handler; `start_child` builds the native strings in it. `allocator` is the command arena and holds messages.
 - Steps 1 to 5 up to the start run in an inner procedure that returns the `Child`. Its deferred cleanup wipes the arena, the vault data and the DEK. kinko therefore holds no plaintext while it waits for a child that may run for hours.
 - `wait_child` consumes the `Child`; it is called exactly once after a successful start, and nothing that can fail stands between the two calls.
 
@@ -534,9 +505,9 @@ Lookup and errors, all code 1 (**confirmed** with the oracle):
 | name is exactly `/` | `exec: "/": is a directory` |
 | found through an empty or relative `PATH` entry | `exec: "x": cannot run executable found relative to current directory` |
 | start failed | `fork/exec <path>: <errno text>` |
-| wait failed (read in the Go source, not run) | `wait: <errno text>`; on Windows `WaitForSingleObject: ` or `GetExitCodeProcess: ` and the text |
+| wait failed (read in the Go source, not run) | `wait: <errno text>` |
 
-- Go searches when `filepath.Base(name) == name`. On POSIX these are the names without `/`, and the name `/` itself, which `look_path` answers with the fixed text above. `//` and `/tmp/` go to the start call and give `permission denied` (**confirmed**).
+- Go searches when `filepath.Base(name) == name`. These are the names without `/`, and the name `/` itself, which `look_path` answers with the fixed text above. `//` and `/tmp/` go to the start call and give `permission denied` (**confirmed**).
 - The search uses the `PATH` of kinko, not an injected `PATH`. An empty `PATH` has no entries; `:` has two empty ones. A candidate is `gostd.clean_path` of entry, `/` and name, with `.` for an empty entry; the relative-result error follows from `gostd.is_abs_path`. Other names with `/` go to the start call unchanged. A name with a NUL byte is never a candidate.
 - A candidate is accepted as in Go's `findExecutable` (`os/exec/lp_unix.go`):
   1. `stat` works and it is not a directory.
@@ -574,29 +545,10 @@ Environment:
 
 1. Take the inherited entries. For a repeated name the first one counts, as in Go's `os.Environ`.
 2. Append the selected entries sorted by key.
-3. For equal names keep the last one, at its position. The name ends at the first `=`; if that is the first byte, at the second `=`, and it is empty if there is none. Entries without `=` stay, empty entries are dropped. On Windows names are compared after `to_lower`.
+3. For equal names keep the last one, at its position. The name ends at the first `=`; if that is the first byte, at the second `=`, and it is empty if there is none. Entries without `=` stay, empty entries are dropped. Names are compared exactly.
 4. A NUL byte in an entry fails with `exec: environment variable contains NUL`.
-5. On Windows append `SYSTEMROOT=` if no name equals it without regard to case.
 
-Steps 2 to 5 are the pure procedure `merge_env(inherited, selected, windows: bool, secret)`, so the Windows rules are tested on every platform. `child_env` calls it with `ODIN_OS == .Windows`.
-
-Windows. Pure rules in `src/process/windows_rules.odin`:
-
-- `append_escape_arg`: port of Go's `appendEscapeArg`. The command line is the escaped `argv`, joined with spaces. A prototype equalled Go for 100,000 argument lists.
-- `windows_env_block(entries, secret) -> []u16`: sort by name with ASCII letters in upper case, entries without `=` first; each entry ends with a zero unit and the block with one more. Without entries the block is two zero units, as in Go.
-- Convert with `core:unicode/utf16.encode_string`, which replaces invalid UTF-8 by U+FFFD like Go (**confirmed**). It cuts the text silently if the buffer is short, so give it `len(s)` units. `utf8_to_utf16` of `core:sys/windows` returns `nil` for invalid UTF-8 and must not be used: a secret could disappear.
-- The lookup is a port of `lp_windows.go`: `PATHEXT`, quoted `PATH` entries, `NoDefaultCurrentDirectoryInExePath`, and the relative-result error. `stat` and "same file" are injected. The not-found text says `%PATH%`. A name with a separator or a drive goes through `lookExtensions`.
-
-System calls in `src/process/start_windows.odin`:
-
-- `CreateProcessW` gets the resolved `path` as `lpApplicationName` and the command line as `lpCommandLine`. Never pass the command line alone: that would search the current directory.
-- As in Go, the child gets the three standard handles and no other. Duplicate each valid handle of `GetStdHandle` as inheritable, put the copies in `STARTUPINFOEXW` with `STARTF_USESTDHANDLES`, and list them with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. Core lacks this constant; declare it as `0x0002_0002`. Leave out null handles.
-- After a successful `InitializeProcThreadAttributeList`, register `DeleteProcThreadAttributeList` with `defer` before anything else can fail.
-- Without any handle to pass, use `bInheritHandles = false`, no attribute list, a plain `STARTUPINFOW` with `cb = size_of(STARTUPINFOW)`, and leave out `EXTENDED_STARTUPINFO_PRESENT`. The flag with a nil list makes the call fail.
-- Flags otherwise: `CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT`. Close the copies and the thread handle after the call. This sequence passes `odin check -vet -target:windows_amd64`.
-- NUL in path or arguments gives the same text as on POSIX.
-- `wait_child` uses `WaitForSingleObject` and `GetExitCodeProcess`, then closes the handle. Exit codes from 65536 on print as `exit status 0x...`.
-- `core:sys/posix` has no process types for Windows (**confirmed**), so this file must not import it.
+Steps 2 to 4 are the pure procedure `merge_env(inherited, selected, secret)`, which `child_env` calls.
 
 ### Quint
 
@@ -690,10 +642,8 @@ Additional tests:
 | direnv shell | no positional, `""`, blanks, `tcsh`: text and code; the check comes before the exclusion error |
 | exec lookup | the names `/`, `//` and `/tmp/`; `argv[0]` differs from the path found; a file in the current directory with the name of a missing tool does not run; empty and relative `PATH` entries; table of the accept rule with `ENOSYS` and `EPERM` |
 | exec NUL | NUL in a name with and without `/` and in an argument (call of `start_child` and `look_path`, argv cannot carry it) |
-| `errno_text` | macOS and Linux, amd64 and arm64: all numbers of Go's table and the first one after it |
+| `errno_text` | Darwin arm64 vectors for all numbers of Go's table and the first one after it. The two Linux tables are compiler-checked. |
 | POSIX path rules | Go's `cleantests`, `nonwincleantests`, `isabstests`, `dirtests` and `nonwindirtests`, and generated paths with Go's results |
-| Windows path rules, on every platform | Go's `wincleantests`, `winisabstests`, `windirtests` and `volumenametests`; every row of [Path rules](#path-rules), the two `postClean` cases, `C:x`, `NUL`, `//host/share`, `\\?\UNC\h\s`. `normalize_stored_path` and the path checks of `classify_scope_path` take the rule set as a parameter and run with both |
-| Windows start rules, on every platform | escape cases (empty, blanks, quotes, backslashes before a quote and at the end); `merge_env` with `Path` and `PATH`, `=C:=C:\`, missing `SYSTEMROOT`; block order and end; invalid UTF-8 |
 | exec child | `argv[0]`, descriptor 3, exit codes 0, 1, 127 and 255, each signal text, non-executable and `ENOEXEC` files |
 | exec environment | repeated inherited names, override, entry without `=`, entries that start with `=`, NUL in a value |
 | prune | every row of the `stat` and `lstat` table through `classify_stat`; with real files: NUL path, broken symlink, `ENOTDIR`, `ELOOP`, no permission, collision |
@@ -731,7 +681,7 @@ Commands that check the password are measured apart, because Argon2 dominates th
 | Import scanning is linear | same results, no quadratic time |
 | Old parser texts of six Go tests are replaced by the public ones | the released program never prints the old texts |
 
-Unverified so far: execution on Linux and Windows, and prompts on a real terminal (the oracle was run without one). The implementer tests Linux in the release check. On Windows the pure rules are tested on every platform. The system calls stay type-checked only until a Windows host is available, and the matrix must say so.
+Unverified so far: execution on Linux, and prompts on a real terminal (the oracle was run without one). Native Linux runs are recorded under D03.
 
 ### Shared interfaces
 

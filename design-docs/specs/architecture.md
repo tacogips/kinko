@@ -13,6 +13,9 @@ handle encrypted persistence, file replacement and session state. The sync
 planner and executor use the provider interfaces in `src/provider`. The
 Bitwarden adapter in `src/bws` owns endpoint validation and the child process.
 
+A second provider, `iroh`, sends selected secrets once to another device.
+See [peer transfer](#peer-transfer).
+
 ---
 
 ## Goals
@@ -83,6 +86,26 @@ Shared scope extension:
   1. `shared`
   2. `profiles[profile][path]`
 - Repository-specific values override `shared` on key conflicts.
+
+### Peer transfer
+
+`sync push --provider=iroh --to NAME` and `sync pull --provider=iroh --from TICKET`
+move one selection between two devices. The [design](design-odin-sync-iroh.md)
+has the details.
+
+- `src/iroh` holds the provider, `src/peer` the `kinko peer` commands. The device
+  key and the allow list are sealed with the data key inside the encrypted
+  configuration.
+- The helper program `kinko-iroh`, built from `helper/kinko-iroh`, only moves
+  bytes over authenticated connections. kinko starts it for one transfer, speaks
+  to it over pipes, and makes every decision. It is the only Rust code.
+- A send goes to one allowed device, at most once. It never deletes, and it keeps
+  no history, checkpoint or baseline. The receiver plans and applies with its own
+  conflict policy.
+- Both devices must be online with both commands running. A relay may help to
+  connect. It sees device IDs, addresses, time and amount, but no content, and
+  `sync.iroh.relay` configures it.
+- A transfer is not a backup.
 
 ## Cryptography Design
 
@@ -213,7 +236,7 @@ Initial goals:
   folder vault and adds the plaintext folder path to `.gitignore`.
 - `kinko folder unlock <name>` opens the existing encrypted backing store,
   mounts it at `<current-path>/<name>`, keeps kinko in the foreground as the
-  mount owner, and soft-unmounts the folder when the command exits.
+  mount owner, and attempts a soft unmount when the command exits.
 - `kinko folder lock <name>` performs a normal, non-force detach/unmount.
 - `kinko folder path <name>` prints the plaintext mount path only when the
   folder is mounted.
@@ -317,18 +340,22 @@ time. The folder backend passphrase is derived from the vault DEK plus folder
 identity and is never printed or stored as plaintext. Once the folder is
 mounted, a later `kinko lock` invalidates future secret reads and future mount
 attempts, but it does not silently force-detach the active folder mount. The
-foreground mount owner is the `kinko folder unlock` process, and it must
-soft-unmount when that command exits.
+foreground mount owner is the `kinko folder unlock` process, which attempts
+a soft unmount when the command exits.
 
 Initial lifecycle behavior is intentionally conservative:
 - `unlock` refuses to mount over an existing non-empty directory,
 - `unlock` refuses to take ownership of an already-mounted folder,
-- `unlock` stays in the foreground after a successful mount and unmounts on
-  interrupt, terminate, or normal command exit,
+- `unlock` stays in the foreground after a successful mount and attempts a
+  soft unmount on interrupt, terminate, or normal command exit,
 - `kinko lock` while `unlock` is still running leaves the mount intact until
   the folder owner exits,
 - `lock` attempts a normal soft unmount/detach,
-- busy unmount errors surface a clear message and leave the mount intact to
+- a successful detach or failed attach permits removal only of an empty
+  mountpoint created by that invocation whose recorded directory identity
+  still matches. Existing directories, replacements, and new content stay,
+- busy unmount errors surface a clear message and leave the mount and
+  mountpoint intact to
   avoid corrupting active writes; users must close files and retry
   `kinko folder lock <name>`,
 - no force-detach flag is included until the risk model is separately designed.
@@ -358,17 +385,17 @@ boundary. `folder add` appends the folder name to the project `.gitignore` when
 it is not already ignored, must avoid duplicating entries, and must preserve the
 permissions of an existing `.gitignore` file when appending. Backend storage
 is not created until the project `.gitignore` has first been validated as a
-local, snapshot-able file. Backend storage created during `folder add` remains
+local, readable regular file. Backend storage created during `folder add` remains
 provisional until the encrypted registration is committed; if registration
 fails, newly-created storage is removed so retries do not leave untracked
 ciphertext state. If the `.gitignore` guardrail is written but encrypted
-registration persistence then fails, kinko restores the previous `.gitignore`
-state, including file mode, so the command does not leave a half-applied
-project-tree mutation. Commented rules and negated rules are not treated as
+registration persistence then fails, the added line stays. kinko does not rewrite
+or truncate the file, because another program may have written to it in the
+meantime. The command reports that manual cleanup is needed and names the file.
+Commented rules and negated rules are not treated as
 existing ignore coverage; literal folder names that begin with `#` or `!` are
 written with gitignore escaping. A project `.gitignore` that is a symlink is
-rejected rather than followed because kinko cannot safely provide project-local
-rollback semantics for a linked target.
+rejected rather than followed because its target can lie outside the project.
 
 ### `kinko backup <directory>`
 

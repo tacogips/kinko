@@ -52,6 +52,14 @@ prepare_sync :: proc(table: []provider.Descriptor, p: ^Parsed) -> (Sync_Request,
 			return nil, fault.fixed(11, "--force cannot be combined with --on-conflict or --resolve.")
 		}
 		options.force = p.globals.force
+		given_flags := [sync_run.Given]string{
+			.Force = "force", .On_Conflict = "on-conflict", .Resolve = "resolve",
+			.Delete = "delete", .Yes = "yes", .Resume = "resume",
+			.Max_Retries = "max-retries", .Retry_Max_Delay = "retry-max-delay",
+		}
+		for option in sync_run.Given {
+			if flag_changed(p, given_flags[option]) do options.given += {option}
+		}
 		if cmd, ok := p.command.(Sync_Push); ok {
 			options.operation, options.dry_run, options.yes = .Push, cmd.dry_run, cmd.yes
 		} else {

@@ -1,15 +1,16 @@
 # Sync Execution and Recovery in Odin
 
-How the seven `sync` commands run, survive a crash and continue in Odin.
+How the seven `sync` commands run, survive a crash and continue in Odin, and how one batch goes to another device.
 
 ## Overview
 
 Shared names, owners, signatures, errors and test paths are fixed by the [migration contract](design-odin-migration.md). It wins where this document differs.
 
-This area turns a plan into changes. It owns the handlers of `sync push`, `pull`, `bootstrap`, `status`, `reset`, `reconcile` and `prune`, the locked snapshot of the vault, the executor with its checkpoint, retries of reads, progress, and all result output (C58-C64, F29-F31, F34, G44-G46, G49-G53, G57, G59-G63).
+This area turns a plan into changes. It owns the handlers of `sync push`, `pull`, `bootstrap`, `status`, `reset`, `reconcile` and `prune`, the locked snapshot of the vault, the executor with its checkpoint, retries of reads, progress, and all result output (C58-C64, F29-F31, F34, G44-G46, G49-G53, G57, G59-G63). It also owns the provider-neutral [one-shot transfers](#one-shot-transfers-x21) (X21) and the reconciliation of the deviations X07 and X08.
 
 - Plans, policies, selection and state JSON come from the [sync-plan design](design-odin-sync-plan.md).
 - Providers, their faults and the provider table come from the [bws design](design-odin-bws.md).
+- The first one-shot provider, its peers, tickets and network come from the [sync-iroh design](design-odin-sync-iroh.md).
 - Vault files, lock and encryption come from the [vault design](design-odin-vault.md).
 
 The Go files on `main` (`git show main:internal/kinko/FILE`) stay the reference for all behaviour that this document does not mention.
@@ -18,7 +19,9 @@ The Go files on `main` (`git show main:internal/kinko/FILE`) stay the reference 
 
 | Term | Meaning |
 |---|---|
-| other side | What the provider reads and changes. A BWS project now, a peer later |
+| other side | What the provider reads and changes: a BWS project, or for a one-shot provider the other device |
+| store, one-shot | The two kinds of provider, see [One-shot transfers](#one-shot-transfers-x21) |
+| release | The decision that content may leave. After it a send is used up |
 | change | An action that alters the vault or the other side. Adopt, unchanged and ignore are not changes |
 | remote change, local effect | A change of the other side, a change of the vault. `kernel.effect` decides which one an action is |
 | pin | What the plan saw of a record: ID, name, revision, hashes |
@@ -27,14 +30,15 @@ The Go files on `main` (`git show main:internal/kinko/FILE`) stay the reference 
 
 ### What changes for the user
 
-Go's resume does not work once something was applied (**confirmed**, see [Go defects](#go-defects-not-ported)): the next `push` fails until the user runs `sync reset`. In Odin the next `push` simply goes on. Everything else that differs is in [Decisions and deviations](#decisions-and-deviations).
+Go's resume does not work once something was applied (**confirmed**, see [Go defects](#go-defects-not-ported)): the next `push` fails until the user runs `sync reset`. In Odin the next `push` simply goes on. A `pull` before that is still refused with the checkpoint text, on purpose: it would replace the record of what the push did. Everything else that differs is in [Decisions and deviations](#decisions-and-deviations).
 
 ## Packages
 
 | Package | Imports | Content |
 |---|---|---|
 | `src/sync/run/durable` | none | Decisions on enums, booleans and integers, extracted to Lean and Quint |
-| `src/sync/run` | `durable`, `sync`, `sync/model`, `sync/kernel`, `provider`, `process`, `session`, `input`, `vault`, `storage`, `app`, `secret`, `fault`, `gostd` | Everything else |
+| `src/sync/run/one_shot` | none | The same for one-shot transfers |
+| `src/sync/run` | `durable`, `one_shot`, `sync`, `sync/model`, `sync/kernel`, `provider`, `process`, `session`, `input`, `vault`, `storage`, `app`, `secret`, `fault`, `gostd` | Everything else |
 
 Import rules. `verify:packages` checks direct imports against the [import table](design-odin-migration.md#import-rules) of the contract:
 
@@ -59,6 +63,7 @@ So the planner does not depend on the executor. The structure of a stored checkp
 | `sync_reset.go`, `sync_prune.go` | `reset.odin`, `prune.odin` |
 | `sync_reconcile.go` | `reconcile.odin`, `upgrade.odin` |
 | `sync_bootstrap.go`, `sync_bootstrap_output.go` | `bootstrap.odin`, `bootstrap_output.odin` |
+| none | `batch.odin`, `batch_send.odin`, `batch_receive.odin`: [one-shot transfers](#one-shot-transfers-x21) |
 
 **Not ported**, because nothing in production calls them: `runSyncWithOptions`, `applyPushPlan`, `applyPullPlan`, `encryptedSyncCheckpointStore`. Their tests run on the one engine, see [Tests](#tests).
 
@@ -101,6 +106,7 @@ Direction_Options :: struct {
 	retry:        durable.Policy,
 	resume:       durable.Resume,
 	progress:     Progress_Mode,
+	given:        bit_set[Given; u8], // read only for one-shot providers
 }
 ```
 
@@ -144,7 +150,9 @@ parse_progress :: proc(s: string, a: mem.Allocator) -> (Progress_Mode, fault.Err
 |---|---|---|
 | Plan, state, checkpoint, results, messages | Command arena, `context.allocator` | With the command. No destroy procedures |
 | `Vault_Data`, `Config` of the snapshot | As the vault area allocates them | `close_snapshot` wipes them |
-| DEK | `Snapshot`, fixed size | `close_snapshot` zeroes it with `mem.zero_explicit` |
+| DEK | `Snapshot`, fixed size; `Access` during a one-shot transfer | `close_snapshot` and `drop_access` zero it with `mem.zero_explicit` |
+| Items of a one-shot push | Array in the command arena, values borrowed from the snapshot | Values with `done` |
+| Batch of a one-shot pull | `provider.Batch` on `backing` | `destroy_batch` after `execute` |
 | Record values | `provider.Batch` on `backing` | `destroy_batch` as early as possible, see below |
 | New state text, map of `save_entry` | Command arena; the map borrows from `Snapshot.config` | With the command |
 
@@ -199,7 +207,7 @@ Steps and errors, in this order:
 
 `s.config` is never changed, neither after a failure nor after a success. So a failed save leaves the memory as it was (T57:162), and no roll back is needed that could fail itself. Nothing reads the key again in the same command: each version of the state is made from `Stored`. An empty `key` is a programming error (assertion).
 
-**Provider choice.** With `--provider`, `provider.choose` and `check_foreign_args` run before the password prompt. Without it they run at the place shown above, and the handler prints the notice if the source is `Only_Configured`. `reset` and offline `status` never choose: they use the named provider, or the first row of the table that supports the leaf.
+**Provider choice.** With `--provider`, `provider.choose` and `check_foreign_args` run before the password prompt. Without it they run at the place shown above, and `choose` prints the notice if the source is `Only_Configured`, as the last thing it does. `reset` and offline `status` never choose: they use the named provider, or the first row of the table that supports the leaf.
 
 **Early check for push and pull.** Before the prompt, both load the metadata once and check the machine ID: 11 `Vault machine id is missing or invalid; run 'kinko migration --yes'.` The check is repeated under the lock. Go's public path finds this only after the password and a network call, and then says `Could not build the completion sync plan.` T68:251 and T68:109 ask for the early check.
 
@@ -523,9 +531,11 @@ After an unclear result the text is the error of the call, LF, and the text of t
 |---|---|---|---|
 | State key and `Reread`, for example `bws` | Checkpoint | Baselines and checkpoint | Baselines and checkpoint |
 | State key, no `Reread` | nothing | Baselines | Baselines |
-| No state key, for example `iroh` | nothing | nothing | nothing |
+| No state key | nothing | nothing | nothing |
 
 In the last two rows the loop starts with `opened = true`, and a checkpoint is never written. `--resume=require` fails because there is none. A stored one is treated as none.
+
+A [one-shot](#one-shot-transfers-x21) `pull` takes the last row too, with only `Read`. A one-shot `push` never reaches `execute`, and such a provider has no `create`.
 
 **No state key.** `Descriptor.state_key` and `Provider.state_key` are both empty.
 
@@ -669,6 +679,7 @@ emit :: proc(p: ^Progress, operation, phase: string, action, entry: model.Digest
 | Before the preflight | `preflight`, `started` | none |
 | Each action of the confirmed prefix | `resume`, `confirmed` | both |
 | Before and after each other action | `execute`, `started` or `confirmed` | both |
+| Around a [one-shot](#output) transfer, before the preflight | `transfer`, `started` or `confirmed` | none |
 | After the last save | `complete`, `confirmed` | none |
 
 - Plain: `push execute action=ID entry=ID status=started`, LF. Empty IDs print nothing after `=`.
@@ -676,6 +687,276 @@ emit :: proc(p: ^Progress, operation, phase: string, action, entry: model.Digest
 - Progress goes to stderr, results to stdout. Only `push` and `pull` have progress.
 - A failed write ends the run with its text, as in Go. For a remote change, `confirmed` follows the save of the state, so emit it in the `Save_State` step. For all other actions emit it in `Take`; the vault is saved later, as in Go.
 - `complete` comes after the last save. Go emits it before the vault is saved.
+
+## One-shot transfers (X21)
+
+BWS is a store: kinko lists it, changes it record by record and remembers what it did. A device is not. It gets one batch, once, and nobody can list it afterwards. A provider with `Descriptor.exchange` is such a one-shot provider. `iroh` is the first, see [sync-iroh](design-odin-sync-iroh.md).
+
+| | Store, for example `bws` | One-shot, for example `iroh` |
+|---|---|---|
+| Steps | [Push and pull](#push-and-pull), unchanged | This section |
+| Mutation lock | Held for the whole command, as in Go | Free while waiting for the other device |
+| `push` | Plans against the records of the store | Sends the selection. What the receiver has is unknown |
+| `pull` | Lists, then plans | Receives one batch, then plans against the vault as it is then |
+| Deletions | By policy | Never |
+| Baselines, checkpoint, state key, resume | Yes | None. The config is read and never written |
+| Repetition | Reads are retried, a run continues | Nothing is repeated. The user starts a new send |
+| Leaves | All seven | `push` and `pull` |
+
+`sync_direction` shares choice, early check and snapshot between both kinds. It branches on `Descriptor.exchange` before `open_state`. The code of store providers does not change.
+
+### Neutral interface
+
+New in `src/provider`. The names follow the proposal of [sync-iroh](design-odin-sync-iroh.md#needed). What differs from it is [listed below](#differences-from-the-proposal-of-sync-iroh).
+
+```odin
+package provider // exchange.odin
+
+// Reads a config value that is sealed with the DEK. An absent key and an empty value both give empty text.
+Private :: struct { data: rawptr, read: proc(data: rawptr, key: string, out: ^secret.Secret) -> fault.Error }
+// Send only. Is the receiver still allowed by this config? With an error, allowed means nothing.
+Approve :: struct { data: rawptr, run: proc(data: rawptr, config: Private) -> (allowed: bool, err: fault.Error) }
+Vault_Check :: enum u8 { Same, Revoked, Changed, Failed }
+
+// The engine's side of a send. All calls come from inside `send`, on its thread.
+Offer :: struct {
+	data:   rawptr,
+	invite: proc(data: rawptr, ticket: string) -> fault.Error,
+	commit: proc(data: rawptr, approve: Approve, items: ^[]Mutation) -> (Vault_Check, fault.Error),
+	done:   proc(data: rawptr),
+}
+Exchange :: struct {
+	check:   proc(data: rawptr, items: []Mutation) -> fault.Error,
+	send:    proc(data: rawptr, o: ^Offer, a: mem.Allocator) -> Fault,
+	receive: proc(data: rawptr, a: mem.Allocator) -> (Batch, Fault),
+}
+```
+
+| Addition to | Field | Meaning |
+|---|---|---|
+| `Provider` | `exchange: Exchange` | All three procedures set for a one-shot provider, all nil for a store |
+| `Descriptor` | `exchange: bool` | Known before `open`, so options can be refused before the password |
+| `Descriptor` | `check_leaf: proc(leaf: Leaf, args: []Option, a: mem.Allocator) -> fault.Error` | May be nil. Called only for the chosen row, by run's `choose` after `check_foreign_args` and `check_args`, and [before the notice](#order-of-the-choice). Here `--to` can be required |
+| `Settings` | `leaf: Leaf`, `private: Private` | `private` is valid only during `open` |
+
+**`Private.read`.** If the key is missing or its value is `""`, `out` stays empty, there is no error, and `vault.open_value` is not called. Test the value and not the presence of the key: `kinko config set sync.iroh.v1 ""` stores an empty value, and that is the way out of an unreadable state. Every other value goes to `vault.open_value`, also white space alone, and its error is returned unchanged. `open_state` treats an empty state text in the same way.
+
+**Rules for a row with `exchange`.** A test on the provider table checks the first four.
+
+1. `leaves` is `{.Push, .Pull}`, both state keys are empty, `doctor` may be nil.
+2. `capabilities` is `{.Read}` and `transfer_policy` is empty. `list`, `reread`, `create`, `update` and `remove` are nil.
+3. `Format` has no metadata and no state procedures.
+4. `configured` does no I/O.
+5. `open` starts no process and uses no network. It copies all it needs from `Settings`, because the snapshot is closed before `send` and `receive`.
+6. `boundary.identity` names the other device and is the same for each send, so entry IDs and `--resolve` arguments stay valid for the next ticket. `realm` and `attributes` are empty.
+
+**Rules for the calls.**
+
+| Call | Contract |
+|---|---|
+| `check` | Once, before the preview, with all items. Refuses a selection that the provider can never send, for example one that is too large. Keeps nothing |
+| `invite` | At most once, before `commit`. Prints the ticket. If it fails, `send` returns the error, and nothing was sent |
+| `commit` | Only after the other device is authenticated. `Same` means: released, and this send is used up. Every other answer ends the send, and `send` returns the error of `commit`, or its own text for `Revoked`. After `Same`, every further call gets `Failed`, also before `done` |
+| `approve.run` | Called by `commit` with the lock held. `allowed = false` without an error means revoked. Whatever keeps it from deciding, such as an unreadable state or no memory, is an error and never `false` |
+| `items` | Borrowed from the open snapshot until `done`. Only `identity` and `value` are set |
+| `done` | As soon as the first content was handed over or that failed. Gives the lock back. Without effect the second time. It never changes whether the send is used up. The engine calls it too when `send` has returned |
+| `send` | Fault `None` means that the other device confirmed. After `Same`, any failure has class `Bad_Response` or `Timeout`. Before it, `Rejected` or `Refused`, also if the wait timed out |
+| `receive` | Returns the whole batch after it was authenticated and checked, or a fault and no batch. The engine destroys the batch |
+
+Both transfer calls return only when no child process is left. The engine never calls them a second time.
+
+### Kernel
+
+`src/sync/run/one_shot` holds the decisions without any import ([draft](#one-shot-kernel), checked).
+
+| Procedure | Decides |
+|---|---|
+| `answer(spent, fresh)` | Whether content may leave after the second look at the vault, and if not, the first reason |
+| `settle(spent, reported)` | What the user is told. A wrong report of the provider cannot turn an unclear send into "nothing was sent" |
+| `next_turn(got)` | Whether a received batch is refused, stops at conflicts, is only shown, or is applied |
+
+### Between the two looks at the vault
+
+```odin
+package run // batch.odin
+Access :: struct { dek: vault.Dek, machine, wrapped: string } // wrapped: Meta.wrapped_dek_pass_b64
+keep_access :: proc(s: ^Snapshot, out: ^Access, a: mem.Allocator) -> fault.Error
+drop_access :: proc(k: ^Access) // zeroes dek; works on a zero value and twice
+
+Reopened :: enum u8 { Open, Busy, Other_Access, Failed }
+reopen_snapshot :: proc(h: ^Host, k: ^Access, tries: int, s: ^Snapshot) -> (Reopened, fault.Error)
+SEND_TRIES    :: 50  // about 5 seconds
+RECEIVE_TRIES :: 300 // about 30 seconds
+```
+
+- `reopen_snapshot` asks for no password. It takes the mutation lock, loads the metadata, compares, and only then loads vault and config with the kept DEK.
+- Only `Lock_Conflict` is tried again, after `sys.pause` of 100 ms. The number of tries is the limit, so no clock is needed.
+- A password change wraps the same DEK again. So compare `wrapped`: after a change the old password must not release anything. A restored or new vault differs in `machine` or `wrapped` too.
+- After any answer except `Open`, `s` is closed again.
+- While waiting, the process holds the DEK and what the provider keeps, but no entry value and no lock. Nothing that borrows from the closed snapshot may be used, and that includes the plan. Of the plan keep only `Plan.digest`, which is a value.
+
+### Push
+
+`push_batch` in `batch_send.odin`:
+
+| No. | Step | Error |
+|---|---|---|
+| 1 | [Provider choice](#order-of-the-choice) with `check_leaf` and [refused options](#options) | 11. With `--provider` before the password |
+| 2 | Early check, snapshot, `open(.Transfer)` | As for a store. An error of `open` is returned unchanged |
+| 3 | `context_for`, `collect_local`, `build_plan_from_state(.Push)` with no records and an empty state | As for a store. All actions are `Create` |
+| 4 | `make_mutation` for each action, `exchange.check` | Error of the provider, unchanged |
+| 5 | Preview | 13 `Could not write completion sync preview.` |
+| 6 | `--dry-run` ends here with 0: no ticket, no process, no network | |
+| 7 | `keep_access`, `close_snapshot` | |
+| 8 | Event `transfer started` | 16 with the text of the write error. `send` is not called |
+| 9 | `exchange.send` | Below |
+| 10 | `settle`, then `done`, `drop_access`, result | Below |
+
+`settle` comes before the engine's own `done`, so what the user is told depends only on `commit`. `drop_access` also runs if step 8 fails.
+
+`commit` runs these steps. The first that fails decides, and a later one is then not done:
+
+| No. | Step | Answer and error if it fails |
+|---|---|---|
+| 1 | Nothing was released before. This looks only at `spent`, not at lock, disk or open snapshot | `Failed`, 16 `This send was already used.` |
+| 2 | `reopen_snapshot` gets the lock | `Failed`, 12 `The vault is busy. Nothing was sent.` |
+| 3 | Same machine ID and wrapped key | `Failed`, 10 `The vault password or identity changed while waiting. Nothing was sent.` |
+| 4 | Vault and config can be loaded | `Failed`, 13 or 14 by the rule of [the snapshot](#locked-snapshot), `The vault could not be read again. Nothing was sent.` |
+| 5 | `approve.run` with a `Private` over the new config | Error: `Failed` with this error, unchanged, for example 14 for an unreadable peer list. `allowed` false: `Revoked`, no error. The provider has the text, 11 |
+| 6 | Plan again as in step 3 of the push. The digest equals the kept one | `Changed`, 11 `The selected secrets changed while waiting. Nothing was sent.` |
+| 7 | Build `items` | `Failed`, error unchanged |
+
+The digest covers provider, selector, path maps, every identity and the hash of every value. An empty selection counts as changed. Changes outside the selection do not matter. All of steps 1 to 6 go into `one_shot.answer`. If a step ends with an error, as in 4, 5 and 7 or without memory, `commit` returns `Failed` with this error. The remaining fields of `Fresh` stay false then, so `answer` cannot release, and its reason is not used. Only after `Release` and step 7 `spent` becomes true, still inside `commit`, and the snapshot stays open until `done`. Every other end of `commit` closes the reopened snapshot, except step 1, which leaves the open one and its `items` alone.
+
+**Why the lock is kept until `done`.** `peer revoke` needs the same lock. So a revoke that has returned came either before `commit`, which then sees it, or after the first content was already handed over. If `commit` gave the lock back, a revoke could return in between, and content would still leave after it.
+
+| `settle` | The provider said | Result |
+|---|---|---|
+| `Delivered` | No fault | `delivered=true`, 0 |
+| `Unclear` | Fault with `outcome_unknown` | The provider's error, unchanged |
+| `Unclear` | Any other fault | 16 `The result of the transfer is unknown. The other device may have the secrets.` |
+| `Not_Started` | Fault without `outcome_unknown` | The provider's error, unchanged |
+| `Not_Started` | No fault, or `outcome_unknown` | 16 `The transfer failed. Nothing was sent.` |
+
+`reported` is `Delivered` without a fault, `Unclear` for `outcome_unknown`, else `Not_Started`.
+
+After an unclear result the user simply runs the command again. Equal values are adopted by the receiver, so a second delivery changes nothing.
+
+### Pull
+
+`pull_batch` in `batch_receive.odin`:
+
+| No. | Step | Error |
+|---|---|---|
+| 1 | Steps 1 and 2 of the push | |
+| 2 | `keep_access`, `close_snapshot`, event `transfer started` | 16 with the text of the write error. `receive` is not called, no hint |
+| 3 | `exchange.receive`, once | Error of the provider, unchanged. The vault was not touched |
+| 4 | `defer destroy_batch`, event `transfer confirmed` | 16 with the text of the write error |
+| 5 | `reopen_snapshot` | `Busy`: 12 `The vault is busy. Nothing was changed.` `Other_Access`: 10 `The vault password or identity changed while waiting. Nothing was changed.` `Failed`: as for a store |
+| 6 | `context_for`, `collect_local` and `build_plan_from_state(.Pull)` with the **new** snapshot and an empty state | 11 `Could not build the completion sync plan.` |
+| 7 | Drop every action without a received record, then `model.finish_plan` | None left, or `Empty_Selection` in step 6: 11 `None of the received secrets is selected. Nothing was changed.` |
+| 8 | `drop_settled(rules, plan, nil)`, `resolve_conflicts` | 11 `Invalid sync conflict resolution.` |
+| 9 | `local_scope_of` for each `Write_Local` | For a `logical:` path 11 `The sender uses path anchors. Add --map-path ANCHOR=ROOT.`, else 11 with its own text |
+| 10 | `one_shot.next_turn` | `Refuse`: 16 `The received secrets cannot be applied. Nothing was changed.` |
+| 11 | `Conflict` or `Preview`: print the preview | Conflicts: 15 `Synchronization has unresolved conflicts.` |
+| 12 | `Apply`: `execute` with `Work.records` | As for a store |
+| 13 | Summary | As for a store |
+
+- Step 7 comes after planning and not before it, because `check_destinations` must see all local entries. Without step 7 each selected local entry that was not sent would be listed as `ignore`.
+- Step 9 runs before the preview, so a dry run finds a missing map too.
+- `deletes` and `writes_back` of `next_turn` come from `action_effect` over all actions. Without baselines and with the [refused rules](#options) both are always false. The kernel refuses them all the same, and `check_transfer_policy` in `execute` is a third check.
+- `execute` needs no change. It saves the vault once, atomically, or not at all if every entry is adopted. It writes no config and no checkpoint.
+- The lock is held from step 5 to the end. An edit made while waiting is therefore seen by the plan and never overwritten without the policy.
+- **Hint.** After step 3 the ticket is used up. stderr then says `The send is used up. Ask for a new ticket to pull again.` if a new ticket is needed to get the values:
+
+| End of the command after a complete batch | Hint |
+|---|---|
+| Dry run, conflicts, or any error in steps 4 to 11 | yes |
+| `execute` failed and the vault was not replaced | yes |
+| `execute` failed, but the vault was replaced | no |
+| `execute` succeeded, also if every entry was adopted or skipped and nothing was saved | no, also if the summary cannot be written |
+
+The vault was replaced if `created + updated` of `Outcome.result` is not 0, because `result_after` lists local writes only then. If memory runs out while the result is made, the hint may appear although the vault was replaced. It is still true.
+- The sender's "delivered" means that the batch arrived whole. It says nothing about this plan, and the receiver does not report it.
+
+### Options
+
+`Direction_Options` gets a field that the CLI fills with `flag_changed`:
+
+```odin
+Given :: enum u8 { Force, On_Conflict, Resolve, Delete, Yes, Resume, Max_Retries, Retry_Max_Delay }
+given: bit_set[Given; u8] // the option is on the command line, whatever its value
+```
+
+A store provider ignores `given`. For a one-shot provider the first refused option in the order of the enum gives 11 and `--OPTION does not apply to --provider=NAME.`
+
+| Option | `push` | `pull` |
+|---|---|---|
+| `--dry-run`, `--json`, `--progress`, selectors, `--map-path` | yes | yes |
+| `--on-conflict` | refused | `fail`, `remote`, `skip` |
+| `--resolve ID=RULE` | refused | `remote`, `skip` |
+| `--force` | refused | as `remote` |
+| `--delete`, `--yes`, `--resume`, `--max-retries`, `--retry-max-delay` | refused | refused |
+
+`local` would write to the sender. `delete-local` and `delete-remote` would delete. On `pull` they give 11 and `RULE does not apply to --provider=NAME. Use skip to keep the local value.` They must not be read as `skip`, because `local` promises that both sides are equal afterwards.
+
+### Choice of the provider
+
+The rules and their texts are in [cli-delivery](design-odin-cli-delivery.md#sync-providers). For execution this follows:
+
+- `--provider`, then `sync.provider`, then the only configured one, which is named on stderr. Otherwise the command fails and lists the choices. kinko never decides between two configured providers.
+- With `--provider=bws` nothing about a one-shot provider is read, and its `configured` is not called. All bytes, calls, texts and codes stay as they are.
+- With two rows, an unknown name gives `Completion sync requires --provider=bws or --provider=iroh.` Go's text names only `bws`. This is [deviation 20](#decisions-and-deviations).
+- If a one-shot provider is chosen from the config, the choice runs after the password. Refused options are then reported at that point, still before `open` and without the notice.
+
+#### Order of the choice
+
+A command that is refused uses no provider, so it must not say that it uses one. `choose` in `host.odin` prints the notice today right before it returns. A check in `sync_direction` after `choose` would come too late. So the check goes into `choose`, which gets one more parameter:
+
+```odin
+choose :: proc(h: ^Host, o: Common, leaf: provider.Leaf, s: ^Snapshot, offline := false, direction: ^Direction_Options = nil) -> (^provider.Descriptor, fault.Error)
+refused_options :: proc(d: ^provider.Descriptor, o: ^Direction_Options, a: mem.Allocator) -> fault.Error // batch.odin
+```
+
+1. `provider.choose`
+2. `check_foreign_args`
+3. `Descriptor.check_args`
+4. `Descriptor.check_leaf`, if set
+5. `refused_options`, if `direction` is not nil
+6. The notice for `Only_Configured`
+
+The first error ends the choice. Both calls in `sync_direction` pass `direction`, the maintenance commands do not. `refused_options` returns no error for a store. For a one-shot provider it checks `given`, then on `pull` the policy, then the rules in their order, with the texts of [Options](#options). Errors of `open`, for example an unknown peer name, come after the notice, as for a store.
+
+### Output
+
+| Moment | Text mode | `--json`, one object per line |
+|---|---|---|
+| Push, preview | `send shared / TOKEN` or `send profile="p" path="/x" / KEY` per entry, then `entries=2` | `{"entries":2,"actions":[...]}`, items as in [the summary](#summary-f34) with `"action":"send"` |
+| `invite` | `ticket=TICKET` | `{"ticket":"TICKET"}` |
+| Delivered | `delivered=true` | `{"delivered":true}` |
+| Pull, preview and result | [Summary](#summary-f34) | same |
+
+- An unclear or failed send prints nothing more on stdout. Error text and code say it.
+- `invite` that cannot write: 13 `Could not write the ticket. Nothing was sent.`
+- If only the last line of a push cannot be written: 13 `The secrets were delivered, but the result could not be written.`
+- [Progress](#progress) has the new phase `transfer` without IDs. `confirmed` follows a delivery or a complete batch. A failed write of `confirmed` after a delivery is ignored, because the send cannot be taken back.
+- The provider writes its own notes, for example the wait, to `Settings.stderr`.
+
+### Differences from the proposal of sync-iroh
+
+The [contract](design-odin-migration.md#providers) confirmed all nine on 2026-12-29, and sync-iroh follows them.
+
+| No. | Here | In the proposal | Reason |
+|---|---|---|---|
+| 1 | `commit` returns with the lock held, and `done` gives it back | `commit` unlocks | No revoke can return between decision and content |
+| 2 | `items: ^[]Mutation`, borrowed until `done` | `Items` with its own arena | No second copy of the values. The provider encodes its payload before the first write |
+| 3 | `approve` runs before the comparison | After it | A revoked device is reported as revoked even if the selection changed too |
+| 4 | `Changed` compares `Plan.digest` | SHA-256 of the payload | The engine does not know the payload |
+| 5 | `Exchange.check` | None | "The selection is too large" must come before the ticket, not after the release |
+| 6 | `Descriptor.exchange`, `Settings.leaf` | None | Options are refused before the password; `open` knows the direction |
+| 7 | 10 if the password changed while waiting | Not named | See [above](#between-the-two-looks-at-the-vault) |
+| 8 | A wait that ends in a timeout has class `Rejected` | Same intent | `Timeout` counts as unclear |
+| 9 | `Approve.run` returns `(allowed, err)` | `bool` only | `Private.read` can fail. A damaged peer list must give 14 and missing memory must be reported, not "no longer allowed" |
 
 ## Maintenance commands
 
@@ -914,7 +1195,7 @@ A vault that was saved without provenance is safe: a second `bootstrap --merge` 
 
 ## slap types
 
-None. cli-delivery owns `Sync_Common` and the seven leaf structs and fills the option structs above. It calls `parse_retry`, `parse_resume` and `parse_progress` in `common_options`, after the parsers of sync-plan. No `slap` or `core:flags` type appears in this area.
+None. cli-delivery owns `Sync_Common` and the seven leaf structs and fills the option structs above, with `given` from `flag_changed`. The options of a one-shot provider (`--to`, `--from`, `--timeout`) are provider arguments that this area only passes on. It calls `parse_retry`, `parse_resume` and `parse_progress` in `common_options`, after the parsers of sync-plan. No `slap` or `core:flags` type appears in this area.
 
 ## Go defects not ported
 
@@ -922,7 +1203,7 @@ Reproduced with Go 1.27.3, with an in-memory provider or a fake `bws`, and tempo
 
 | No. | Go does | Odin does |
 |---|---|---|
-| R1 | After a push that failed in the middle, `push` and `pull` fail with `sync checkpoint does not match the current pinned plan`. Baselines of confirmed changes are missing in the state | Saves baselines with each change and [continues](#start) |
+| R1 | After a push that failed in the middle, `push` and `pull` fail with `sync checkpoint does not match the current pinned plan`. Baselines of confirmed changes are missing in the state | Saves baselines with each change. The next `push` [continues](#start). A `pull` is still refused, see [above](#what-changes-for-the-user) |
 | R2 | A push with a path map always fails with `local value changed after planning` | Looks at the mapped local path |
 | R3 | `bootstrap` with several conflicts and `--on-conflict=remote` crashes with a nil pointer, in 60 of 60 runs with five conflicts | Sorts first |
 | R4 | Format 1 state of another project or machine counts as baseline. `pull` from an empty new project deletes the local secrets | Treats the vault as never synced and says so |
@@ -956,27 +1237,30 @@ The defects D1 to D5 of the [sync-plan design](design-odin-sync-plan.md#go-defec
 | 11 | The first engine is not ported | None, no command reaches it |
 | 12 | Sorted order instead of map order in prune, reset and errors | Go's output varies between runs |
 | 13 | `prune` saves the vault only if it removed a scope | Go rewrites an equal vault |
-| 14 | A provider without a state key runs without any config access | Extension by user decision. None for `bws` |
+| 14 | A provider without a state key never writes the config and keeps no state there. Provider choice and path maps are still read from it | Extension by user decision. None for `bws` |
 | 15 | An intended record next to another one of the same name stops an unclear create | Go adopts it; its next plan then fails with `duplicate machine-owned BWS secret name` |
-
 | 16 | On a `same` run only the first unconfirmed remote change may be found applied already, and it is sent once at most | Go adopts any of them and sends each up to twice. A later one cannot have been sent; if it is there, somebody else made it, and the next run adopts it |
 | 17 | A failed run lists local effects only if the vault was replaced | Go counts them in memory: a `pull` that fails at a progress event prints `created=1` although nothing was saved |
 | 18 | Automatic prune uses checkpoint confirmations only for actions that establish a record's synchronization or ownership. | Observing an ignored, skipped or retained record must not authorize a later deletion. |
 | 19 | Push and pull check the provider's transfer deletion policy after resolution and deletion filtering, before preview and again at execution preflight. | Providers can permit additions and updates while refusing deletion on either side. BWS retains both deletion effects. |
+| 20 | An unknown provider in `push` and `pull` gets a text with both names | Go's text names only `bws`. Code 11 stays |
+| 21 | [One-shot transfers](#one-shot-transfers-x21) release the lock while they wait and check password, permission and selection again | Extension by user decision of 2026-12-27. None for `bws` |
 
-Rows 2, 7, 9, 10, 14, 16, 17 and R1 to R9 need entries in the parity matrix. Matrix targets G44-G46, G49-G53, G57 and G59-G63 move from `src/sync/` to `src/sync/run/`.
+Rows 2, 7, 9, 10, 14, 16, 17, 20, 21 and R1 to R9 need entries in the parity matrix. Matrix targets G44-G46, G49-G53, G57 and G59-G63 move from `src/sync/` to `src/sync/run/`.
 
 ## Security
 
 - No plan, checkpoint, progress event, summary or error text contains a secret value. They do contain names, IDs, paths and hashes, as in Go.
 - A value reaches the provider only through `provider.Mutation`. Whether it may appear in argv is decided by the bws adapter with its two flags, warning and version gate.
-- The mutation lock is held during the whole command, also during network calls and waits.
+- For a store the mutation lock is held during the whole command, also during network calls and waits. A one-shot transfer holds it for each look at the vault and [until the first content is handed over](#push), but not while waiting.
+- A one-shot push hands out values only after the second look has found the same password, a device that is still allowed and the content of the preview. A refused device never causes a look at the vault.
+- A received batch is input from outside. The provider checks its form and sender, the plan checks each identity and destination, and the user's policy decides. It can add and update, never delete.
 - The executor deletes one record per call and never deletes in bulk.
 - Hashes protect against mistakes, not against an attacker with write access to the project. Such an attacker can change values anyway.
 
 ## Platform notes
 
-There is no platform code in this area. Files, lock, random bytes and waiting come from `storage.System`, child processes from `process`. On Windows, path scopes cannot be synchronized, see [sync-plan](design-odin-sync-plan.md#path-maps); shared entries can.
+There is no platform code in this area. Files, lock, random bytes and waiting come from `storage.System`, child processes from `process`. Darwin arm64 is what is tested now. Windows is not supported.
 
 ## What was confirmed
 
@@ -1001,8 +1285,8 @@ With Odin dev-2026-12, Quint 0.35 and Lean 4.36:
 | Question | Result |
 |---|---|
 | Kernel accepted by `raven-ir check`, both extractions | Yes, exit 0 |
-| Model with both extracted kernels against all promises, TLC | Exit 0. No violation in 961,220 distinct states, depth 26, queue empty, 22 seconds |
-| Eight witnesses, TLC | All reached. `never_dropped_later` cannot be reached if `sent` stays 1 after the first change of a `same` run: no violation in the full search |
+| Model with both extracted kernels against all promises, with TLC, which the project no longer uses | Exit 0. No violation in 961,220 distinct states, depth 26, queue empty, 22 seconds |
+| Eight witnesses, also with TLC | All reached. `never_dropped_later` cannot be reached if `sent` stays 1 after the first change of a `same` run: no violation in the full search |
 | Seven mutants of the `durable` kernel and one of the planner kernel in the model | All rejected, each by the promise in the [table](#quint-model) |
 | Planning in the model against Go | Equal. Go's `buildSyncPlanV2WithContext` with the rule `remote` and the Odin kernel give the same kind and resolution for all 64 combinations of local, remote and stored value 0 to 3. Go refuses the rule in every case without a conflict |
 | Theorems | `raven-lean prove` exit 0, only the standard axioms |
@@ -1015,7 +1299,23 @@ With Odin dev-2026-12, Quint 0.35 and Lean 4.36:
 | Two `quint verify` runs at once | Both use port 8822; one failed with `Address already in use` and exit 1 |
 | `quint run --mbt` with the reader in `quint-odin` | Refused: the file lists the `mbt::` variables twice. Export without `--mbt`; the model has its input in `last` |
 
-**Not run:** the 800 traces with the present rule for the [adapter](#quint-model), which passes the rule in more cases than the prototype did; the full executor, handlers and state writer in Odin, which do not exist yet, so the replay prototype holds vault, state and records in memory and has its own small `build_plan` around the kernel; anything on Linux and Windows; benchmarks; Go's R6 to R8.
+These rows are from the design before the implementation. The replay prototype held vault, state and records in memory. The production adapter in `replay/sync_run` has replaced it.
+
+For one-shot transfers, on Darwin arm64 with the drafts in the [appendix](#one-shot-kernel), in a directory outside the repository:
+
+| Question | Result |
+|---|---|
+| Kernel accepted by `raven-ir check`, both extractions | Yes, exit 0, no open obligation |
+| Six theorems | Proved, only the standard axioms |
+| Twelve kernel mutants against the theorems | All rejected, each by the theorem in the [table](#one-shot-theorems) |
+| `safe` of both models, exhaustive with Veil | Holds, 14 s and 16 s. No partial operator, so no definedness review |
+| Thirteen witnesses, Rust simulator, seed 42 | All reached |
+| Do 400 random traces with 40 steps cover what the [replay](#one-shot-models) asks for? | Yes, in both models: every action, `Answer`, `Sent` and `Ended`, 270 calls of `ask` in `held`, and edits in each stage without the lock |
+| Nine kernel mutants against `safe`, Rust simulator | All rejected |
+| New types and fields of [the interface](#neutral-interface), `Access`, `Reopened` and `Given` in a copy of `src`, procedures without a body's logic | `odin check src/cli -vet` exit 0. No existing `Descriptor`, `Provider` or `Settings` literal in `src` needs a change |
+| [Order of the choice](#order-of-the-choice) in a copy of `src`, with `refused_options`, `given` from the CLI and a one-shot row as the only configured provider | Four refused calls end with 11 and only the password prompt on stderr. An accepted one prints the notice. The two existing dispatch tests that cover choice and help pass unchanged |
+
+**Not run:** the one-shot engine and its replay adapters, which do not exist yet; anything on Linux; Go's R6 to R8.
 
 ## Tests
 
@@ -1083,6 +1383,94 @@ These are 87 tests: 3, 5, 2, 3, 1, 6, 8, 10, 11, 4, 18, 3, 1, 2 and 10. This pac
 | T63 | 78 | Engine: a changed revision and a record of another project stop the preflight |
 | T72 | 29, 91 | Direct on `save_entry` and `open_state` with a temporary vault |
 
+### One-shot tests
+
+The fake one-shot provider is `tests/fixture/sync_engine/exchange.odin`. It uses `PEER_FORMAT` of the sync-plan fixture without its state procedures, holds a scripted batch or records the items of `commit`, and has a callback `during(data)` that runs while `send` or `receive` waits. The callback changes the vault through the production lock with zero waiting time. So a lock that is wrongly held while waiting fails the test. Two rows, `bws.DESCRIPTOR` with the fake `bws` and the fake one-shot row, form the provider table.
+
+New files `tests/parity/sync-run/batch_send_test.odin` and `batch_receive_test.odin`. The five tests of `peer_test.odin` stay: they show that `execute` works for a store without state.
+
+| Case | Expected |
+|---|---|
+| Push of shared, path and mapped path entries | Items equal the preview, one `commit`, `delivered=true` |
+| Push `--dry-run` | Preview only. `invite`, `send` and `commit` are not called, no line with a ticket |
+| Push of an empty selection | 11, `send` not called |
+| Selection with the reserved token key in the vault | It is in neither preview nor items |
+| `check` refuses | Its error, no ticket |
+| `invite` cannot write | 13, nothing sent |
+| While waiting: an unselected secret changes | Delivered |
+| While waiting: a selected secret is changed, removed or added, or the stored path map changes | 11 `The selected secrets changed`, no items |
+| While waiting: revoked | Text of the provider, 11, no items |
+| While waiting: revoked and changed | Revoked wins |
+| While waiting: password changed | 10, no items. The new password works in the next push |
+| While waiting: vault file removed, or garbage | 13 and 14, no items |
+| Another live process keeps the lock at `commit` | 12 after 50 pauses, with a fake `pause` |
+| A lock file of a dead process at `commit` | Taken over, delivered |
+| `approve` finds a peer list that is garbage since the preview, or runs out of memory | 14 of the provider, or `Out_Of_Memory`, never `Revoked`. No items, lock free |
+| `Private.read`: key missing, value `""`, value of one space, garbage | Empty without an error twice, then the error of `open_value` twice |
+| `commit` twice, before and after `done` | The second is `Failed` with 16 `This send was already used.`, without a pause and without an attempt to lock. The items of the first stay valid until `done` |
+| `send` returns with a fault directly after `commit`, without `done` | `Unclear`, as in the `settle` table for each fault class. Never "Nothing was sent" |
+| Event `transfer started` cannot be written, push and pull | 16, `send` and `receive` not called, no hint, DEK wiped |
+| A vault change from another `storage.System` between `commit` and `done`, then after `done` | Refused with 12, then possible |
+| `send` returns without `done` | The lock is free afterwards |
+| Every row of the `settle` table | Code, text and stdout as in the table |
+| Delivered, last line or last event cannot be written | 13 with the text that names the delivery; the event is ignored |
+| Pull with new, equal and different entries, policies `fail`, `remote`, `skip`, one `--resolve` and `--force` | 15 or the summary. One vault write, or none if all are adopted |
+| Pull: a local entry changes while waiting | The plan sees it: conflict with `fail`, kept with `skip` |
+| Pull: password changed, or lock taken for 300 tries | 10, 12, file bytes unchanged |
+| Each row of the [hint table](#pull) | Hint or none as in the table. In the rows with a hint the file bytes are unchanged |
+| Pull: fault from `receive` | Its error, no hint, `receive` called once also for class `Transient` |
+| Pull: nothing received is selected | 11 with the text above |
+| Pull: `logical:` path without a map, with a map, with a map for another anchor | 11 before the preview, applied, 11 |
+| Pull: two received identities for one local key | 11, nothing changed |
+| Pull: save fails before the rename, and at the directory sync | As for a store |
+| Each refused option on each leaf, also with its default value given | 11, password input not read when `--provider` is given |
+| `local` as policy, and `local`, `delete-local` and `delete-remote` as rule, on pull | 11 with the advice to use `skip` |
+| The last two rows and a missing `--to`, without `--provider`, with the one-shot row as the only configured one and from `sync.provider` | 11 after the password. stderr has the prompt and nothing else, so no notice |
+| Choice: neither, one, the other, both configured; flag, config, notice | [Table](design-odin-cli-delivery.md#sync-providers). With both and no selection neither provider is opened |
+| `--provider=bws` with a configured one-shot row | Calls, stdout, stderr and files equal those with `bws` as the only row |
+| Every maintenance leaf with the one-shot row | Text of the leaf, 11 |
+| Config file in all cases above | Same bytes. `save_config` is never called |
+| Allocator that fails at each allocation of push and pull | No leak, no lock left, vault old or complete |
+| `drop_access`, `close_snapshot`, batch and items after each case | DEK zeroed, arenas wiped. No fixture value in stdout, stderr or errors |
+
+### Evidence for each deviation
+
+X07 and X08 ask for a test per deviation, not for a green suite. The tables come from reading the assertions of the tests on 2026-12-28. No test was run for them. "Missing" and "partly" are work for the work package `sync-evidence`, in `extra_test.odin` unless another file is named.
+
+**Executor (X08).** The rows are those of [Go defects](#go-defects-not-ported) and [Decisions](#decisions-and-deviations).
+
+- R2 to R6, R9, 2, 3, 5, 6, 7, 10 and 16 to 19 have a direct assertion.
+- R1 has one for `push`, and R7 one for failing saves. The table names what is missing for both.
+- Row 1 only sums up R1 to R9.
+- Rows 20 and 21 are new. Their tests are the [one-shot tests](#one-shot-tests) and the dispatch tests of cli-delivery.
+
+| Row | State | Test to add |
+|---|---|---|
+| R1, `pull` after an interrupted push | Behaviour was described wrongly | `pull` fails with 16 and the checkpoint text, changes nothing, and the repeated `push` finishes |
+| R7 | Partly: failures are injected in saves | Second of three `remove` calls fails: the state lacks exactly the first record |
+| R8 | Missing | `bootstrap` with a transient fault of each read: at most 1 + 5 calls per read |
+| 4 | Partly: only `push` has a call log | `pull` with new, adopted and unchanged entries: exact call log, `reread` only for the new one |
+| 8 | Missing | Failing vault save: no `complete`. Success: `complete confirmed` after the last file write |
+| 9 | Partly | `status --online` and `reconcile` with stored maps show no drift for a mapped entry. A stored `logical:` entry without a map gives the error of sync-plan |
+| 11 | Nothing to test | No command reaches the first engine. `verify:packages` and the parity suites cover it |
+| 12 | Partly | Three scopes and records inserted in reverse: byte order in `reset` and `prune`, and the error for two missing IDs names the smaller one |
+| 13 | Missing | `prune` without an empty scope writes the vault zero times, with one it writes once |
+| 14 | Partly: writes are checked | Path maps from the config are used without a state key, and the file keeps its bytes |
+| 15 | Partly | An intended record and a different one of the same name after an unclear create: stop, no second `create` |
+
+**Planner (X07).** D1, D2, D4 and rows 1, 2, 3, 8, 12 and 15 of [sync-plan](design-odin-sync-plan.md#decisions-and-deviations) have a direct assertion, row 11 has nothing to test. The rest needs `tests/parity/sync-plan`:
+
+| Row | State | Test to add |
+|---|---|---|
+| D3 | Missing at command level | Here: `push` with a `skip` rule, then a plain `push`: the conflict is back |
+| D5 | Partly | Here: `pull --on-conflict=local` from start to end: the record gets the local value |
+| 4, 5, 6, 10, 14 | Missing | One test per row that fails with Go's behaviour. For row 10 a tampered plan: changed action, changed digest |
+| 7 | Partly | Unknown kind, operation, capability and resolution, and a wrong action digest |
+| 9 | Partly | `status` and `reset` with the state of that row |
+| 13 | Partly | As row 9 above |
+
+If a test shows that the code does not do what the row says, the code is wrong, not the row.
+
 ### Additional tests
 
 In `tests/parity/sync-run/extra_test.odin` unless noted:
@@ -1138,13 +1526,9 @@ An answer of the provider is `ok`, `refused`, `lost` (applied, no answer) or `dr
 | `stuck` | Without edits, an interrupted run can always go on |
 | `again` | After a finished run without edits, a new run changes nothing |
 
-Witnesses that must be violated: `never_finished`, `never_continued`, `never_adopted`, `never_updated`, `never_deleted`, `never_deleted_here`, `never_pushed_2`, `never_dropped_later`. The last one is a later change of a `same` run that gets its second call. Check them with TLC too. Random runs can miss one: with a start that had only creates, no trace ever reached an update.
+Witnesses that must be violated: `never_finished`, `never_continued`, `never_adopted`, `never_updated`, `never_deleted`, `never_deleted_here`, `never_pushed_2`, `never_dropped_later`. The last one is a later change of a `same` run that gets its second call. Random runs can miss one: with a start that had only creates, no trace ever reached an update.
 
-```sh
-raven-quint verify specs/sync_run.qnt --main sync_run --invariant safe --backend tlc
-```
-
-`raven-quint verify` picks a free port. With plain `quint verify` two checks at the same time use the same port, and one of them can end with exit 1 and no violation. A test of a mutant or witness must therefore look for `[violation]` in the output, not only for exit 1. The check runner of the [contract](design-odin-migration.md#checks) does this.
+All models of this area are registered in `tests/checks/sync-run.json` and run through the check runner of the [contract](design-odin-migration.md#checks): `safe` exhaustively with Veil, witnesses and mutants with the Rust simulator. TLC is not used any more. A mutant or witness counts only with a reported violation, never by exit 1 alone.
 
 | Mutant of the kernel | Promise that fails |
 |---|---|
@@ -1184,6 +1568,95 @@ Choose keys so that the order of the entry IDs is 0, 2, 1. Values 1 to 3 are thr
 
 Use traces of 40 steps from `quint run --max-samples 10000 --n-traces 800 --out-itf`. In the check file these are `samples` 10000, `traces` 800 and `steps` 40. With `KINKO_REPLAY_COVERAGE` set, the adapter must count applied creates, updates and deletes, local writes and deletions, dropped settled rules with and without a checkpoint and after a local deletion, continued and same runs, and fail if one of them is zero. A crash directly after `Save_Vault` that deleted entry 2, followed by a new start, may be missing in random traces: keep a fixed trace of it in `tests/regression` and replay it with the others. The kernel mutants above are `quint.mutants` with `kernel`. Run them also as `replay.mutants`, together with these in the executor: ignore `look` for the second create, leave the baseline out of the state after a confirmation, leave `sent` at 1 for all changes of a `same` run, and drop a rule only if its name equals the stored resolution. All must diverge. Three of them are rare in random traces: "finish before the vault is saved" showed up in 4 of 800, the blind retry in 2 of 800, and `sent` in 1 of 6,000. Keep a minimized trace for each of the three in `tests/regression` and replay them with the others.
 
+### One-shot models
+
+`specs/sync_send.qnt` and `specs/sync_receive.qnt` ([drafts](#one-shot-models-draft)) use the extracted kernel `specs/extracted/sync_one_shot.qnt`. The receiving one also plans with `specs/extracted/sync_kernel.qnt`. Other kinko processes edit the vault, revoke and change the password whenever the lock is free. A run can crash at every point. Each model has three entries, and one of them is not selected.
+
+| Model | Promise | Meaning |
+|---|---|---|
+| send | `revoked`, `access` | At the first content the device is allowed and the password is the one that was entered |
+| | `stale` | The content is the previewed one and is in the vault at that moment |
+| | `outside` | An entry that was not selected never leaves |
+| | `twice` | One run hands content over once at most |
+| | `false_report` | "Nothing was sent" and "delivered" are true |
+| receive | `dry`, `access` | No write in a dry run or after a password change |
+| | `lost_edit` | The vault that is replaced is the one that was planned with |
+| | `outside`, `deleted`, `invented` | Unselected entries stay, nothing is deleted, each new value was received |
+| | `overwrite`, `partial` | A local value is replaced only with `remote`; the batch is applied as a whole |
+| both | Lock | Held only from `commit` to `done`, or from the plan to the save |
+
+Witnesses, each must be violated: `never_delivered`, `never_unclear`, `never_revoked`, `never_changed`, `never_unselected_edit`, `never_after`, `never_asked_twice` for send; `never_created`, `never_updated`, `never_skipped`, `never_edited_first`, `never_nothing`, `never_empty` for receive.
+
+Three points where the models follow the code closely, because the replay compares each step:
+
+- `ask` is possible in `held`, between `commit` and `done`. The answer there is always `Spent`. While the send holds the lock, no other process can, so `free` is true.
+- `plan` keeps the lock and goes to `ready` only if the vault will change. Without a selected entry, with a conflict, in a dry run, and if everything is adopted or skipped, the run ends inside `plan`, because `execute` then has no `Save_Vault` step.
+- `ended` says how a receiving run ended. A run that changes nothing still has to show that the vault holds what was received (`partial`).
+
+| Mutant of the kernel | Model |
+|---|---|
+| `answer` without `spent`, `same_access`, `allowed` or `same_plan` (four) | send |
+| `settle` believes any report without a release; believes "not started" after one | send |
+| `next_turn` without `same_access`, `conflicts` or `dry_run` (three) | receive |
+
+All nine break `safe`. `answer` without `locked`, and `next_turn` without `complete`, `deletes` or `writes_back`, were not tried here, because the models do not show their effect. Lean rejects them.
+
+**Not modelled:** who may connect ([sync-iroh](design-odin-sync-iroh.md#quint-model-x20)), a send that waits while another send of the same vault runs, failed loads, and an `approve` that fails.
+
+**Replay.** `replay/sync_send` and `replay/sync_receive` call the real `sync_direction` with the fake one-shot provider and a temporary vault. `replay/iroh_send` of sync-iroh does the same with the row of `iroh`, so all three test the same `commit` and `done`. The adapter walks the trace inside the callback of `send` or `receive`:
+
+| Model | Real code |
+|---|---|
+| `start` | Call of `sync_direction` with the selector for entries 0 and 1, `--on-conflict` from `rule`, `--dry-run` from `dry` |
+| `edit`, `password` | Vault or metadata changed on disk through the real lock and save procedures, from a second `storage.System` |
+| `permit` | The key that the fake `approve` reads, changed in the config on disk in the same way |
+| `ask(free)` | `offer.commit`. With `free = false` the adapter holds the lock through the second system. Compare the result with `last.got` by the table below, and `items` with `content` after `Release` |
+| `first` | `offer.done`. Before it an edit must fail with 12 |
+| `finish(reported)` | `send` returns this report as a fault class. Compare exit code and stdout with `told` |
+| `lose` | `receive` returns a fault |
+| `arrive` | The batch is ready inside `receive`, which has not returned yet. `edit`, `password` and `crash` steps that follow in stage `arrived` run there |
+| `plan` | `receive` returns the batch. If the model goes to `ready`, the command must reach `Hook.before(.Save_Vault)`, and an edit must fail there with 12. If not, the command must end without this call |
+| `save(saved)` | The hook returns true. For `saved = false` the rename of the vault fails |
+| `crash` | `send` or `receive` returns a fault, output is ignored, and the adapter writes the lock file of a dead process if the model holds the lock. In `ready`, `Hook.before(.Save_Vault)` returns false |
+
+`Hook.before` is also called for `Take` and `Finish`. The adapter returns true there and takes no trace step. After each step it compares vault and metadata on disk with the model.
+
+| `last.got` | `Vault_Check`, code |
+|---|---|
+| `Release` | `Same`, none |
+| `Spent` | `Failed`, 16 |
+| `No_Lock` | `Failed`, 12 |
+| `Other_Access` | `Failed`, 10 |
+| `Revoked` | `Revoked`, none |
+| `Changed` | `Changed`, 11 |
+
+| `ended` | Exit code, output |
+|---|---|
+| `Lost` | Of the fault, no hint |
+| `Refused` | 10, hint |
+| `Empty` | 11 `None of the received secrets is selected. Nothing was changed.`, hint |
+| `Conflict` | 15, preview, hint |
+| `Shown` | 0, preview, hint |
+| `Same` | 0, summary without a write, no hint |
+| `Saved` | 0, summary, no hint |
+| `Unsaved` | 13, no summary, hint |
+| `Crashed` | Not compared |
+
+The next trace step after an action that the adapter cannot take is an error, not a skip. Each adapter: 10,000 samples, 400 traces, 40 steps, seed 42. Coverage must show every action, every `Answer`, every `Sent`, every `Ended`, a second `ask` in `held` and in `started`, and an edit in each stage without the lock.
+
+| Mutant of production code | Found by |
+|---|---|
+| `commit` ignores the result of `approve` | send |
+| `commit` does not compare the digest | send |
+| `push_batch` keeps the first snapshot open while waiting | send, the edit fails |
+| `spent` is set in `done` and not in `commit` | send: a second `ask` in `held` gives 12 for the lock of its own process instead of 16, and `finish` in `held` says "Nothing was sent" |
+| `done` leaves the snapshot open until `send` returns | send, the edit after `first` fails |
+| `pull_batch` plans with the first snapshot | receive, `lost_edit` |
+| `pull_batch` applies in a dry run | receive |
+| `pull_batch` keeps actions without a received record | receive, `Empty` ends with 0 |
+
+These adapters and mutants are a design. They were not run.
+
 ## Lean theorems
 
 `proofs/SyncDurable.lean` imports `proofs/extracted/SyncDurable.lean`, made by `raven-ir extract-lean` ([draft](#lean-draft), checked).
@@ -1219,6 +1692,29 @@ Mutants, each run against the proof file:
 
 The tests also compare `next_retry` with Go's loop for the caps 500 ms to 60 s, all attempts, and the four sums above.
 
+### One-shot theorems
+
+`proofs/SyncOneShot.lean` imports `proofs/extracted/SyncOneShot.lean` ([draft](#one-shot-lean-draft), checked).
+
+| Theorem | Says |
+|---|---|
+| `release_needs_all` | Content is released exactly if the send is unused and lock, access, permission and content all hold |
+| `spent_is_final` | A used send is never released again |
+| `not_started_is_true` | "Nothing was sent" is said exactly if nothing was released |
+| `delivered_is_true` | "Delivered" needs a release and a confirmation |
+| `apply_needs_all` | A batch is applied exactly if it is complete, the vault is locked and the same, and there is no deletion, no write back, no conflict and no dry run |
+| `conflict_wins_over_preview` | A preview without conflicts comes only from a complete batch in a dry run |
+
+| Mutant | Rejected by |
+|---|---|
+| `answer` without `spent` | `release_needs_all`, `spent_is_final` |
+| `answer` without `locked`, `same_access`, `allowed` or `same_plan` | `release_needs_all` |
+| `settle` believes a report without a release | `not_started_is_true`, `delivered_is_true` |
+| `settle` believes "not started" after a release | `not_started_is_true` |
+| `next_turn` without `writes_back`, `deletes` or `dry_run` | `apply_needs_all` |
+| `next_turn` without `complete` | `apply_needs_all`, `conflict_wins_over_preview` |
+| `next_turn` without `conflicts` | `conflict_wins_over_preview` |
+
 ## Benchmarks
 
 Against `kinko-go.bin`, both with `-o:speed` or Go's release build, the same fake `bws` and the same temporary vault. One warm-up, 20 runs, median and peak memory:
@@ -1237,6 +1733,14 @@ The fixture startup row measures the same release fake executable with `--versio
 
 A push of n new entries saves the whole config n + 2 times, so its own work grows with the square of n. Go has the same growth. Each save costs an fsync of about 3 ms on macOS, which is far less than one `bws` call. Do not batch saves, because promise 3 depends on them.
 
+One-shot transfers have no Go value to compare with. The program `tests/bench/sync-run` (`bench_sync_run`) measures them inside one process with the fake one-shot provider, so without network and password derivation. Its cases in `tests/bench/sync-run.json` use [`labels` and `no_reference`](design-odin-verification.md#cases-without-a-go-value). Record the first values:
+
+| Case | Entries of 1 KiB | Report |
+|---|---|---|
+| Push: login done until `send` is called | 10, 1,000, 10,000 | median, peak memory |
+| Push: start of `commit` until it returns | 10, 1,000, 10,000 | median. This time blocks other commands. Target: at most 1.2 times one load plus one plan |
+| Pull: end of `receive` until exit, all new | 10, 1,000, 10,000 | median, peak memory, vault writes (1) |
+
 ## Shared interfaces
 
 ### Offered
@@ -1245,7 +1749,8 @@ A push of n new entries saves the whole config n + 2 times, so its own work grow
 |---|---|
 | cli-delivery | `Host`, the handlers of the seven commands (push and pull share one), option structs, `parse_retry`, `parse_resume`, `parse_progress`. `Services.sync_direction` has the type of `sync_direction` |
 | bws | `doctor_host` with `Doctor_Host`; `random` and `random_data` are those of `env.sys`. `run_legacy_engine` is not needed |
-| sync-iroh | `execute` and `Work`, also [without a state key](#providers-without-state-or-reread): then only the vault is written. The receiving side of a peer calls `build_plan(.Pull)` and `execute` with a provider that has only `Read` |
+| sync-iroh | `Exchange`, `Offer`, `Approve`, `Private`, `Vault_Check` with [their rules](#neutral-interface), the [errors of `commit`](#push), refusal of [options](#options), all [output](#output) except the provider's own notes on stderr. sync-iroh calls neither `build_plan` nor `execute`. The engine's `Offer` is private to `src/sync/run`; there is no constructor for it. [`replay/iroh_send`](design-odin-sync-iroh.md#replay) gets the real one by a call of `sync_direction` with its own provider table, and finds its trace through `Host.runner.data`, which `settings_of` copies into `Settings.runner` |
+| cli-delivery | `Given`, `Descriptor.exchange` |
 | all sync tests | In-memory provider with scripted answers in `tests/fixture/sync_engine`, crash hook, `tests/vectors/sync-run/` |
 
 ### Needed
@@ -1254,7 +1759,10 @@ A push of n new entries saves the whole config n + 2 times, so its own work grow
 |---|---|
 | sync-plan | `Format` as in the [contract](design-odin-migration.md#sync-planning-and-execution): `State.notice`, `in_boundary`, `survey`, `check_prune_pin`, `infer_context` with a context, `Edit.disown`, `observe` for one record, `intended_*` for every `Write_Remote`. All of these are now in that design |
 | sync-plan | `tests/fixture/sync_plan/peer_format.odin` with `peer_record(id: model.Identity, value: string, a: mem.Allocator) -> model.Record`. `observe` finds the identity in such a record. Where it is stored is private to the format and its providers. The fake provider with `Write` uses it in `create` and `update` |
-| bws | `Mutation.identity`; empty state keys |
+| sync-iroh | A row with `exchange`, `Format` without state, stable `boundary.identity`, an `approve` that returns the error of `Private.read` and of its decoder, fault classes and the use of `done` as in [the rules](#neutral-interface), and the [differences](#differences-from-the-proposal-of-sync-iroh). `vault.open_value(dek, key, sealed, out)` in `src/vault/sealed.odin`, which `Private.read` calls only for a value that is not empty |
+| cli-delivery | `Direction_Options.given`, filled with `flag_changed`. `PROVIDERS` with both rows. T48 and the dispatch tests expect the text of deviation 20 |
+| verification | Import row for `src/sync/run/one_shot` and `one_shot` for `src/sync/run`; both one-shot models, proofs and adapters in `tests/checks/sync-run.json`; the vendor term `iroh` for `src/sync` in `tests/repository_policy.py` |
+| bws | `Mutation.identity`; empty state keys; `Descriptor.exchange` false and `Provider.exchange` empty, so the row needs no edit |
 | bws | `Provider`, `Fault.class`, `retryable`, `outcome_unknown`, `retry_after_s`, `require`, `choose`, `check_foreign_args`, `Descriptor.open`. `create` and `update` return exactly one record |
 | vault | Lock, load and save with `Replace_Outcome`, `put_secret`, `remove_secret`, `find_scope`, `remove_scope`, `remove_profile`, `System` with faults. From foundation: `fault.is_path_error`, `gostd`. `save_config` only reads its `Config`, so a value that borrows its strings is allowed |
 | session-admin | `verify_password`, `input.Line_Reader`, `secret.Secret`, the in-memory store |
@@ -1728,5 +2236,393 @@ module sync_run {
   val never_pushed_2 = not(mem.on and mem.at == 2 and mem.unsaved)
   val never_dropped_later = not(mem.on and mem.first == 1 and mem.at == 2 and mem.sent == 1 and last.reply == "dropped")
   val never_deleted = not(there.get(1) == 0 and base.get(1) == 0 and check.phase == Stored_Complete and here.get(1) == 0)
+}
+```
+
+### One-shot kernel
+
+`src/sync/run/one_shot/one_shot.odin`
+
+```odin
+package one_shot
+
+// Pure decisions of a one-shot transfer. No imports, no strings, no pointers.
+
+// ---- Sending ----
+
+Sent   :: enum u8 { Not_Started, Unclear, Delivered }
+Answer :: enum u8 { Release, Spent, No_Lock, Other_Access, Revoked, Changed }
+
+// What the second, locked look at the vault shows. A step that was not reached is false.
+Fresh :: struct { locked, same_access, allowed, same_plan: bool }
+
+// answer decides whether the content may leave. spent: it was released before.
+answer :: proc(spent: bool, f: Fresh) -> Answer {
+	if spent { return .Spent }
+	if !f.locked { return .No_Lock }
+	if !f.same_access { return .Other_Access }
+	if !f.allowed { return .Revoked }
+	if !f.same_plan { return .Changed }
+	return .Release
+}
+
+// settle turns the report of the provider into what the user is told.
+settle :: proc(spent: bool, reported: Sent) -> Sent {
+	if !spent { return .Not_Started }
+	if reported == .Delivered { return .Delivered }
+	return .Unclear
+}
+
+// ---- Receiving ----
+
+Turn :: enum u8 { Refuse, Conflict, Preview, Apply }
+Got  :: struct { complete, locked, same_access, deletes, writes_back, conflicts, dry_run: bool }
+
+next_turn :: proc(g: Got) -> Turn {
+	if !g.complete || !g.locked || !g.same_access { return .Refuse }
+	if g.deletes || g.writes_back { return .Refuse }
+	if g.conflicts { return .Conflict }
+	if g.dry_run { return .Preview }
+	return .Apply
+}
+```
+
+### One-shot Lean draft
+
+`proofs/SyncOneShot.lean`
+
+```lean
+import proofs.extracted.SyncOneShot
+open OneShot
+
+/-- Content leaves only once, and only after a locked look that found access, permission and content unchanged. -/
+theorem release_needs_all (spent : Bool) (f : Fresh) :
+    answer spent f = .Release ↔
+      spent = false ∧ f.locked = true ∧ f.same_access = true ∧ f.allowed = true ∧ f.same_plan = true := by
+  rcases f with ⟨a, b, c, d⟩
+  cases spent <;> cases a <;> cases b <;> cases c <;> cases d <;> decide
+
+/-- A send that was used up is never released again, whatever the vault shows. -/
+theorem spent_is_final (f : Fresh) : answer true f = .Spent := by
+  rcases f with ⟨a, b, c, d⟩
+  cases a <;> cases b <;> cases c <;> cases d <;> decide
+
+/-- The user is told that nothing was sent exactly when nothing was released. -/
+theorem not_started_is_true (spent : Bool) (r : Sent) : settle spent r = .Not_Started ↔ spent = false := by
+  cases spent <;> cases r <;> decide
+
+/-- Delivery is reported only for released content that the provider confirmed. -/
+theorem delivered_is_true (spent : Bool) (r : Sent) :
+    settle spent r = .Delivered ↔ spent = true ∧ r = .Delivered := by
+  cases spent <;> cases r <;> decide
+
+/-- The vault is changed only by a complete batch, under the lock, without conflict, deletion or write to the other side. -/
+theorem apply_needs_all (g : Got) :
+    next_turn g = .Apply ↔
+      g.complete = true ∧ g.locked = true ∧ g.same_access = true ∧ g.deletes = false ∧
+      g.writes_back = false ∧ g.conflicts = false ∧ g.dry_run = false := by
+  rcases g with ⟨a, b, c, d, e, f, h⟩
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;> cases h <;> decide
+
+/-- A conflict is reported also in a dry run, and only for a batch that may be shown. -/
+theorem conflict_wins_over_preview (g : Got) (h : next_turn g = .Preview) :
+    g.conflicts = false ∧ g.dry_run = true ∧ g.complete = true := by
+  rcases g with ⟨a, b, c, d, e, f, i⟩
+  revert h
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;> cases i <;> decide
+```
+
+### One-shot models draft
+
+`specs/sync_send.qnt`
+
+```quint
+// The sending half of a one-shot transfer. Other kinko processes change the vault while it waits.
+module sync_send {
+  import one_shot.* from "./extracted/sync_one_shot"
+
+  // Entries 0 and 1 are selected, entry 2 is not. Value 0 is absent.
+  type Values = { a: int, b: int, c: int }
+  type Run = { stage: str, access: int, seen: Values, spent: bool, copies: int, content: Values }
+  type Step = { op: str, e: int, v: int, free: bool, reported: Sent, got: Answer }
+
+  val NONE: Values = { a: 0, b: 0, c: 0 }
+  val OFF: Run = { stage: "off", access: 0, seen: NONE, spent: false, copies: 0, content: NONE }
+  val INIT: Step = { op: "init", e: 0, v: 0, free: true, reported: Sent_Not_Started, got: Answer_Release }
+  val MAX_EDITS = 3
+  val MAX_RUNS = 2
+
+  var vault: Values
+  var allowed: bool
+  var access: int          // changes with the vault password
+  var locked: bool         // the send holds the mutation lock
+  var job: Run
+  var edits: int
+  var runs: int
+  var told: Sent           // what the last run told the user
+  var bad: Set[str]
+  var last: Step
+
+  pure def pick(v: Values): Values = { ...v, c: 0 }
+
+  action init = all {
+    vault' = { a: 1, b: 0, c: 1 }, allowed' = true, access' = 0, locked' = false, job' = OFF, edits' = 0, runs' = 0,
+    told' = Sent_Not_Started, bad' = Set(), last' = INIT,
+  }
+
+  // Password, lock, plan, preview, unlock. No other process can act in between.
+  action start = all {
+    job.stage == "off", runs < MAX_RUNS, allowed, pick(vault) != NONE,
+    job' = { ...OFF, stage: "waiting", access: access, seen: pick(vault) }, runs' = runs + 1, last' = { ...INIT, op: "start" },
+    vault' = vault, allowed' = allowed, access' = access, locked' = locked, edits' = edits, told' = told, bad' = bad,
+  }
+
+  // Other processes need the lock for each change.
+  action edit(e: int, v: int): bool = {
+    val old = if (e == 0) vault.a else if (e == 1) vault.b else vault.c
+    all {
+      not(locked), edits < MAX_EDITS, v != old, edits' = edits + 1,
+      vault' = if (e == 0) { ...vault, a: v } else if (e == 1) { ...vault, b: v } else { ...vault, c: v },
+      last' = { ...INIT, op: "edit", e: e, v: v },
+      allowed' = allowed, access' = access, locked' = locked, job' = job, runs' = runs, told' = told, bad' = bad,
+    }
+  }
+  action permit(yes: bool): bool = all {
+    not(locked), edits < MAX_EDITS, yes != allowed, edits' = edits + 1, allowed' = yes,
+    last' = { ...INIT, op: if (yes) "allow" else "revoke" },
+    vault' = vault, access' = access, locked' = locked, job' = job, runs' = runs, told' = told, bad' = bad,
+  }
+  action password = all {
+    not(locked), edits < MAX_EDITS, edits' = edits + 1, access' = access + 1, last' = { ...INIT, op: "password" },
+    vault' = vault, allowed' = allowed, locked' = locked, job' = job, runs' = runs, told' = told, bad' = bad,
+  }
+
+  // The provider has authenticated the allowed device and asks for the content.
+  // It may ask again, by mistake, at any later time, also before the first content.
+  // free: no other process holds the lock. While the send holds it, no other can.
+  action ask(free: bool): bool = {
+    val a = answer(job.spent, { locked: free, same_access: access == job.access, allowed: allowed, same_plan: pick(vault) == job.seen }).ret
+    val go = a == Answer_Release
+    all {
+      Set("waiting", "held", "started", "closing").contains(job.stage), locked implies free,
+      job' = if (go) { ...job, stage: "held", spent: true, content: pick(vault) }
+        else if (job.stage == "waiting") { ...job, stage: "closing" } else job,
+      locked' = if (go) true else locked,
+      last' = { ...INIT, op: "ask", free: free, got: a },
+      vault' = vault, allowed' = allowed, access' = access, edits' = edits, runs' = runs, told' = told, bad' = bad,
+    }
+  }
+  // First content goes out, then the provider gives the lock back.
+  action first = all {
+    job.stage == "held", locked' = false, job' = { ...job, stage: "started", copies: job.copies + 1 },
+    bad' = bad.union(Set(
+      if (not(allowed)) "revoked" else "",
+      if (access != job.access) "access" else "",
+      if (job.content != job.seen or job.content != pick(vault)) "stale" else "",
+      if (job.content.c != 0) "outside" else "",
+      if (job.copies > 0) "twice" else "",
+    ).exclude(Set(""))),
+    last' = { ...INIT, op: "first" },
+    vault' = vault, allowed' = allowed, access' = access, edits' = edits, runs' = runs, told' = told,
+  }
+  // The provider returns. A wrong report must not reach the user.
+  action finish(reported: Sent): bool = {
+    val said = settle(job.spent, reported).ret
+    all {
+      job.stage != "off", reported == Sent_Delivered implies job.stage != "waiting", job' = OFF, locked' = false, told' = said,
+      bad' = if ((said == Sent_Not_Started and job.copies > 0) or (said == Sent_Delivered and not(job.spent))) bad.union(Set("false_report")) else bad,
+      last' = { ...INIT, op: "finish", reported: reported },
+      vault' = vault, allowed' = allowed, access' = access, edits' = edits, runs' = runs,
+    }
+  }
+  // The next process takes the lock of a dead one.
+  action crash = all {
+    job.stage != "off", job' = OFF, locked' = false, last' = { ...INIT, op: "crash" },
+    vault' = vault, allowed' = allowed, access' = access, edits' = edits, runs' = runs, told' = told, bad' = bad,
+  }
+
+  action step = any {
+    start, first, crash, password,
+    nondet e = Set(0, 1, 2).oneOf()
+    nondet v = Set(0, 1, 2).oneOf()
+    edit(e, v),
+    nondet yes = Set(false, true).oneOf()
+    permit(yes),
+    nondet free = Set(false, true).oneOf()
+    ask(free),
+    nondet reported = Set(Sent_Not_Started, Sent_Unclear, Sent_Delivered).oneOf()
+    finish(reported),
+  }
+
+  // The lock is free while the send waits for the other device.
+  val safe = bad == Set() and (locked implies job.stage == "held")
+
+  // Witnesses, each must be violated.
+  val never_delivered = told != Sent_Delivered
+  val never_unclear = told != Sent_Unclear
+  val never_revoked = not(job.stage == "closing" and not(allowed) and access == job.access)
+  val never_changed = not(job.stage == "closing" and allowed and access == job.access and pick(vault) != job.seen)
+  val never_unselected_edit = not(job.stage == "started" and vault.c == 2)
+  val never_after = not(job.stage == "started" and not(allowed))
+  val never_asked_twice = not(job.stage == "held" and last.op == "ask" and last.got == Answer_Spent)
+}
+```
+
+`specs/sync_receive.qnt`
+
+```quint
+// The receiving half of a one-shot transfer. Other kinko processes change the vault while it waits.
+module sync_receive {
+  import one_shot.* from "./extracted/sync_one_shot"
+  import sync_kernel as K from "./extracted/sync_kernel"
+
+  // Entries 0 and 1 are selected, entry 2 is not. Value 0 is absent.
+  type Values = { a: int, b: int, c: int }
+  type Rule = Fail | Remote | Skip
+  // How the last run ended. The replay compares it with exit code, output and vault file.
+  type Ended = Ended_None | Ended_Lost | Ended_Refused | Ended_Empty | Ended_Conflict | Ended_Shown | Ended_Same | Ended_Saved | Ended_Unsaved | Ended_Crashed
+  type Run = { stage: str, access: int, batch: Values, rule: Rule, dry: bool, seen: Values, made: Values }
+  type Step = { op: str, e: int, v: int, batch: Values, rule: Rule, dry: bool, saved: bool }
+
+  val NONE: Values = { a: 0, b: 0, c: 0 }
+  val OFF: Run = { stage: "off", access: 0, batch: NONE, rule: Fail, dry: false, seen: NONE, made: NONE }
+  val INIT: Step = { op: "init", e: 0, v: 0, batch: NONE, rule: Fail, dry: false, saved: false }
+  val MAX_EDITS = 2
+  val MAX_RUNS = 2
+
+  var vault: Values
+  var access: int
+  var locked: bool
+  var job: Run
+  var edits: int
+  var runs: int
+  var ended: Ended
+  var bad: Set[str]
+  var last: Step
+
+  action init = all {
+    vault' = { a: 1, b: 0, c: 1 }, access' = 0, locked' = false, job' = OFF, edits' = 0, runs' = 0, ended' = Ended_None, bad' = Set(), last' = INIT,
+  }
+
+  // build_plan(.Pull) without baselines, then the conflict policy.
+  pure def verdict(here: int, there: int): K::Kind =
+    K::classify(K::Side_Local, { has_local: here != 0, has_remote: there != 0, has_base: false,
+      same_value: here != 0 and here == there, local_as_base: false, same_revision: false }).ret.kind
+  pure def kind(here: int, there: int, rule: Rule): K::Kind = {
+    val k = verdict(here, there)
+    if (k != K::Kind_Conflict or rule == Fail) k
+    else K::resolve(if (rule == Remote) K::Resolution_Remote else K::Resolution_Skip, here != 0, there != 0, false).ret.kind
+  }
+  pure def after(here: int, there: int, rule: Rule): int =
+    if (Set(K::Kind_Create, K::Kind_Update).contains(kind(here, there, rule))) there else here
+  // A received value that the user did not skip and that is not in the vault.
+  pure def short(rule: Rule, b: Values, n: Values): bool =
+    rule != Skip and ((b.a != 0 and n.a != b.a) or (b.b != 0 and n.b != b.b))
+  pure def is_new(here: int, there: int, now: int): bool = here != now and (now != there or there == 0)
+
+  action start(rule: Rule, dry: bool): bool = all {
+    job.stage == "off", runs < MAX_RUNS, runs' = runs + 1,
+    job' = { ...OFF, stage: "waiting", access: access, rule: rule, dry: dry }, last' = { ...INIT, op: "start", rule: rule, dry: dry },
+    vault' = vault, access' = access, locked' = locked, edits' = edits, ended' = Ended_None, bad' = bad,
+  }
+  action edit(e: int, v: int): bool = {
+    val old = if (e == 0) vault.a else if (e == 1) vault.b else vault.c
+    all {
+      not(locked), edits < MAX_EDITS, v != old, edits' = edits + 1,
+      vault' = if (e == 0) { ...vault, a: v } else if (e == 1) { ...vault, b: v } else { ...vault, c: v },
+      last' = { ...INIT, op: "edit", e: e, v: v },
+      access' = access, locked' = locked, job' = job, runs' = runs, ended' = ended, bad' = bad,
+    }
+  }
+  action password = all {
+    not(locked), edits < MAX_EDITS, edits' = edits + 1, access' = access + 1, last' = { ...INIT, op: "password" },
+    vault' = vault, locked' = locked, job' = job, runs' = runs, ended' = ended, bad' = bad,
+  }
+  // The whole authenticated batch is here. A broken transfer is a `lose`.
+  action arrive(batch: Values): bool = all {
+    job.stage == "waiting", batch != NONE, job' = { ...job, stage: "arrived", batch: batch }, last' = { ...INIT, op: "arrive", batch: batch },
+    vault' = vault, access' = access, locked' = locked, edits' = edits, runs' = runs, ended' = ended, bad' = bad,
+  }
+  action lose = all {
+    job.stage == "waiting", job' = OFF, last' = { ...INIT, op: "lose" }, ended' = Ended_Lost,
+    vault' = vault, access' = access, locked' = locked, edits' = edits, runs' = runs, bad' = bad,
+  }
+  // Lock, load the vault again, plan, preview. Only a plan that changes the vault keeps
+  // the lock until the save. Every other one ends the run here.
+  action plan = {
+    val b = job.batch
+    val conflicts = kind(vault.a, b.a, job.rule) == K::Kind_Conflict or kind(vault.b, b.b, job.rule) == K::Kind_Conflict
+    val turn = next_turn({ complete: true, locked: true, same_access: access == job.access, deletes: false, writes_back: false,
+      conflicts: conflicts, dry_run: job.dry }).ret
+    val made = { ...vault, a: after(vault.a, b.a, job.rule), b: after(vault.b, b.b, job.rule) }
+    val any_selected = b.a != 0 or b.b != 0
+    val writes = any_selected and turn == Turn_Apply and made != vault
+    all {
+      job.stage == "arrived",
+      job' = if (writes) { ...job, stage: "ready", seen: vault, made: made } else OFF,
+      locked' = writes,
+      ended' = if (writes) Ended_None
+        else if (turn == Turn_Refuse) Ended_Refused
+        else if (not(any_selected)) Ended_Empty
+        else if (turn == Turn_Conflict) Ended_Conflict
+        else if (turn == Turn_Preview) Ended_Shown
+        else Ended_Same,
+      // Without a save the vault must hold already what was received.
+      bad' = if (any_selected and turn == Turn_Apply and not(writes) and short(job.rule, b, vault)) bad.union(Set("partial")) else bad,
+      last' = { ...INIT, op: "plan" },
+      vault' = vault, access' = access, edits' = edits, runs' = runs,
+    }
+  }
+  // One atomic replacement of the vault file. saved = false: it did not happen.
+  action save(saved: bool): bool = {
+    val n = job.made
+    val b = job.batch
+    all {
+      job.stage == "ready", job' = OFF, locked' = false, vault' = if (saved) n else vault,
+      ended' = if (saved) Ended_Saved else Ended_Unsaved,
+      bad' = if (not(saved)) bad else bad.union(Set(
+        if (job.dry) "dry" else "",
+        if (access != job.access) "access" else "",
+        if (vault != job.seen) "lost_edit" else "",
+        if (n.c != vault.c) "outside" else "",
+        if ((vault.a != 0 and n.a == 0) or (vault.b != 0 and n.b == 0)) "deleted" else "",
+        if (is_new(vault.a, b.a, n.a) or is_new(vault.b, b.b, n.b)) "invented" else "",
+        if (job.rule != Remote and ((vault.a != 0 and n.a != vault.a) or (vault.b != 0 and n.b != vault.b))) "overwrite" else "",
+        if (short(job.rule, b, n)) "partial" else "",
+      ).exclude(Set(""))),
+      last' = { ...INIT, op: "save", saved: saved },
+      access' = access, edits' = edits, runs' = runs,
+    }
+  }
+  action crash = all {
+    job.stage != "off", job' = OFF, locked' = false, last' = { ...INIT, op: "crash" }, ended' = Ended_Crashed,
+    vault' = vault, access' = access, edits' = edits, runs' = runs, bad' = bad,
+  }
+
+  action step = any {
+    nondet rule = Set(Fail, Remote, Skip).oneOf()
+    nondet dry = Set(false, true).oneOf()
+    start(rule, dry),
+    password, lose, plan, crash,
+    nondet e = Set(0, 1, 2).oneOf()
+    nondet v = Set(0, 1, 2).oneOf()
+    edit(e, v),
+    nondet a = Set(0, 1, 2).oneOf()
+    nondet b = Set(0, 1, 2).oneOf()
+    nondet c = Set(0, 2).oneOf()
+    arrive({ a: a, b: b, c: c }),
+    nondet saved = Set(false, true).oneOf()
+    save(saved),
+  }
+
+  val safe = bad == Set() and (locked implies job.stage == "ready")
+
+  // Witnesses, each must be violated.
+  val never_created = not(job.stage == "ready" and job.seen.b == 0 and job.made.b != 0)
+  val never_updated = not(job.stage == "ready" and job.seen.a != 0 and job.made.a != job.seen.a)
+  val never_skipped = not(job.stage == "ready" and job.rule == Skip and job.batch.a != 0 and job.made.a != job.batch.a)
+  val never_edited_first = not(job.stage == "ready" and edits > 0 and job.made != job.seen)
+  val never_nothing = ended != Ended_Same
+  val never_empty = ended != Ended_Empty
 }
 ```

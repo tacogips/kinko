@@ -73,7 +73,6 @@ replacement_case :: proc(t: ^testing.T, timing: Replacement_Time, kind: Replacem
 		ok(t, err)
 		testing.expect(t, !mounted)
 	}
-	if ODIN_OS == .Windows && kind == .Symlink && !edit.changed do return
 	if !testing.expect(t, edit.changed) do return
 	testing.expect(t, !folders.is_mounted(&w.backend, w.point))
 	info, err := storage.lstat(nil, w.point, A())
@@ -114,4 +113,61 @@ held_mountpoint_with_new_contents_survives_cleanup :: proc(t: ^testing.T) {
 	_, err := folder.close_folder(&w.host, &hold)
 	ok(t, err)
 	read(t, file, "new contents\n")
+}
+
+@(test)
+close_after_failed_detach_keeps_mountpoint :: proc(t: ^testing.T) {
+	w: folders.Workspace
+	defer folders.teardown(&w)
+	if !add(t, &w) do return
+	hold: folder.Hold
+	defer folder.destroy_hold(&w.host, &hold)
+	if !ok(t, folder.open_folder(&w.host, NAME, &hold)) do return
+	testing.expect(t, hold.created)
+
+	w.backend.fail = {.Unmount}
+	mounted, err := folder.close_folder(&w.host, &hold)
+	expect_error(t, err, "folder unmount failed for private; close files in the folder and retry folder lock: device busy", 13)
+	testing.expect(t, mounted && folders.is_mounted(&w.backend, w.point))
+	exists(t, w.point, true)
+
+	w.backend.fail = {}
+	detached, retry := folder.close_folder(&w.host, &hold)
+	if !ok(t, retry) do return
+	testing.expect(t, detached && !folders.is_mounted(&w.backend, w.point))
+	exists(t, w.point, false)
+}
+
+Mountpoint_Stat_Fault :: struct {
+	point: string,
+	created, failed: bool,
+}
+
+fail_mountpoint_identity :: proc(data: rawptr, step: storage.Step, path: string) -> storage.Os_Code {
+	f := (^Mountpoint_Stat_Fault)(data)
+	if path != f.point do return 0
+	if step == .Make_Dir do f.created = true
+	if step == .Lstat && f.created && !f.failed {
+		f.failed = true
+		return 5
+	}
+	return 0
+}
+
+@(test)
+mountpoint_without_identity_is_kept :: proc(t: ^testing.T) {
+	w: folders.Workspace
+	defer folders.teardown(&w)
+	if !add(t, &w) do return
+	exists(t, w.point, false)
+	f := Mountpoint_Stat_Fault{point = w.point}
+	w.fake_sys.fault, w.fake_sys.fault_data = fail_mountpoint_identity, &f
+	hold: folder.Hold
+	defer folder.destroy_hold(&w.host, &hold)
+	expect_error(t, folder.open_folder(&w.host, NAME, &hold), "stat created folder mountpoint", 11)
+	testing.expect(t, f.created && f.failed)
+	testing.expect_value(t, w.backend.mounts, 0)
+	testing.expect(t, !hold.created && !hold.armed)
+	info, err := storage.lstat(nil, w.point, A())
+	if ok(t, err) do testing.expect_value(t, info.kind, .Directory)
 }

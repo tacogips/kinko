@@ -42,8 +42,8 @@ Behavior:
   credential, requires the registered backend storage to exist, creates the
   mountpoint if needed, and mounts the plaintext folder at
   `<resolved-path>/<name>`.
-- `unlock` keeps kinko in the foreground as the mount owner and soft-unmounts
-  when the command exits, including interrupt or terminate.
+- `unlock` keeps kinko in the foreground as the mount owner and attempts a soft
+  unmount when the command exits, including interrupt or terminate.
 - `kinko lock` after a successful `folder unlock` blocks future mount attempts
   but does not force-unmount the already-owned folder mount.
 - `lock` performs a normal detach/unmount while the kinko session is unlocked.
@@ -122,15 +122,18 @@ Initial cleanup is best-effort and local to explicit commands:
 - `lock` unmounts but does not infer ownership of an existing mountpoint
   directory.
 - `unlock` attempts the same soft unmount when the foreground process exits.
-- `unlock` removes an empty mountpoint directory after unmount only when that
-  command created the mountpoint for its own lifecycle.
-- `add` validates the project `.gitignore` can be snapshotted before creating
-  backend storage.
-- failed `unlock` attempts remove empty mountpoints created during that attempt.
+- `unlock` removes a mountpoint directory after unmount only when that command
+  created it, it is empty, and the recorded directory identity still matches.
+  A failed detach leaves the mountpoint in place.
+- `add` checks that the project `.gitignore` is a regular, readable file and no
+  link before creating backend storage.
+- failed `unlock` attempts remove mountpoints created during that attempt by the
+  same rule.
 - failed `add` attempts remove backend storage created during that attempt
   before the encrypted folder registration is committed.
-- failed encrypted registration persistence after `.gitignore` is written
-  restores the previous `.gitignore` state.
+- failed encrypted registration persistence after `.gitignore` is written leaves
+  the added line. The command reports that manual cleanup is needed and names the
+  file.
 - commented `.gitignore` rules and negated rules are not considered active
   protection for the plaintext mountpoint; literal names beginning with `#` or
   `!` are escaped when written.

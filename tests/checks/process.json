@@ -65,6 +65,15 @@
     [
       "python",
       "-B",
+      ".agents/odin-safety/check.py",
+      "--strict",
+      "src/process",
+      "tests/child_helper",
+      "tests/parity/process"
+    ],
+    [
+      "python",
+      "-B",
       "tests/parity/process/test_descriptors.py"
     ],
     [

@@ -48,7 +48,7 @@ inject_once :: proc(data: rawptr, step: storage.Step, _: string) -> storage.Os_C
 }
 
 @(test)
-TestD2ReplaceDirectorySyncPlatform :: proc(t: ^testing.T) {
+TestReplaceReportsDirectorySyncFailure :: proc(t: ^testing.T) {
 	root := temp_root(t)
 	defer drop_root(root)
 	p := join(t, root, "target")
@@ -57,15 +57,9 @@ TestD2ReplaceDirectorySyncPlatform :: proc(t: ^testing.T) {
 	fake := vaults.Fake_System{fault = inject_once, fault_data = &plan}
 	sys := vaults.fake_system(&fake)
 	out, err := storage.replace_file(&sys, p, bytes("new"), A())
-	when ODIN_OS == .Windows {
-		expect_kind(t, err, .None)
-		testing.expect_value(t, out, storage.Replace_Outcome.Replaced)
-		testing.expect_value(t, plan.hits, 0)
-	} else {
-		expect_kind(t, err, .Path_Failed)
-		testing.expect_value(t, out, storage.Replace_Outcome.Replaced_Unsynced)
-		testing.expect_value(t, plan.hits, 1)
-	}
+	expect_kind(t, err, .Path_Failed)
+	testing.expect_value(t, out, storage.Replace_Outcome.Replaced_Unsynced)
+	testing.expect_value(t, plan.hits, 1)
 }
 
 @(test)
@@ -217,7 +211,7 @@ TestD8AllocationAndRandomFailures :: proc(t: ^testing.T) {
 }
 
 @(test)
-TestD9ReaderDoesNotBlockReleaseOrReplace :: proc(t: ^testing.T) {
+TestReaderDoesNotBlockReleaseOrReplace :: proc(t: ^testing.T) {
 	root := temp_root(t)
 	defer drop_root(root)
 	path := join(t, root, "lock")
@@ -229,9 +223,6 @@ TestD9ReaderDoesNotBlockReleaseOrReplace :: proc(t: ^testing.T) {
 	var_file: storage.File
 	if !expect_ok(t, storage.open_append(&sys, path, &var_file, A())) do return
 	defer { expect_kind(t, storage.file_close(&sys, &var_file, A()), .None) }
-	when ODIN_OS == .Windows {
-		expect_kind(t, storage.remove_file(&sys, path, A()), .Path_Failed)
-	}
 	contender: storage.Lock
 	defer storage.release_lock(&contender)
 	expect_kind(t, storage.acquire_lock(&sys, path, &contender, A()), .Lock_Conflict)

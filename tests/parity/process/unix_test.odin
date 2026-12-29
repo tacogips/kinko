@@ -8,7 +8,9 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
+import "core:time"
 
+import "../../../src/fault"
 import "../../../src/process"
 import "../../fixture"
 
@@ -366,4 +368,358 @@ unix_runner_checks_nul_before_spawn :: proc(t: ^testing.T) {
 	result := runner.run(runner.data, {path = "/script", env = {"BAD=\x00"}}, a, a)
 	testing.expect_value(t, result.failure, .Start)
 	testing.expect_value(t, s.starts, 0)
+}
+
+PIPED_SECOND :: i64(time.Second)
+
+piped_helper :: proc(t: ^testing.T, args: []string) -> (process.Piped, bool) {
+	path := helper_path(t)
+	if path == "" do return {}, false
+	a := context.temp_allocator
+	argv := make([]string, len(args) + 1, a) or_else nil
+	if !testing.expect(t, argv != nil) do return {}, false
+	argv[0] = path
+	copy(argv[1:], args)
+	child, err := process.start_piped(path, argv, nil, a, a)
+	return child, testing.expect(t, err.kind == .None, err.text)
+}
+
+expect_piped_reaped :: proc(t: ^testing.T, pid: posix.pid_t) {
+	status: i32
+	testing.expect(t, posix.waitpid(pid, &status, {.NOHANG}) == -1 && posix.errno() == .ECHILD)
+}
+
+@(test)
+piped_round_trip_and_graceful_stop :: proc(t: ^testing.T) {
+	p, ok := piped_helper(t, {"piped-echo"})
+	defer process.stop_piped(&p, 0)
+	if !ok do return
+	pid := p.child.pid
+	for fd in ([2]posix.FD{p.child.stdin, p.child.stdout}) {
+		fd_flags := posix.fcntl(fd, .GETFD)
+		io_flags := posix.fcntl(fd, .GETFL)
+		testing.expect(t, fd_flags >= 0 && fd_flags & posix.FD_CLOEXEC != 0)
+		testing.expect(t, io_flags >= 0 && io_flags & posix.O_NONBLOCK != 0)
+	}
+	a := context.temp_allocator
+	sent := make([]byte, 60_000, a) or_else nil
+	received := make([]byte, len(sent), a) or_else nil
+	if !testing.expect(t, len(sent) > 0 && len(received) == len(sent)) do return
+	for &b, i in sent do b = byte(i % 251)
+	testing.expect_value(t, process.piped_write(&p, sent, process.piped_now(&p) + 5 * PIPED_SECOND), .None)
+	testing.expect_value(t, process.piped_read(&p, received, process.piped_now(&p) + 5 * PIPED_SECOND), .None)
+	testing.expect(t, string(received) == string(sent))
+	testing.expect_value(t, process.stop_piped(&p, PIPED_SECOND), process.Exit{code = 7})
+	expect_piped_reaped(t, pid)
+	testing.expect_value(t, process.stop_piped(&p, 0), {})
+}
+
+@(test)
+piped_closed_input_keeps_output_open :: proc(t: ^testing.T) {
+	p, ok := piped_helper(t, {"piped-drop-input"})
+	defer process.stop_piped(&p, 0)
+	if !ok do return
+	pid := p.child.pid
+	deadline := process.piped_now(&p) + 5 * PIPED_SECOND
+	ready: [5]byte
+	testing.expect_value(t, process.piped_read(&p, ready[:], deadline), .None)
+	testing.expect_value(t, string(ready[:]), "ready")
+	testing.expect_value(t, process.piped_write(&p, {1}, deadline), .Closed)
+	testing.expect_value(t, p.child.stdin, -1)
+	testing.expect_value(t, process.piped_write(&p, {1}, process.piped_now(&p) + 60 * PIPED_SECOND), .Closed)
+	testing.expect_value(t, process.piped_write(&p, nil, deadline), .Closed)
+	rest: [4]byte
+	testing.expect_value(t, process.piped_read(&p, rest[:], deadline), .None)
+	testing.expect_value(t, string(rest[:]), "rest")
+	testing.expect_value(t, process.stop_piped(&p, PIPED_SECOND), process.Exit{code = 7})
+	expect_piped_reaped(t, pid)
+}
+
+@(test)
+piped_short_output_closes_reads :: proc(t: ^testing.T) {
+	p, ok := piped_helper(t, {"streams", "1", "0", "7"})
+	defer process.stop_piped(&p, 0)
+	if !ok do return
+	b: [2]byte
+	deadline := process.piped_now(&p) + 5 * PIPED_SECOND
+	testing.expect_value(t, process.piped_read(&p, b[:], deadline), .Closed)
+	testing.expect_value(t, process.piped_read(&p, b[:], deadline), .Closed)
+	testing.expect_value(t, process.stop_piped(&p, PIPED_SECOND), process.Exit{code = 7})
+}
+
+@(test)
+piped_deadlines_and_unread_output :: proc(t: ^testing.T) {
+	for args in ([2][]string{{"sleep"}, {"streams", "1048576", "0", "7"}}) {
+		p, ok := piped_helper(t, args)
+		defer process.stop_piped(&p, 0)
+		if !ok do return
+		pid := p.child.pid
+		if args[0] == "sleep" {
+			buf: [1]byte
+			testing.expect_value(t, process.piped_read(&p, buf[:], process.piped_now(&p) + 20_000_000), .Timeout)
+			data := make([]byte, 1 << 20, context.temp_allocator) or_else nil
+			if !testing.expect(t, data != nil) do return
+			testing.expect_value(t, process.piped_write(&p, data, process.piped_now(&p) + 20_000_000), .Timeout)
+		}
+		testing.expect_value(t, p.child.pid, pid)
+		grace: i64 = 0 if args[0] == "sleep" else 20_000_000
+		testing.expect_value(t, process.stop_piped(&p, grace), process.Exit{signal = 9})
+		expect_piped_reaped(t, pid)
+	}
+}
+
+@(test)
+piped_wait_does_not_drain_a_descendants_output :: proc(t: ^testing.T) {
+	p, ok := piped_helper(t, {"piped-held-output"})
+	defer process.stop_piped(&p, 0)
+	if !ok do return
+	pid := p.child.pid
+	buffer: [1]byte
+	testing.expect_value(t, process.piped_read(&p, buffer[:], process.piped_now(&p) + 100_000_000), .Timeout)
+	start := process.piped_now(&p)
+	testing.expect_value(t, process.stop_piped(&p, 500_000_000), process.Exit{code = 7})
+	testing.expect(t, process.piped_now(&p) - start < 500_000_000)
+	expect_piped_reaped(t, pid)
+}
+
+Piped_Fault :: enum { None, Spawn, Poll, Read, Write, Wait, Kill, Pipe }
+Piped_Script :: struct {
+	t: ^testing.T,
+	now: i64,
+	fault_at: Piped_Fault,
+	interrupt: bool,
+	ready_after: int,
+	io_count: []int,
+	polls, reads, writes, waits, kills, sleeps: int,
+	reaped: bool,
+	closed: bit_set[Piped_Fd; u8],
+}
+Piped_Fd :: enum u8 { Input, Output }
+
+scripted_piped_ops :: proc(s: ^Piped_Script) -> process.Unix_Ops {
+	ops := process.piped_ops()
+	ops.ctx = s
+	ops.spawn = proc(ctx: rawptr, r: ^process.Request, child: ^process.Unix_Child, _: mem.Allocator) -> posix.Errno {
+		s := (^Piped_Script)(ctx)
+		testing.expect(s.t, r.stdin == nil && r.path == "/script" && len(r.argv) == 1 && r.argv[0] == "argv0" && len(r.env) == 0)
+		if s.fault_at == .Spawn do return .EACCES
+		child^ = {99, 0, 11, -1}
+		return nil
+	}
+	ops.now = proc(ctx: rawptr) -> i64 { return (^Piped_Script)(ctx).now }
+	ops.poll = proc(ctx: rawptr, items: []posix.pollfd, ms: i32) -> (int, posix.Errno) {
+		s := (^Piped_Script)(ctx)
+		s.polls += 1
+		testing.expect(s.t, ms > 0 && len(items) == 1)
+		if .OUT in items[0].events do testing.expect_value(s.t, items[0].fd, 0)
+		if .IN in items[0].events do testing.expect_value(s.t, items[0].fd, 11)
+		if s.fault_at == .Poll do return 0, .EIO
+		if s.interrupt && s.polls == 1 {
+			s.now += 1_000_000
+			return 0, .EINTR
+		}
+		if s.polls < s.ready_after {
+			s.now += i64(ms) * 1_000_000
+			return 0, nil
+		}
+		items[0].revents = items[0].events
+		return 1, nil
+	}
+	ops.read = proc(ctx: rawptr, fd: posix.FD, bytes: []byte) -> (int, posix.Errno) {
+		s := (^Piped_Script)(ctx)
+		i := s.reads
+		s.reads += 1
+		testing.expect_value(s.t, fd, 11)
+		if s.fault_at == .Read do return 0, .EIO
+		if s.interrupt && i < 2 do return 0, .EINTR if i == 0 else .EAGAIN
+		if i < len(s.io_count) do return s.io_count[i], nil
+		bytes[0] = byte('r')
+		return 1, nil
+	}
+	ops.write = proc(ctx: rawptr, fd: posix.FD, bytes: []byte) -> (int, posix.Errno) {
+		s := (^Piped_Script)(ctx)
+		i := s.writes
+		s.writes += 1
+		testing.expect_value(s.t, fd, 0)
+		if s.fault_at == .Write do return 0, .EIO
+		if s.fault_at == .Pipe do return 0, .EPIPE
+		if s.interrupt && i < 2 do return 0, .EINTR if i == 0 else .EAGAIN
+		if i < len(s.io_count) do return s.io_count[i], nil
+		testing.expect(s.t, len(bytes) > 0 && bytes[0] == byte('w'))
+		return 1, nil
+	}
+	ops.close = proc(ctx: rawptr, fd: posix.FD) {
+		s := (^Piped_Script)(ctx)
+		testing.expect(s.t, fd == 0 || fd == 11)
+		end := Piped_Fd.Input if fd == 0 else Piped_Fd.Output
+		testing.expect(s.t, end not_in s.closed)
+		if end == .Output do testing.expect(s.t, s.reaped || s.fault_at == .Wait)
+		s.closed += {end}
+	}
+	ops.waitpid = proc(ctx: rawptr, pid: posix.pid_t, no_hang: bool) -> (posix.pid_t, i32, posix.Errno) {
+		s := (^Piped_Script)(ctx)
+		s.waits += 1
+		testing.expect(s.t, pid == 99 && .Input in s.closed && .Output not_in s.closed && !s.reaped)
+		if s.interrupt && s.waits == 1 do return 0, 0, .EINTR
+		if s.fault_at == .Wait do return 0, 0, .ECHILD
+		if no_hang && (s.fault_at == .Kill || s.interrupt) do return 0, 0, nil
+		s.reaped = true
+		return pid, 9 if !no_hang && s.fault_at != .Kill else 0x700, nil
+	}
+	ops.kill = proc(ctx: rawptr, pid: posix.pid_t) -> posix.Errno {
+		s := (^Piped_Script)(ctx)
+		s.kills += 1
+		testing.expect(s.t, pid == 99 && s.waits > 0 && !s.reaped && .Output not_in s.closed)
+		if s.interrupt && s.kills == 1 do return .EINTR
+		return .ESRCH if s.fault_at == .Kill else nil
+	}
+	ops.sleep = proc(ctx: rawptr, ns: i64) {
+		s := (^Piped_Script)(ctx)
+		s.sleeps += 1
+		testing.expect_value(s.t, ns, 1_000_000 if s.sleeps == 1 else 500_000)
+		s.now += ns
+	}
+	return ops
+}
+
+start_piped_script :: proc(s: ^Piped_Script) -> (process.Piped, fault.Error) {
+	a := context.temp_allocator
+	return process.start_piped_with(scripted_piped_ops(s), "/script", {"argv0"}, nil, a, a)
+}
+
+@(test)
+piped_short_counts_and_interrupted_syscalls :: proc(t: ^testing.T) {
+	s := Piped_Script{t = t, interrupt = true}
+	p, err := start_piped_script(&s)
+	defer process.stop_piped(&p, 0)
+	if !testing.expect(t, err.kind == .None, err.text) do return
+	b: [2]byte
+	testing.expect_value(t, process.piped_read(&p, b[:], PIPED_SECOND), .None)
+	testing.expect_value(t, string(b[:]), "rr")
+	testing.expect_value(t, process.piped_write(&p, {'w', 'w'}, PIPED_SECOND), .None)
+	testing.expect_value(t, s.reads, 4)
+	testing.expect_value(t, s.writes, 4)
+	testing.expect_value(t, s.polls, 9)
+	testing.expect_value(t, process.stop_piped(&p, 1_500_000), process.Exit{signal = 9})
+	testing.expect_value(t, s.sleeps, 2)
+	testing.expect_value(t, s.waits, 5)
+	testing.expect_value(t, s.kills, 2)
+	testing.expect_value(t, s.closed, {.Input, .Output})
+	testing.expect_value(t, process.piped_now(&p), 2_500_000)
+}
+
+@(test)
+piped_stopped_and_expired_calls_do_not_poll :: proc(t: ^testing.T) {
+	original := posix.fcntl(0, .GETFD)
+	p: process.Piped
+	b: [1]byte
+	// Exercise the fallback clock without depending on its epoch.
+	first := process.piped_now(&p)
+	testing.expect(t, process.piped_now(&p) >= first)
+	for i in 0..<2 {
+		s := Piped_Script{t = t, now = 1_000_000, ready_after = 2}
+		if i == 1 {
+			err: fault.Error
+			p, err = start_piped_script(&s)
+			if !testing.expect(t, err.kind == .None, err.text) do return
+			testing.expect_value(t, process.piped_read(&p, nil, 0), .None)
+			testing.expect_value(t, process.piped_write(&p, nil, 0), .None)
+			testing.expect_value(t, process.piped_read(&p, b[:], s.now), .Timeout)
+			testing.expect_value(t, process.piped_write(&p, b[:], s.now), .Timeout)
+			testing.expect_value(t, s.polls, 0)
+			testing.expect_value(t, process.piped_read(&p, b[:], s.now + 1), .Timeout)
+			testing.expect_value(t, s.polls, 1)
+			testing.expect_value(t, s.reads, 0)
+			testing.expect_value(t, process.stop_piped(&p, 0), process.Exit{code = 7})
+		}
+		deadline := process.piped_now(&p) + 60 * PIPED_SECOND
+		testing.expect_value(t, process.piped_read(&p, b[:], deadline), .Closed)
+		testing.expect_value(t, process.piped_write(&p, b[:], deadline), .Closed)
+		testing.expect_value(t, process.piped_read(&p, nil, deadline), .Closed)
+		testing.expect_value(t, process.piped_write(&p, nil, deadline), .Closed)
+		testing.expect_value(t, process.stop_piped(&p, 0), {})
+		testing.expect_value(t, s.polls, i)
+		testing.expect_value(t, s.waits, i)
+		testing.expect_value(t, s.kills, 0)
+	}
+	testing.expect_value(t, posix.fcntl(0, .GETFD), original)
+}
+
+@(test)
+piped_invalid_counts_and_io_failures :: proc(t: ^testing.T) {
+	for count in ([3]int{0, -1, 2}) {
+		s := Piped_Script{t = t, io_count = {count}}
+		p, err := start_piped_script(&s)
+		defer process.stop_piped(&p, 0)
+		if !testing.expect(t, err.kind == .None, err.text) do return
+		b: [1]byte
+		testing.expect_value(t, process.piped_read(&p, b[:], PIPED_SECOND), .Closed if count == 0 else .Io)
+		testing.expect_value(t, process.piped_write(&p, b[:], PIPED_SECOND), .Io)
+		testing.expect_value(t, s.reads, 1)
+		testing.expect_value(t, s.writes, 1)
+	}
+	for which in ([?]Piped_Fault{.Spawn, .Poll, .Read, .Write, .Wait, .Kill, .Pipe}) {
+		s := Piped_Script{t = t, fault_at = which}
+		p, err := start_piped_script(&s)
+		if which == .Spawn {
+			testing.expect_value(t, err.text, "fork/exec /script: permission denied")
+			testing.expect_value(t, process.stop_piped(&p, 0), {})
+			continue
+		}
+		defer process.stop_piped(&p, 0)
+		if !testing.expect(t, err.kind == .None, err.text) do return
+		b: [1]byte
+		#partial switch which {
+		case .Poll, .Read: testing.expect_value(t, process.piped_read(&p, b[:], PIPED_SECOND), .Io)
+		case .Write: testing.expect_value(t, process.piped_write(&p, b[:], PIPED_SECOND), .Io)
+		case .Pipe:
+			testing.expect_value(t, process.piped_write(&p, b[:], PIPED_SECOND), .Closed)
+			testing.expect_value(t, process.piped_write(&p, b[:], PIPED_SECOND), .Closed)
+			testing.expect_value(t, s.writes, 1)
+			testing.expect_value(t, process.piped_read(&p, b[:], PIPED_SECOND), .None)
+		case:
+		}
+		testing.expect_value(t, process.stop_piped(&p, 0), process.Exit{code = 255 if which == .Wait else 7})
+		testing.expect_value(t, s.kills, 1 if which == .Kill else 0)
+		testing.expect_value(t, s.closed, {.Input, .Output})
+	}
+}
+
+piped_descriptor_count :: proc(t: ^testing.T) -> int {
+	entries, err := os.read_all_directory_by_path("/dev/fd", context.temp_allocator)
+	testing.expect(t, err == nil)
+	return len(entries)
+}
+
+@(test)
+piped_start_failure_cleans_up_descriptors_and_native_args :: proc(t: ^testing.T) {
+	path := helper_path(t)
+	if path == "" do return
+	a := context.temp_allocator
+	before := piped_descriptor_count(t)
+	for at in 1..=7 {
+		w: fixture.Wiping
+		wiping := fixture.wiping_allocator(&w, {transmute([]byte)string("PRIVATE=fixture")})
+		f := Fail_Allocator{wiping, 0, at}
+		p, err := process.start_piped(path, {path, "exit", "7"}, {"PRIVATE=fixture"}, {fail_alloc, &f}, a)
+		defer process.stop_piped(&p, 0)
+		if at <= 6 {
+			testing.expect_value(t, err.kind, .Other)
+			testing.expect(t, strings.has_suffix(err.text, ": cannot allocate memory"))
+			testing.expect_value(t, process.stop_piped(&p, 0), {})
+		} else {
+			testing.expect_value(t, err.kind, .None)
+			testing.expect_value(t, process.stop_piped(&p, PIPED_SECOND), process.Exit{code = 7})
+		}
+		testing.expect(t, !w.failed && w.blocks == nil)
+		testing.expect_value(t, piped_descriptor_count(t), before)
+	}
+	missing := strings.concatenate({path, ".missing"}, a) or_else ""
+	p, err := process.start_piped(missing, {"argv0"}, nil, a, a)
+	testing.expect(t, err.kind != .None)
+	testing.expect(t, strings.has_suffix(err.text, ": no such file or directory"))
+	testing.expect_value(t, process.piped_read(&p, nil, 0), .Closed)
+	testing.expect_value(t, process.piped_write(&p, {1}, 0), .Closed)
+	testing.expect_value(t, process.stop_piped(&p, 0), {})
+	testing.expect_value(t, piped_descriptor_count(t), before)
 }

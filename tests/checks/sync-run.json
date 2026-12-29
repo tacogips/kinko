@@ -5,12 +5,28 @@
     "src/sync/run/durable",
     "tests/fixture/sync_engine",
     "tests/parity/sync-run",
-    "replay/sync_run"
+    "replay/sync_run",
+    "src/sync/run/one_shot",
+    "replay/sync_send",
+    "replay/sync_receive",
+    "tests/bench/sync-run"
   ],
   "programs": [
     {
       "name": "sync_run_replay",
       "package": "replay/sync_run"
+    },
+    {
+      "name": "bench_sync_run",
+      "package": "tests/bench/sync-run"
+    },
+    {
+      "name": "sync_send_replay",
+      "package": "replay/sync_send"
+    },
+    {
+      "name": "sync_receive_replay",
+      "package": "replay/sync_receive"
     }
   ],
   "uses": [
@@ -92,6 +108,73 @@
           "theorem": "require_resumes"
         }
       ]
+    },
+    {
+      "kernel": "src/sync/run/one_shot",
+      "extracted": "proofs/extracted/SyncOneShot.lean",
+      "proof": "proofs/SyncOneShot.lean",
+      "mutants": [
+        {
+          "find": "if spent { return .Spent }",
+          "replace": "if false { return .Spent }",
+          "theorem": "spent_is_final"
+        },
+        {
+          "find": "if !f.locked { return .No_Lock }",
+          "replace": "if false { return .No_Lock }",
+          "theorem": "release_needs_all"
+        },
+        {
+          "find": "if !f.same_access { return .Other_Access }",
+          "replace": "if false { return .Other_Access }",
+          "theorem": "release_needs_all"
+        },
+        {
+          "find": "if !f.allowed { return .Revoked }",
+          "replace": "if false { return .Revoked }",
+          "theorem": "release_needs_all"
+        },
+        {
+          "find": "if !f.same_plan { return .Changed }",
+          "replace": "if false { return .Changed }",
+          "theorem": "release_needs_all"
+        },
+        {
+          "find": "if !spent { return .Not_Started }",
+          "replace": "if !spent { return reported }",
+          "theorem": "not_started_is_true"
+        },
+        {
+          "find": "return .Unclear",
+          "replace": "return reported",
+          "theorem": "not_started_is_true"
+        },
+        {
+          "find": "!g.complete || !g.locked || !g.same_access",
+          "replace": "!g.locked || !g.same_access",
+          "theorem": "apply_needs_all"
+        },
+        {
+          "find": "g.deletes || g.writes_back",
+          "replace": "g.deletes",
+          "theorem": "apply_needs_all"
+        },
+        {
+          "find": "g.deletes || g.writes_back",
+          "replace": "g.writes_back",
+          "theorem": "apply_needs_all"
+        },
+        {
+          "find": "if g.dry_run { return .Preview }",
+          "replace": "if false { return .Preview }",
+          "theorem": "apply_needs_all"
+        },
+        {
+          "find": "if g.conflicts { return .Conflict }",
+          "replace": "if false { return .Conflict }",
+          "theorem": "conflict_wins_over_preview"
+        }
+      ]
     }
   ],
   "quint": [
@@ -168,6 +251,109 @@
           "find": "if by == .Remote || (by != .Local && target == .Local)",
           "replace": "if by != .Local && target == .Local",
           "breaks": "rule_side"
+        }
+      ]
+    },
+    {
+      "spec": "specs/sync_send.qnt",
+      "main": "sync_send",
+      "step": "step",
+      "invariant": "safe",
+      "extracted": [
+        {
+          "kernel": "src/sync/run/one_shot",
+          "file": "specs/extracted/sync_one_shot.qnt"
+        }
+      ],
+      "witnesses": [
+        "never_delivered",
+        "never_unclear",
+        "never_revoked",
+        "never_changed",
+        "never_unselected_edit",
+        "never_after",
+        "never_asked_twice"
+      ],
+      "mutants": [
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "if spent { return .Spent }",
+          "replace": "if false { return .Spent }",
+          "breaks": "safe"
+        },
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "if !f.same_access { return .Other_Access }",
+          "replace": "if false { return .Other_Access }",
+          "breaks": "safe"
+        },
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "if !f.allowed { return .Revoked }",
+          "replace": "if false { return .Revoked }",
+          "breaks": "safe"
+        },
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "if !f.same_plan { return .Changed }",
+          "replace": "if false { return .Changed }",
+          "breaks": "safe"
+        },
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "if !spent { return .Not_Started }",
+          "replace": "if !spent { return reported }",
+          "breaks": "safe"
+        },
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "return .Unclear",
+          "replace": "return reported",
+          "breaks": "safe"
+        }
+      ]
+    },
+    {
+      "spec": "specs/sync_receive.qnt",
+      "main": "sync_receive",
+      "step": "step",
+      "invariant": "safe",
+      "extracted": [
+        {
+          "kernel": "src/sync/run/one_shot",
+          "file": "specs/extracted/sync_one_shot.qnt"
+        },
+        {
+          "kernel": "src/sync/kernel",
+          "file": "specs/extracted/sync_kernel.qnt"
+        }
+      ],
+      "witnesses": [
+        "never_created",
+        "never_updated",
+        "never_skipped",
+        "never_edited_first",
+        "never_nothing",
+        "never_empty"
+      ],
+      "mutants": [
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "!g.complete || !g.locked || !g.same_access",
+          "replace": "!g.complete || !g.locked",
+          "breaks": "safe"
+        },
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "if g.conflicts { return .Conflict }",
+          "replace": "if false { return .Conflict }",
+          "breaks": "safe"
+        },
+        {
+          "kernel": "src/sync/run/one_shot",
+          "find": "if g.dry_run { return .Preview }",
+          "replace": "if false { return .Preview }",
+          "breaks": "safe"
         }
       ]
     }
@@ -257,14 +443,88 @@
         "tests/regression/sync_run/lost-create.itf.json",
         "tests/regression/sync_run/resume-local-delete.itf.json"
       ]
+    },
+    {
+      "spec": "specs/sync_send.qnt",
+      "main": "sync_send",
+      "step": "step",
+      "invariant": "safe",
+      "adapter": "replay/sync_send",
+      "coverage": "sharded",
+      "samples": 10000,
+      "traces": 400,
+      "steps": 40,
+      "seed": 42,
+      "mutants": [
+        {
+          "file": "src/sync/run/batch_send.odin",
+          "find": "if !fresh.allowed do return commit_refusal(one_shot.answer(x.spent, fresh))",
+          "replace": "fresh.allowed = true"
+        },
+        {
+          "file": "src/sync/run/batch_send.odin",
+          "find": "fresh.same_plan = plan.digest == x.digest",
+          "replace": "fresh.same_plan = true"
+        },
+        {
+          "file": "src/sync/run/batch_send.odin",
+          "find": "\tclose_snapshot(s)\n\n\tprogress",
+          "replace": "\t// Hold the preview snapshot across the wait.\n\n\tprogress"
+        },
+        {
+          "file": "src/sync/run/batch_send.odin",
+          "find": "\tx.spent = true\n\tx.items = built\n\titems^ = built\n\treturn .Same, {}\n}\n\n@(private)\ncommit_refusal :: proc(answer: one_shot.Answer) -> (provider.Vault_Check, fault.Error) {\n\tswitch answer {\n\tcase .No_Lock: return .Failed, fault.fixed(12, \"The vault is busy. Nothing was sent.\")\n\tcase .Other_Access: return .Failed, fault.fixed(10, \"The vault password or identity changed while waiting. Nothing was sent.\")\n\tcase .Revoked: return .Revoked, {}\n\tcase .Changed: return .Changed, fault.fixed(11, \"The selected secrets changed while waiting. Nothing was sent.\")\n\tcase .Spent: return .Failed, fault.fixed(16, \"This send was already used.\")\n\tcase .Release: unreachable()\n\t}\n\tunreachable()\n}\n\n@(private)\ndone_batch :: proc(data: rawptr) {\n\tx := cast(^Send)data\n",
+          "replace": "\tx.items = built\n\titems^ = built\n\treturn .Same, {}\n}\n\n@(private)\ncommit_refusal :: proc(answer: one_shot.Answer) -> (provider.Vault_Check, fault.Error) {\n\tswitch answer {\n\tcase .No_Lock: return .Failed, fault.fixed(12, \"The vault is busy. Nothing was sent.\")\n\tcase .Other_Access: return .Failed, fault.fixed(10, \"The vault password or identity changed while waiting. Nothing was sent.\")\n\tcase .Revoked: return .Revoked, {}\n\tcase .Changed: return .Changed, fault.fixed(11, \"The selected secrets changed while waiting. Nothing was sent.\")\n\tcase .Spent: return .Failed, fault.fixed(16, \"This send was already used.\")\n\tcase .Release: unreachable()\n\t}\n\tunreachable()\n}\n\n@(private)\ndone_batch :: proc(data: rawptr) {\n\tx := cast(^Send)data\n\tif x.snapshot.lock.held do x.spent = true\n"
+        },
+        {
+          "file": "src/sync/run/batch_send.odin",
+          "find": "\tclose_snapshot(&x.snapshot)\n}",
+          "replace": "\t// The handler closes the snapshot after send returns.\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/sync_receive.qnt",
+      "main": "sync_receive",
+      "step": "step",
+      "invariant": "safe",
+      "adapter": "replay/sync_receive",
+      "coverage": "sharded",
+      "samples": 10000,
+      "traces": 400,
+      "steps": 40,
+      "seed": 42,
+      "mutants": [
+        {
+          "file": "src/sync/run/batch_receive.odin",
+          "find": "import \"core:mem\"\nimport \"core:strings\"\nimport \"one_shot\"\nimport sync \"..\"\nimport \"../model\"\nimport \"../../app\"\nimport \"../../fault\"\nimport \"../../provider\"\n\n@(private)\npull_batch :: proc(h: ^Host, o: ^Direction_Options, d: ^provider.Descriptor, p: ^provider.Provider, s: ^Snapshot, a: mem.Allocator) -> fault.Error {\n\taccess: Access\n\tdefer drop_access(&access)\n\tif err := keep_access(s, &access, a); err.kind != .None do return err\n\tclose_snapshot(s)\n\n\tprogress := Progress{o.progress, &h.rt.stderr}\n\tif err := transfer_event(&progress, \"pull\", \"started\"); err.kind != .None do return err\n\tbatch, problem := p.exchange.receive(p.data, a)\n\tdefer provider.destroy_batch(&batch)\n\tif problem.err.kind != .None do return problem.err\n\thint := true\n\tdefer if hint {\n\t\tapp.write_quiet(&h.rt.stderr, transmute([]byte)string(\"The send is used up. Ask for a new ticket to pull again.\\n\"))\n\t}\n\tif err := transfer_event(&progress, \"pull\", \"confirmed\"); err.kind != .None do return err\n\treopened, err := reopen_snapshot(h, &access, RECEIVE_TRIES, s, a)\n\tdrop_access(&access)\n\tswitch reopened {\n\tcase .Open:\n\tcase .Busy: return fault.fixed(12, \"The vault is busy. Nothing was changed.\")\n\tcase .Other_Access: return fault.fixed(10, \"The vault password or identity changed while waiting. Nothing was changed.\")\n\tcase .Failed: return err\n\t}\n\n\tc, plan, plan_err := batch_plan(s, p, d.format, o, batch.records, a)",
+          "replace": "import \"core:mem\"\nimport \"core:strings\"\nimport \"one_shot\"\nimport sync \"..\"\nimport \"../model\"\nimport \"../../app\"\nimport \"../../fault\"\nimport \"../../provider\"\nimport \"../../vault\"\n\n@(private)\npull_batch :: proc(h: ^Host, o: ^Direction_Options, d: ^provider.Descriptor, p: ^provider.Provider, s: ^Snapshot, a: mem.Allocator) -> fault.Error {\n\taccess: Access\n\tdefer drop_access(&access)\n\tif err := keep_access(s, &access, a); err.kind != .None do return err\n\tinitial := s.data\n\ts.data = {}\n\tclose_snapshot(s)\n\tdefer vault.destroy_vault(&initial)\n\n\tprogress := Progress{o.progress, &h.rt.stderr}\n\tif err := transfer_event(&progress, \"pull\", \"started\"); err.kind != .None do return err\n\tbatch, problem := p.exchange.receive(p.data, a)\n\tdefer provider.destroy_batch(&batch)\n\tif problem.err.kind != .None do return problem.err\n\thint := true\n\tdefer if hint {\n\t\tapp.write_quiet(&h.rt.stderr, transmute([]byte)string(\"The send is used up. Ask for a new ticket to pull again.\\n\"))\n\t}\n\tif err := transfer_event(&progress, \"pull\", \"confirmed\"); err.kind != .None do return err\n\treopened, err := reopen_snapshot(h, &access, RECEIVE_TRIES, s, a)\n\tdrop_access(&access)\n\tswitch reopened {\n\tcase .Open:\n\tcase .Busy: return fault.fixed(12, \"The vault is busy. Nothing was changed.\")\n\tcase .Other_Access: return fault.fixed(10, \"The vault password or identity changed while waiting. Nothing was changed.\")\n\tcase .Failed: return err\n\t}\n\n\tstale := s^\n\tstale.data = initial\n\tc, plan, plan_err := batch_plan(&stale, p, d.format, o, batch.records, a)"
+        },
+        {
+          "file": "src/sync/run/batch_receive.odin",
+          "find": "dry_run = o.dry_run}",
+          "replace": "dry_run = false}"
+        },
+        {
+          "file": "src/sync/run/batch_receive.odin",
+          "find": "if !action.remote do continue",
+          "replace": "if false do continue"
+        }
+      ]
     }
   ],
   "scripts": [
-    [
-      "python",
-      "-B",
-      "tests/parity/sync-run/check_witnesses.py"
-    ],
+    {
+      "argv": [
+        "python",
+        "-B",
+        "tests/parity/sync-run/check_witnesses.py"
+      ],
+      "heavy": true,
+      "needs": [
+        "veil"
+      ]
+    },
     [
       "python",
       "-B",
@@ -278,7 +538,10 @@
       "src/sync/run",
       "tests/fixture/sync_engine",
       "tests/parity/sync-run",
-      "replay/sync_run"
+      "replay/sync_run",
+      "replay/sync_send",
+      "replay/sync_receive",
+      "tests/bench/sync-run"
     ],
     [
       "python",

@@ -73,7 +73,7 @@ purge_race :: proc(t: ^testing.T, during_confirmation, reinit: bool) {
 	err_out := strings.builder_make(A())
 	defer strings.builder_destroy(&err_out)
 	w.rt.stdout.stream, w.rt.stderr.stream = strings.to_stream(&out), strings.to_stream(&err_out)
-	vars := [?]string{fmt.tprintf("HOME=%s", w.root), fmt.tprintf("USERPROFILE=%s", w.root),
+	vars := [?]string{fmt.tprintf("HOME=%s", w.root),
 		fmt.tprintf("TMPDIR=%s", w.root), fmt.tprintf("TMP=%s", w.root)}
 	w.rt.env.vars = vars[:]
 	clean, ae := gostd.clean_path(w.rt.opts.data_dir, A())

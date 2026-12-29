@@ -12,7 +12,6 @@ import "../../src/cli"
 import "../../src/fault"
 
 Handler_Required :: 90
-NAMES :: cli.Usage_Names{"bws", "bws", "bws", "bws", "bws", "bws", "bws", "bws"}
 
 Inventory_Node :: struct {
 	path: []string,
@@ -68,6 +67,9 @@ main :: proc() {
 		return
 	}
 
+	names, names_err := cli.provider_names(cli.PROVIDERS[:], context.allocator)
+	if names_err != nil do os.exit(1)
+
 	env, err := cli.capture_environment(context.allocator)
 	if err.kind == .None {
 		defaults: app.Global_Options
@@ -75,7 +77,7 @@ main :: proc() {
 		if err.kind == .None {
 			result: cli.Parsed
 			next: cli.Next
-			invocation := cli.Invocation{os.args[1:], defaults, NAMES, &env}
+			invocation := cli.Invocation{os.args[1:], defaults, names, &env}
 			next, err = cli.parse(&invocation, &result, &stdout, &stderr)
 			if next == .Run {
 				if _, is_version := result.command.(cli.Version); is_version {

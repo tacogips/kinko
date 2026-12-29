@@ -108,7 +108,7 @@ confirm_tty :: proc(src: ^app.Input, stderr: ^app.Output, prompt: string) -> (ye
 		a := Answers{input = src}
 		return confirm_answer(&a, stderr, prompt)
 	}
-	name :: "CONIN$" when ODIN_OS == .Windows else "/dev/tty"
+	name :: "/dev/tty"
 	file, open_err := os.open(name)
 	if open_err != nil {
 		return false, fault.fixed(1, "interactive confirmation requires tty input (use --yes or --confirm=false)")

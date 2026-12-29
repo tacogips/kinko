@@ -3,6 +3,7 @@ package kinko_sync
 import "core:fmt"
 import "core:mem"
 import "core:slice"
+import "core:strings"
 import "../fault"
 import "../gostd"
 import "kernel"
@@ -150,6 +151,13 @@ check_owners :: proc(owners: []model.Owner, c: ^model.Context, a: mem.Allocator)
 
 @(private)
 make_action :: proc(op: model.Operation, id: model.Digest, row: Observation, c: ^model.Context, f: ^model.Format, a: mem.Allocator) -> (model.Action, fault.Error) {
+	// A matching local entry is already mapped. A logical row without one
+	// still needs a current destination before it can be reported as drift.
+	if op == .Reconcile && row.local == nil && strings.has_prefix(row.id.path, "logical:") {
+		scope, err := local_scope_of(row.id, c.path_maps, a)
+		if err.kind != .None do return {}, err
+		delete(scope.path, a)
+	}
 	identity, err := model.clone_identity(row.id, a, c)
 	if err.kind != .None do return {}, err
 	action := model.Action{

@@ -1140,5 +1140,50 @@
     "startup": "fake_bws",
     "warmup": 1,
     "runs": 20
+  },
+  {
+    "name": "sync-one-shot-push-preview",
+    "program": "bench_sync_run",
+    "env": {
+      "KINKO_BENCH_ONE_SHOT": "push-preview"
+    },
+    "labels": [
+      "push-preview-10",
+      "push-preview-1000",
+      "push-preview-10000"
+    ],
+    "no_reference": "One-shot transfer has no Go equivalent.",
+    "timeout": 1800
+  },
+  {
+    "name": "sync-one-shot-push-commit",
+    "program": "bench_sync_run",
+    "env": {
+      "KINKO_BENCH_ONE_SHOT": "push-commit"
+    },
+    "labels": [
+      "push-commit-10",
+      "push-commit-1000",
+      "push-commit-10000",
+      "load-plan-10",
+      "load-plan-1000",
+      "load-plan-10000"
+    ],
+    "no_reference": "One-shot transfer has no Go equivalent.",
+    "timeout": 1800
+  },
+  {
+    "name": "sync-one-shot-pull-apply",
+    "program": "bench_sync_run",
+    "env": {
+      "KINKO_BENCH_ONE_SHOT": "pull-apply"
+    },
+    "labels": [
+      "pull-apply-10",
+      "pull-apply-1000",
+      "pull-apply-10000"
+    ],
+    "no_reference": "One-shot transfer has no Go equivalent.",
+    "timeout": 1800
   }
 ]

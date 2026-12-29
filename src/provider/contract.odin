@@ -34,6 +34,7 @@ Provider :: struct {
 	update: proc(data: rawptr, m: Mutation, allocator: mem.Allocator) -> (Batch, Fault),
 	remove: proc(data: rawptr, id: string, allocator: mem.Allocator) -> Fault,
 	close: proc(data: rawptr),
+	exchange: Exchange,
 }
 
 allows_deletion :: proc(p: ^Provider, target: Deletion_Target) -> bool {
@@ -51,6 +52,8 @@ Settings :: struct {
 	stderr: app.Output,
 	runner: process.Runner,
 	backing: mem.Allocator,
+	leaf: Leaf,
+	private: Private, // Valid only during open.
 }
 Descriptor :: struct {
 	name, label, config_prefix: string,
@@ -62,6 +65,8 @@ Descriptor :: struct {
 	open: proc(s: ^Settings, purpose: Purpose, allocator: mem.Allocator) -> (Provider, Fault),
 	doctor: proc(h: ^Doctor_Host, options: Doctor_Options, allocator: mem.Allocator) -> fault.Error,
 	format: ^model.Format,
+	exchange: bool,
+	check_leaf: proc(leaf: Leaf, args: []Option, a: mem.Allocator) -> fault.Error,
 }
 
 destroy_batch :: proc(b: ^Batch) {

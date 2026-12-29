@@ -10,6 +10,12 @@ main :: proc() {
 	if len(os.args) < 3 do os.exit(2)
 	a := context.temp_allocator
 	switch os.args[1] {
+	case "helper-path":
+		if len(os.args) != 4 || os.set_working_directory(os.args[3]) != nil do os.exit(2)
+		path, err := process.helper_path(os.args[2], a)
+		if err.kind == .Not_Found do os.exit(1)
+		if err.kind != .None do os.exit(2)
+		if _, write_err := os.write_string(os.stdout, path); write_err != nil do os.exit(2)
 	case "version":
 		env, env_err := os.environ(a)
 		if env_err != nil do os.exit(2)

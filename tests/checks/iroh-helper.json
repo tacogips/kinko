@@ -1,0 +1,11 @@
+{
+  "id": "iroh-helper",
+  "programs": [
+    {"name": "kinko_iroh", "build": ["python", "-B", "scripts/build-helper.py"], "heavy": true}
+  ],
+  "scripts": [
+    ["python", "-B", "tests/test_build_helper.py"],
+    ["python", "-B", "tests/test_helper_notices.py"],
+    {"argv": ["python", "-B", "scripts/build-helper.py", "--test"], "heavy": true}
+  ]
+}

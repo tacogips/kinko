@@ -189,22 +189,15 @@ prune_stat_and_lstat_table :: proc(t: ^testing.T) {
 }
 
 @(test)
-normalizes_go_absolute_paths_for_both_rule_sets :: proc(t: ^testing.T) {
-	Case :: struct { raw, want: string, rules: secrets.Path_Rules, outcome: secrets.Stored_Path }
+normalizes_go_absolute_paths :: proc(t: ^testing.T) {
+	Case :: struct { raw, want: string, outcome: secrets.Stored_Path }
 	cases := [?]Case{
-		{" -/a/../b ", "/b", .Posix, .Absolute},
-		{"../../p", "", .Posix, .Relative},
-		{"", "", .Posix, .Empty},
-		{"C:relative", "", .Windows, .Relative},
-		{"NUL", "", .Windows, .Relative},
-		{"\\foo", "", .Windows, .Relative},
-		{"\\\\i\\..\\c$", "", .Windows, .Relative},
-		{"C:/a/../b", "C:\\b", .Windows, .Absolute},
-		{"//host/share", "\\\\host\\share", .Windows, .Absolute},
-		{"\\\\?\\UNC\\h\\s", "\\\\?\\UNC\\h\\s", .Windows, .Absolute},
+		{" -/a/../b ", "/b", .Absolute},
+		{"../../p", "", .Relative},
+		{"", "", .Empty},
 	}
 	for item in cases {
-		path, outcome := secrets.normalize_stored_path(item.raw, item.rules, context.allocator)
+		path, outcome := secrets.normalize_stored_path(item.raw, context.allocator)
 		testing.expect_value(t, path, item.want)
 		testing.expect_value(t, outcome, item.outcome)
 		delete(path)
@@ -233,7 +226,7 @@ prune_rejects_nul_and_filesystem_errors :: proc(t: ^testing.T) {
 	seed(t, &r, "BELOW", OTHER, path = below)
 	r.fake.fault = proc(_: rawptr, step: storage.Step, path: string) -> storage.Os_Code {
 		if step == .Stat && strings.has_suffix(path, "inaccessible") {
-			return 5 when ODIN_OS == .Windows else 13
+			return 13
 		}
 		return 0
 	}
@@ -241,7 +234,7 @@ prune_rejects_nul_and_filesystem_errors :: proc(t: ^testing.T) {
 	check(t, secrets.prune_missing(&r.host, {yes = true, json = true}))
 	testing.expect(t, strings.contains(out(&r), "invalid argument") && strings.contains(out(&r), "permission denied"))
 	testing.expect(t, strings.contains(out(&r), "ambiguous filesystem error"))
-	when ODIN_OS != .Windows do expect_secret(t, &r, "BELOW", OTHER, path = below)
+	expect_secret(t, &r, "BELOW", OTHER, path = below)
 	expect_secret(t, &r, "NUL_PATH", VALUE, path = raw)
 	expect_secret(t, &r, "DENIED", VALUE, path = inaccessible)
 	audit_output(t, &r)
@@ -249,7 +242,6 @@ prune_rejects_nul_and_filesystem_errors :: proc(t: ^testing.T) {
 
 @(test)
 prune_keeps_broken_and_looping_links :: proc(t: ^testing.T) {
-	when ODIN_OS == .Windows do return
 	r: Rig
 	start(t, &r)
 	defer finish(&r)

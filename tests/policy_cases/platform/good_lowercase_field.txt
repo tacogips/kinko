@@ -1,0 +1,3 @@
+src/app/settings.odin
+package app
+window_count := cfg.windows

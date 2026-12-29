@@ -63,7 +63,7 @@ Non-interactive behavior:
   - no other normalization is performed
 - Stdin compatibility mode reads from stdin in fixed order: line 1 = current password, line 2 = new password
 - Embedded newline characters inside a password are rejected
-- Cross-platform rule: after the line-terminator handling above, password bytes are treated identically on Unix and Windows.
+- Cross-platform rule: after the line-terminator handling above, password bytes are treated identically on macOS and Linux.
 - Refuse if stdin is TTY and stdin flags are set (to avoid ambiguous UX)
 - Password values must not be accepted from command-line arguments or environment variables
 

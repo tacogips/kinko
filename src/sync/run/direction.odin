@@ -1,5 +1,6 @@
 package run
 
+import "core:mem"
 import "core:strings"
 import sync ".."
 import "../model"
@@ -12,16 +13,21 @@ import "../../vault"
 MACHINE_POLICY :: "Vault machine id is missing or invalid; run 'kinko migration --yes'."
 
 @(private)
-initial_machine :: proc(h: ^Host) -> (string, fault.Error) {
+initial_machine :: proc(h: ^Host, before_login: ^vault.Meta = nil) -> (string, fault.Error) {
 	meta, err := vault.load_meta(h.env.sys, h.rt.opts.data_dir, h.backing)
 	if err.kind != .None do return "", load_error(err, "Vault metadata could not be loaded for sync.")
 	defer vault.destroy_meta(&meta)
 	id, ae := strings.clone(meta.machine_id, context.allocator)
 	if ae != nil do return "", fault.out_of_memory()
+	if before_login != nil {
+		before_login^ = meta
+		meta = {}
+	}
 	return id, {}
 }
 
 sync_direction :: proc(h: ^Host, o: Direction_Options) -> fault.Error {
+	o := o
 	a := context.allocator
 	if o.operation != .Push && o.operation != .Pull {
 		return fault.fixed(11, "Sync direction must be push or pull.")
@@ -30,10 +36,13 @@ sync_direction :: proc(h: ^Host, o: Direction_Options) -> fault.Error {
 	d: ^provider.Descriptor
 	err: fault.Error
 	if o.provider != "" {
-		d, err = choose(h, o.common, leaf, nil)
+		d, err = choose(h, o.common, leaf, nil, direction = &o)
 		if err.kind != .None do return err
 	}
-	machine, meta_err := initial_machine(h)
+	before_login: vault.Meta
+	defer vault.destroy_meta(&before_login)
+	initial := &before_login if d == nil || d.exchange else nil
+	machine, meta_err := initial_machine(h, initial)
 	if meta_err.kind != .None do return meta_err
 	defer delete(machine, a)
 	if !vault.is_valid_machine_id(machine) do return fault.fixed(11, MACHINE_POLICY)
@@ -43,13 +52,27 @@ sync_direction :: proc(h: ^Host, o: Direction_Options) -> fault.Error {
 	if !vault.is_valid_machine_id(s.meta.machine_id) do return fault.fixed(11, MACHINE_POLICY)
 	if err = load_snapshot(h, MAINTENANCE_TEXTS, &s); err.kind != .None do return err
 	if d == nil {
-		d, err = choose(h, o.common, leaf, &s)
+		d, err = choose(h, o.common, leaf, &s, direction = &o)
 		if err.kind != .None do return err
 	}
+	if d.exchange {
+		// The password check precedes locking. A password rotation in that
+		// interval can leave the DEK unchanged while invalidating the login.
+		if s.meta.machine_id != before_login.machine_id || s.meta.wrapped_dek_pass_b64 != before_login.wrapped_dek_pass_b64 {
+			return fault.fixed(10, "The vault password or identity changed while opening. Try again.")
+		}
+		vault.destroy_meta(&before_login)
+		p, open_err := open_provider(h, o.common, &s, d, .Transfer, leaf)
+		defer close_provider(&p)
+		if open_err.kind != .None do return open_err
+		if o.operation == .Push do return push_batch(h, &o, d, &p, &s, a)
+		return pull_batch(h, &o, d, &p, &s, a)
+	}
+	vault.destroy_meta(&before_login)
 	if d.state_key != "" {
 		if err = open_state(&s, d, d.state_key); err.kind != .None do return err
 	}
-	p, open_err := open_provider(h, o.common, &s, d, .Transfer)
+	p, open_err := open_provider(h, o.common, &s, d, .Transfer, leaf)
 	defer close_provider(&p)
 	if open_err.kind != .None do return open_err
 	if d.state_key == "" {
@@ -104,6 +127,13 @@ sync_direction :: proc(h: ^Host, o: Direction_Options) -> fault.Error {
 		records = batch.records, retry = o.retry, resume = o.resume, progress = {o.progress, &h.rt.stderr},
 	}
 	outcome := execute(&work, a)
+	return direction_result(h, &o, d, outcome, a)
+}
+
+@(private)
+direction_result :: proc(h: ^Host, o: ^Direction_Options, d: ^provider.Descriptor, outcome: Outcome, a: mem.Allocator) -> fault.Error {
+	outcome := outcome
+	err: fault.Error
 	if outcome.show {
 		err = print_summary(&h.rt.stdout, &outcome.result, o.json, a)
 		if outcome.failed == .None do return err

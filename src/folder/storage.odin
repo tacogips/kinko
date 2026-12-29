@@ -19,12 +19,6 @@ check_storage_id :: proc(id: string, allocator: mem.Allocator) -> fault.Error {
 	if strings.contains_any(id, "/\\") {
 		return quoted_error(a, "folder storage id must not contain path separators: ", id)
 	}
-	when ODIN_OS == .Windows {
-		// Win32 folds trailing dots and whitespace, and treats ':' as a stream selector.
-		if strings.has_suffix(id, ".") || strings.has_suffix(id, " ") || strings.index_byte(id, ':') >= 0 {
-			return quoted_error(a, "folder storage id must be one relative path element: ", id)
-		}
-	}
 	return {}
 }
 

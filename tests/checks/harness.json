@@ -3,6 +3,6 @@
   "scripts": [
     ["python", "-B", "tests/test_differential.py"],
     ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/harness", "--reference-only"],
-    ["python", "-B", "scripts/bench.py", "--cases", "tests/bench/harness.json", "--reference-only", "--quick"]
+    {"argv": ["python", "-B", "scripts/bench.py", "--cases", "tests/bench/harness.json", "--reference-only", "--quick"], "needs": ["machine"]}
   ]
 }
