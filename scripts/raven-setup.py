@@ -45,6 +45,7 @@ def setup():
         if path.is_symlink():
             continue
         target = RAVEN / link if link.parent == Path(".") else Path("..") / RAVEN / link
+        path.parent.mkdir(exist_ok=True)
         source = path.parent / target
         if not source.exists():
             raise ValueError(f"missing Raven submodule source {source}")
