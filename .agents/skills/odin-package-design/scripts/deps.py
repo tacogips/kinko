@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,9 +41,9 @@ def main():
         parser.error("expected an attribute name")
     attributes = ["-custom-attribute:" + ",".join(args.attribute)] if args.attribute else []
     active = root / ".raven"
-    candidates = (root / "vendor/raven/cli/build_paths.py", root / "cli/build_paths.py")
+    sources = (root / "vendor/raven/cli/main.odin", root / "cli/main.odin")
     metadata = root / ".gitmodules"
-    declared_resolvers = []
+    declared = False
     if metadata.is_file():
         try:
             result = subprocess.run(
@@ -64,19 +65,23 @@ def main():
                 repository = url.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
                 if (path == "vendor/raven" or section == "submodule.raven"
                         or repository in ("raven", "raven.git")):
-                    if not path or not (root / path / "cli/build_paths.py").is_file():
+                    if not path or not (root / path / "cli/main.odin").is_file():
                         print(f"Raven submodule is not initialized; initialize {path or section} before continuing", file=sys.stderr)
                         return 1
-                    declared_resolvers.append(root / path / "cli/build_paths.py")
+                    declared = True
         except (OSError, subprocess.CalledProcessError, ValueError) as error:
             print(f"Cannot read submodule declarations: {error}", file=sys.stderr)
             return 1
-    resolver = next((p for p in (candidates[0], *declared_resolvers, candidates[1]) if p.is_file()), None)
-    if resolver:
-        command = [sys.executable, "-I", "-B", str(resolver), "--project", str(root)]
+    command = next((str(p) for p in (root / "bin/raven", root / ".raven/raven")
+                    if p.is_file() and os.access(p, os.X_OK)), None) or shutil.which("raven")
+    if command is None and (declared or any(p.is_file() for p in sources)):
+        print("Raven command not found; build or install raven before continuing", file=sys.stderr)
+        return 1
+    if command:
+        command = os.path.abspath(command)
 
-        def query(flag):
-            result = subprocess.run([*command, flag], stdout=subprocess.PIPE)
+        def query(*verb):
+            result = subprocess.run([command, *verb, "--project", str(root)], stdout=subprocess.PIPE)
             if result.returncode:
                 raise RuntimeError("Raven path lookup failed")
             value = os.fsdecode(result.stdout.removesuffix(b"\n"))
@@ -85,16 +90,16 @@ def main():
             return Path(value)
 
         try:
-            expected = query("--print-path")
+            expected = query("builds", "path")
             if expected.is_symlink():
                 raise RuntimeError("configured Raven destination is a symlink")
             if os.path.lexists(active):
                 if not active.is_symlink() or not active.is_dir() or active.resolve(strict=True) != expected:
                     raise RuntimeError("active Raven home does not match configured placement")
-            result = subprocess.run(command)
+            result = subprocess.run([command, "builds", "prepare", "--project", str(root)])
             if result.returncode:
                 return result.returncode
-            work = query("--print-home")
+            work = query("home")
             if (expected.is_symlink() or not active.is_symlink() or not active.is_dir()
                     or work != expected or active.resolve(strict=True) != expected):
                 raise RuntimeError("prepared Raven home does not match configured placement")
@@ -111,7 +116,7 @@ def main():
         report = Path(tmp) / "files.json"
         status = subprocess.run([
             "odin", "build", str(entry), *collections, *attributes,
-            "-build-mode:obj", "-no-entry-point",
+            "-o:none", "-build-mode:obj", "-no-entry-point",
             f"-out:{tmp}/entry.o", "-export-dependencies:json",
             f"-export-dependencies-file:{report}",
         ])

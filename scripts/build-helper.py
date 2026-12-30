@@ -64,11 +64,11 @@ def host_target():
 def raven_home():
     link = ROOT / ".raven"
     try:
-        script = ROOT / "vendor/raven/cli/build_paths.py"
-        cmd = [sys.executable, "-IB", script, "--project", ROOT]
+        raven = ROOT / "bin/raven"
         expected, active = (
-            Path(subprocess.check_output([*cmd, flag], text=True, stderr=subprocess.DEVNULL).rstrip("\n"))
-            for flag in ("--print-path", "--print-home")
+            Path(subprocess.check_output([raven, *verb, "--project", ROOT], text=True,
+                                         stderr=subprocess.DEVNULL).rstrip("\n"))
+            for verb in (("builds", "path"), ("home",))
         )
         if link.is_symlink() and link.is_dir() and not expected.is_symlink() and active == expected == link.resolve():
             return active

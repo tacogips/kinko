@@ -332,20 +332,19 @@ printf '%s\n' '{self.version}'
     def test_release_raven_paths(self):
         checkout = self.root / "checkout"
         target_script = checkout / "scripts/build-target.sh"
-        raven_script = checkout / "vendor/raven/cli/build_paths.py"
-        for path in (target_script, raven_script):
+        raven = checkout / "bin/raven"
+        for path in (target_script, raven):
             path.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / path.relative_to(checkout), path)
+            shutil.copy2(ROOT / path.relative_to(checkout), path)
 
         environment = dict(self.env, RAVEN_BUILD_ROOT=str(self.root / "builds"))
         environment.pop("RELEASE_DIR", None)
-        expected = Path(command(sys.executable, "-IB", raven_script, "--project", checkout,
-                                "--print-path", env=environment).strip())
+        expected = Path(command(raven, "builds", "path", "--project", checkout, env=environment).strip())
         expected.parent.mkdir()
         expected.symlink_to(self.root, target_is_directory=True)
         argv = ("bash", "-ec", 'source "$1"; prepare_release_directory .raven/release',
                 "release-test", target_script)
-        self.assertIn("invalid configured Raven destination",
+        self.assertIn("expected a real directory at the destination",
                       command(*argv, env=environment, expect_success=False))
         expected.unlink()
 

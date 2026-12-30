@@ -24,8 +24,6 @@ __pycache__/
 /ir
 /quint-odin
 /lean-odin/Audit.lean
-/lean-odin/audit_axioms.py
-/lean-odin/bindings.py
 /lean-odin/runtime.c
 
 # Riela run records

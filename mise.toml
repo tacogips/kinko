@@ -167,25 +167,37 @@ fi
 description = "Initialize the pinned Raven Git submodule"
 run = "python -B scripts/raven-setup.py"
 
-[tasks."builds:prepare"]
+[tasks."build:raven"]
 depends = ["raven:checkout"]
+description = "Build Raven from the pinned Git submodule and install its local aliases"
+sources = [
+  "vendor/raven/.git", "vendor/raven/cli/*", "vendor/raven/formal/*.odin",
+  "vendor/raven/support/*.odin", "vendor/raven/ir/**/*.odin", "vendor/raven/quint-odin/*",
+  "vendor/raven/lean-odin/Audit.lean", "vendor/raven/lean-odin/runtime.c",
+  "vendor/raven/tests/parity_native/spec/*.odin", "scripts/raven-setup.py",
+]
+outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
+run = '''
+set -eu
+mkdir -p bin
+bootstrap=$(mktemp -d bin/.raven-boot.XXXXXXXX)
+trap 'rm -rf "$bootstrap"' EXIT
+odin run vendor/raven/cli -o:none -out:"$bootstrap/raven-boot" -- install bin
+'''
+
+[tasks."builds:prepare"]
+depends = ["build:raven"]
 description = "Link Raven build outputs to per-checkout storage"
-run = "python -IB vendor/raven/cli/build_paths.py --project ."
+run = "bin/raven builds prepare --project ."
 
 [tasks."builds:migrate"]
-depends = ["raven:checkout"]
+depends = ["build:raven"]
 description = "Move existing local scratch directories to per-checkout storage while idle"
-run = "python -IB vendor/raven/cli/build_paths.py --project . --migrate"
+run = "bin/raven builds migrate --project ."
 
 [tasks."build:cli"]
 depends = ["builds:prepare"]
-description = "Build Raven from the pinned Git submodule"
-sources = ["vendor/raven/cli/*", "vendor/raven/ir/args/*.odin", "vendor/raven/.git", "scripts/raven-setup.py"]
-outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
-run = [
-  "odin build vendor/raven/cli -o:none -out:.raven/raven-boot",
-  ".raven/raven-boot install bin",
-]
+description = "Build the Raven commands and prepare the checkout's output directory"
 
 [tasks."build:ir"]
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"

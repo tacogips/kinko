@@ -65,11 +65,10 @@ class BuildHelperTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-        (self.root / "vendor/raven/cli").mkdir(parents=True)
-        self.paths = self.root / "vendor/raven/cli/build_paths.py"
-        shutil.copyfile(ROOT / "vendor/raven/cli/build_paths.py", self.paths)
-        self.raven_command = [sys.executable, "-IB", self.paths, "--project", self.root]
-        subprocess.run(self.raven_command, check=True, stdout=subprocess.DEVNULL)
+        raven = self.root / "bin/raven"
+        raven.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / "bin/raven", raven)
+        subprocess.run([raven, "builds", "prepare", "--project", self.root], check=True, stdout=subprocess.DEVNULL)
         self.raven = (self.root / ".raven").resolve()
         self.make_tools()
 

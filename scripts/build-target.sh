@@ -56,26 +56,11 @@ prepare_release_directory() {
   if [[ -z "${RELEASE_DIR:-}" ]]; then
     (
       cd "$delivery_root" || exit
-      local expected active
-      expected="$(python -IB vendor/raven/cli/build_paths.py --project . --print-path)" || exit
+      local expected
+      expected="$(bin/raven builds path --project .)" || exit
       release_path "$expected" > /dev/null || exit
-      if [[ -L "$expected" ]]; then
-        printf 'invalid configured Raven destination\n' >&2
-        return 1
-      fi
-      if [[ -e .raven || -L .raven ]]; then
-        active="$(python -IB vendor/raven/cli/build_paths.py --project . --print-home)" || exit
-        if [[ ! -L .raven || ! -d .raven || "$active" != "$expected" ]]; then
-          printf 'invalid Raven placement\n' >&2
-          return 1
-        fi
-      fi
-      python -IB vendor/raven/cli/build_paths.py --project . >&2 || exit
-      active="$(python -IB vendor/raven/cli/build_paths.py --project . --print-home)" || exit
-      if [[ -L "$expected" || ! -L .raven || ! -d .raven || "$active" != "$expected" ]]; then
-        printf 'invalid Raven placement\n' >&2
-        return 1
-      fi
+      # Raven refuses links and directories that do not match the destination.
+      bin/raven builds prepare --project . >&2 || exit
     ) || return
   fi
   directory="$(release_directory "$1")" || return

@@ -5,9 +5,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = Path("vendor/raven")
-INITIAL_REVISION = "19636c27f9bd2b46968aaa96343ecbfe8efcdb2c"
+INITIAL_REVISION = "a88f0ca448f24eeebbd999dc8bfed61ff94c4952"
 LINKS = (Path("ir"), Path("quint-odin"), *(
-    Path("lean-odin") / name for name in ("Audit.lean", "audit_axioms.py", "bindings.py", "runtime.c")
+    Path("lean-odin") / name for name in ("Audit.lean", "runtime.c")
 ))
 
 
