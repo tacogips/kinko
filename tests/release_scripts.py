@@ -1,6 +1,7 @@
 """Check release packaging and hosted verification with local fixtures."""
 
 import argparse
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -31,6 +32,7 @@ BREW_TARGETS = {
     "linux_amd64": "linux-x64",
 }
 NOTICES = ("THIRD_PARTY_LICENSES", "RUST_LIBRARY_LICENSES.html")
+PRIVATE_PATH = re.compile(rb"/(?:(?:Users|home|Volumes)/[^/\0]|root/|tmp/|var/(?:folders|tmp)/|private/(?:tmp|var)/)")
 
 # Use the build's checks on the archived bytes as well as on the first publication.
 HELPER_SPEC = importlib.util.spec_from_file_location("build_helper", SCRIPTS / "build-helper.py")
@@ -146,8 +148,26 @@ def check_version(binary, version, directory):
     assert (probe.returncode, probe.stdout) == (0, (version + "\n").encode()), probe
 
 
+def check_private_paths(name, data, paths):
+    for path in paths:
+        for spelling in dict.fromkeys((path.absolute(), path.resolve())):
+            if len(spelling.parts) > 2 and os.fsencode(spelling) in data:
+                raise AssertionError(f"{name} contains the private path {spelling}")
+    match = PRIVATE_PATH.search(data)
+    if match:
+        raise AssertionError(f"{name} contains the private path {os.fsdecode(match[0])}")
+
+
 def inspect_archive(archive, target, version, homebrew, expected_notices=None):
     payload = archive_payload(archive, homebrew)
+    cli_name, helper_name = archive_program_names(archive, homebrew)
+    paths = (Path.home(), ROOT, ROOT / ".raven", BUILD_HELPER._root(),
+             archive.parent, Path(tempfile.gettempdir()), Path(command("odin", "root").rstrip("\n")))
+    for name in (cli_name, helper_name):
+        check_private_paths(name, payload[name], paths)
+    for prefix in (b"/kinko/", b"/odin/"):
+        assert prefix in payload[cli_name], f"{cli_name} lacks the source prefix {prefix.decode()}"
+
     notices = {name: payload[name] for name in NOTICES}
     if expected_notices is not None:
         for name in NOTICES:
@@ -156,7 +176,6 @@ def inspect_archive(archive, target, version, homebrew, expected_notices=None):
         assert payload["README.md"] == (ROOT / "README.md").read_bytes(), archive
 
     native = target == native_target()
-    cli_name, helper_name = archive_program_names(archive, homebrew)
     with tempfile.TemporaryDirectory(prefix="kinko-delivery-inspect-") as tmp:
         directory = Path(tmp)
         binary, helper = directory / cli_name, directory / helper_name
@@ -225,6 +244,39 @@ def compare_archives(release_dir, homebrew_dir, version):
                 f"{target}: {source} differs from {destination}"
             )
         print(f"Matched independent programs and notices for {target}")
+
+
+def comparison_members(path):
+    # Read payloads even if the gzip header differs from pack-archive.py's header.
+    with tarfile.open(path, "r:gz") as archive:
+        members = {}
+        for entry in archive:
+            content = entry.linkname
+            if entry.isfile():
+                with archive.extractfile(entry) as stream:
+                    content = stream.read()
+            members[entry.name] = (content, entry.mode, entry.type)
+        return members
+
+
+def compare_roots(first, second, version):
+    releases = [release_archive(Path("release"), version, target) for target in TARGETS]
+    homebrew = [homebrew_archive(Path("homebrew"), version, target) for target in TARGETS]
+    sidecars = [path.with_name(path.name + ".sha256") for path in homebrew]
+    for name in (*releases, *homebrew, Path("release/SHA256SUMS"), *sidecars, Path("homebrew/Formula/kinko.rb")):
+        left, right = first / name, second / name
+        assert not left.samefile(right), f"{name} refers to the same file in both source roots"
+        if left.read_bytes() != right.read_bytes():
+            message = f"{name} differs between the source roots"
+            if name.name.endswith(".tar.gz"):
+                try:
+                    a, b = comparison_members(left), comparison_members(right)
+                except (tarfile.TarError, OSError, EOFError) as error:
+                    raise AssertionError(f"{message}: could not read archive members") from error
+                changed = sorted(member for member in a.keys() | b.keys() if a.get(member) != b.get(member))
+                message += ": " + (", ".join(changed) or "container only")
+            raise AssertionError(message)
+        print(f"Matched {name} between the source roots")
 
 
 def native_target():
@@ -497,6 +549,119 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
                                                     RELEASE_DIR=str(output)), expect_success=False))
         self.assertFalse(output.exists())
 
+    def copy_build_fixture(self, name):
+        checkout = self.root / name
+        for relative in ("src", "slap", PACKAGE):
+            shutil.copytree(ROOT / relative, checkout / relative)
+        (checkout / "scripts").mkdir()
+        for relative in ("VERSION", "scripts/build-target.sh"):
+            shutil.copy2(ROOT / relative, checkout / relative)
+        return checkout
+
+    def test_release_build_ignores_the_source_root(self):
+        system, arch = native_target().split("_")
+        roots = [self.copy_build_fixture(name) for name in ("a-first", "z-longer source root")]
+        toolchain = self.root / "odin"
+        toolchain.symlink_to(Path(command("odin", "root").strip()), target_is_directory=True)
+        # The raw checkout and toolchain paths sort in opposite orders in the two builds.
+        # Record the paths passed to the real compiler, since the small program may
+        # produce equal bytes even when a change reverses Odin's symbol ordering.
+        wrapper = self.root / "bin" / "odin"
+        wrapper.parent.mkdir()
+        wrapper.write_text("""#!/bin/sh
+if [ "$1" = build ]; then
+    printf '%s\\n' "$(pwd -P)" "$ODIN_ROOT" > "$ODIN_BUILD_PATHS"
+fi
+exec "$REAL_ODIN" "$@"
+""", encoding="utf-8")
+        wrapper.chmod(0o755)
+        paths = self.root / "compiler-paths"
+        env = dict(self.env, ODIN_ROOT=str(toolchain), REAL_ODIN=shutil.which("odin"),
+                   ODIN_BUILD_PATHS=str(paths), PATH=os.pathsep.join((str(wrapper.parent), self.env["PATH"])))
+        outputs = []
+        for checkout in roots:
+            output = checkout / "output" / "kinko"
+            command("bash", checkout / "scripts/build-target.sh", system, arch, output, PACKAGE,
+                    env=env)
+            source, core = paths.read_bytes().splitlines()
+            self.assertLess(source, core, "Odin must see the checkout before the toolchain")
+            outputs.append(output.read_bytes())
+        for data in outputs:
+            check_private_paths("kinko", data, (*roots, toolchain))
+            self.assertIn(b"/kinko/", data)
+            self.assertIn(b"/odin/", data)
+        self.assertTrue(outputs[0] == outputs[1], "release binary bytes differ between source roots")
+
+    def test_release_build_refuses_an_equals_sign(self):
+        system, arch = native_target().split("_")
+        checkout = self.copy_build_fixture("with=sign")
+        toolchain = self.root / "odin=root"
+        toolchain.symlink_to(Path(command("odin", "root").strip()), target_is_directory=True)
+        for label, builder, parent, env in (
+            ("checkout", checkout / "scripts/build-target.sh", self.root / "no output", self.env),
+            ("toolchain", SCRIPTS / "build-target.sh", self.root / "no output",
+             dict(self.env, ODIN_ROOT=str(toolchain))),
+            ("output", SCRIPTS / "build-target.sh", self.root / "output=with-sign", self.env),
+        ):
+            with self.subTest(path=label):
+                result = subprocess.run(
+                    ["bash", builder, system, arch, parent / "kinko", PACKAGE],
+                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(
+                    result.stderr, 'a release build needs checkout, Odin and output directory paths without "="\n',
+                )
+                self.assertFalse(parent.exists())
+
+    def test_archives_reject_private_paths(self):
+        target = native_target()
+        system, arch = target.split("_")
+        output = self.root / "archive output"
+        output.mkdir()
+        binary = self.root / "kinko"
+        script("build-target.sh", system, arch, binary, PACKAGE, env=self.env)
+        fixture = self.helper_fixture("test helpers")
+        notice = self.root / "notice"
+        notice.write_bytes(b"fixture terms\n")
+        licenses = tuple(item for name in NOTICES for item in (name, notice, "0644"))
+        changed = self.root / "changed binary"
+        paths = (Path.home(), ROOT, Path(command("odin", "root").rstrip("\n")), Path(tempfile.gettempdir()),
+                 BUILD_HELPER._root(), ROOT / ".raven", output)
+        private = (*(os.fsencode(path.absolute()) + b"/fixture" for path in paths), b"/home/user/x")
+        public = (b"/kinko/src/x", b"/odin/core/x", b"/cargo/x", b"/kinko-iroh/x", b"/build/x", b"/rustc/x",
+                  b"/tmp", b"/home", b"/root")
+        for homebrew in (False, True):
+            archive = (homebrew_archive if homebrew else release_archive)(output, self.version, target)
+            cli_name, helper_name = archive_program_names(archive, homebrew)
+            entries = licenses
+            if homebrew:
+                entries += ("README.md", ROOT / "README.md", "0644")
+            pack(archive, cli_name, binary, "0755", helper_name, fixture, "0755", *entries)
+            inspect_archive(archive, target, self.version, homebrew)
+            for name, original, other_name, other in (
+                (cli_name, binary, helper_name, fixture),
+                (helper_name, fixture, cli_name, binary),
+            ):
+                data = original.read_bytes()
+                for index, path in enumerate(private):
+                    with self.subTest(homebrew=homebrew, program=name, private_path=index):
+                        changed.write_bytes(data + b"\0" + path + b"\0")
+                        pack(archive, name, changed, "0755", other_name, other, "0755", *entries)
+                        with (patch.object(tempfile, "TemporaryDirectory",
+                                           side_effect=AssertionError("archive inspection started unpacking")),
+                              self.assertRaisesRegex(AssertionError, f"^{re.escape(name)} contains the private path ")):
+                            inspect_archive(archive, target, self.version, homebrew)
+                for path in public:
+                    with self.subTest(homebrew=homebrew, program=name, public_path=path):
+                        check_private_paths(name, data + b"\0" + path + b"\0", paths)
+            for prefix in (b"/kinko/", b"/odin/"):
+                with self.subTest(homebrew=homebrew, missing_prefix=prefix):
+                    changed.write_bytes(binary.read_bytes().replace(prefix, b"/mapped/"))
+                    pack(archive, cli_name, changed, "0755", helper_name, fixture, "0755", *entries)
+                    with self.assertRaisesRegex(AssertionError, f"lacks the source prefix {prefix.decode()}"):
+                        inspect_archive(archive, target, self.version, homebrew)
+
     def test_release_builder_and_manifest(self):
         target = native_target()
         output = self.root / "release output"
@@ -557,13 +722,14 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
              AssertionError, "unexpected inventory"),
             ((*entries, "kinko-iroh", wrong_arch, "0755"), BUILD_HELPER.BuildError, "Wrong helper architecture"),
             ((*entries, "kinko-iroh", bad_hello, "0755"), BUILD_HELPER.BuildError, "did not send its hello"),
-            ((*entries, "kinko-iroh", local_path, "0755"), BUILD_HELPER.BuildError, "embeds a local path"),
         )
         for layout, error, message in cases:
             with self.subTest(message=message):
                 pack(archive, *layout)
                 with self.assertRaisesRegex(error, message):
                     inspect_archive(archive, target, self.version, False)
+        with self.assertRaisesRegex(BUILD_HELPER.BuildError, "embeds a local path"):
+            BUILD_HELPER.check_release(local_path, tuple(target.split("_")), True, (output,))
         path = self.root / NOTICES[0]
         path.write_bytes(b"different terms\n")
         pack(archive, *entries, "kinko-iroh", fixture, "0755")
@@ -640,6 +806,62 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
             with self.assertRaisesRegex(AssertionError, f"differs from {expected}"):
                 compare_archives(release_dir, homebrew_dir, self.version)
 
+    def test_compare_roots_rejects_changed_archives(self):
+        first, second = self.root / "first", self.root / "second"
+        for directory in ("release", "homebrew/Formula"):
+            (first / directory).mkdir(parents=True)
+        binary, changed = self.root / "binary", self.root / "changed"
+        binary.write_bytes(b"program")
+        changed.write_bytes(b"changed program")
+        releases = [release_archive(first / "release", self.version, target) for target in TARGETS]
+        homebrew = [homebrew_archive(first / "homebrew", self.version, target) for target in TARGETS]
+        for archive in (*releases, *homebrew):
+            name, helper = archive_program_names(archive, archive in homebrew)
+            pack(archive, name, binary, "0755", helper, binary, "0755")
+            if archive in homebrew:
+                archive.with_name(archive.name + ".sha256").write_text(checksum_line(archive))
+        manifest = Path("release/SHA256SUMS")
+        (first / manifest).write_text("".join(map(checksum_line, sorted(releases))))
+        formula = Path("homebrew/Formula/kinko.rb")
+        (first / formula).write_text("class Kinko < Formula\nend\n")
+        shutil.copytree(first, second)
+        command(sys.executable, "-B", __file__, "--compare-roots", first, second, "--version", self.version)
+
+        for archive, is_homebrew in ((releases[0], False), (homebrew[0], True)):
+            relative = archive.relative_to(first)
+            other = second / relative
+            sums = relative.with_name(relative.name + ".sha256") if is_homebrew else manifest
+            name, helper = archive_program_names(archive, is_homebrew)
+            message = re.escape(f"{relative} differs between the source roots")
+            for change in ("bytes", "mode", "missing", "gzip"):
+                with self.subTest(archive=relative, change=change):
+                    if change == "gzip":
+                        other.write_bytes(gzip.compress(gzip.decompress(archive.read_bytes()), compresslevel=1,
+                                                        mtime=0))
+                        expected = "container only"
+                    else:
+                        source = changed if change == "bytes" else binary
+                        mode = "0644" if change == "mode" else "0755"
+                        entries = (name, source, mode) if change != "missing" else ()
+                        pack(other, *entries, helper, binary, "0755")
+                        expected = name
+                    checksummed = [other] if is_homebrew else sorted((second / "release").glob("*.tar.gz"))
+                    (second / sums).write_text("".join(map(checksum_line, checksummed)))
+                    with self.assertRaisesRegex(AssertionError, f"^{message}: {re.escape(expected)}$"):
+                        compare_roots(first, second, self.version)
+            shutil.copy2(archive, other)
+            shutil.copy2(first / sums, second / sums)
+
+        (second / formula).write_text("# changed formula\n")
+        with self.assertRaisesRegex(AssertionError, f"{re.escape(str(formula))} differs between the source roots"):
+            compare_roots(first, second, self.version)
+        shutil.copy2(first / formula, second / formula)
+        other = second / releases[0].relative_to(first)
+        other.unlink()
+        other.symlink_to(releases[0])
+        with self.assertRaisesRegex(AssertionError, f"{re.escape(releases[0].name)} refers to the same file"):
+            compare_roots(first, second, self.version)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -647,6 +869,7 @@ if __name__ == "__main__":
     mode.add_argument("--check-release", type=Path)
     mode.add_argument("--check-homebrew", type=Path)
     mode.add_argument("--compare", nargs=2, type=Path, metavar=("RELEASE_DIR", "HOMEBREW_DIR"))
+    mode.add_argument("--compare-roots", nargs=2, type=Path, metavar=("FIRST", "SECOND"))
     parser.add_argument("--version", default=(ROOT / "VERSION").read_text().strip())
     args = parser.parse_args()
     if args.check_release:
@@ -655,5 +878,7 @@ if __name__ == "__main__":
         check_homebrew(args.check_homebrew, args.version)
     elif args.compare:
         compare_archives(*args.compare, args.version)
+    elif args.compare_roots:
+        compare_roots(*args.compare_roots, args.version)
     else:
         unittest.main(argv=[sys.argv[0]], verbosity=2)

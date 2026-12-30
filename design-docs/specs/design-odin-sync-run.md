@@ -2171,7 +2171,7 @@ $k sync reset --checkpoint --yes
 
 ## References
 
-- [Migration constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md), [parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Migration constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md), [parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - [sync-plan](design-odin-sync-plan.md), [bws](design-odin-bws.md), [cli-delivery](design-odin-cli-delivery.md), [vault](design-odin-vault.md), [session-admin](design-odin-session-admin.md)
 - [Go design of BWS sync](design-bws-sync.md), "Operational Completion Contract"
 - `.agents/skills/odin-coding/SKILL.md`, `.agents/odin-safety/GUIDE.md`, `.agents/skills/raven-ir/SKILL.md`

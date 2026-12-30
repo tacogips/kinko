@@ -675,5 +675,5 @@ The contract settled the open points of this area:
 ## References
 
 - [Architecture](architecture.md#storage-layout) and [password change](design-password-change.md)
-- [Migration plan](../../impl-plans/active/odin-migration.md) and [parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Migration plan](../../impl-plans/completed/odin-migration.md) and [parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - `design-docs/references/README.md` for external references

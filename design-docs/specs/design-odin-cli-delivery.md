@@ -6,7 +6,7 @@ Design of the command line, runtime contract, differential tests, CI and release
 
 Shared names, owners, signatures, errors and test paths are fixed by the [migration contract](design-odin-migration.md). Supported targets are macOS arm64 and Linux amd64 and arm64. See [Evidence per platform](#evidence-per-platform-d02-d03) for macOS runtime and Linux compiler and artifact checks.
 
-This document covers matrix rows C01-C06, C53-C57, E01, E03-E04, E09, F25, D01-D11, G01-G02, G06-G11, G12-G16, X06, suites T01, T05-T12, T31 and T48, and the audit findings A6, A7 and A11 of the [parity matrix](../../impl-plans/active/odin-migration-parity.md). The behaviour is that of Go `main` at `0e4fdef`, version 0.1.11. Go files named below are read with `git show main:PATH`.
+This document covers matrix rows C01-C06, C53-C57, E01, E03-E04, E09, F25, D01-D11, G01-G02, G06-G11, G12-G16, X06, suites T01, T05-T12, T31 and T48, and the audit findings A6, A7, A11 and A13 of the [parity matrix](../../impl-plans/completed/odin-migration-parity.md). The behaviour is that of Go `main` at `0e4fdef`, version 0.1.11. Go files named below are read with `git show main:PATH`.
 
 Commands are slap structs. slap parses one command level and has its own error texts, so a kinko-side compatibility layer sits in front of it:
 
@@ -19,6 +19,8 @@ The layer decides what the arguments mean and produces every user-visible parse 
 Iteration 2 delivered all parts: the provider `iroh` and the group `peer` (`registration`, package `peer-cli`) and the helper program `kinko-iroh` (`delivery`, packages `iroh-helper`, `helper-delivery` and `release-evidence`).
 
 Iteration 3 changes no command, message, file format or archive. It adds a [check of status statements](#status-statements-a11) (D10), a [repeatable rehearsal](#rehearsal-of-the-hosted-run-d06) of the hosted test run (D06) and an [evidence checklist](#evidence-checklist). `src/main.odin` (G01) and `src/cli` (G14) stay as they are. T11, T12 and T41 are their regression tests, and one test of T12's file is [split](#split-of-a-wiring-test).
+
+Iteration 4 works on A13 (D08, D09). The release build gives source and toolchain paths [stable names](#reproducible-archives-a13), so that equal sources give equal archives in every checkout. No command, message, member name or interface of kinko changes. G01, G02 and T01 keep their Odin counterparts, and `KINKO_VERSION` is passed as before.
 
 Behaviour is byte compatible, including help and completion output. The extensions are the choice of a [sync provider](#sync-providers), the group [`peer`](#peer) and three flags of `sync push` and `sync pull`. Deviations are listed in [Decisions and deviations](#decisions-and-deviations).
 
@@ -781,7 +783,7 @@ For kinko itself:
 - The tests of the scripts package `tests/errno_vectors` with `--package`. They add `--helper-dir DIR` and take `DIR/OS_ARCH/kinko-iroh`, a small program built for the test. `--helper-dir` without `--package` is an error, so a real release cannot contain a stale helper. `--package` without `--helper-dir` builds the real helper; `PACKAGE` may be an absolute path outside the checkout.
 - Check per archive, `check_release` and `check_homebrew`: exact member names and modes, checksums, both programs with the rules above, equal licence files in all archives, and for the native target `version` and the `hello` frame.
 - The native `version` check runs last for its archive. It starts the unpacked program in the temporary inspection directory TMP as `PROGRAM --kinko-dir TMP/data --config TMP/bootstrap.toml version`, with `KINKO_DATA_DIR` and `KINKO_CONFIG` set to the same two paths and `HOME` unchanged. stdout must be the version and one LF, and the exit status 0. Both functions use one helper procedure for this. The option `--native-output` and the separate version steps in the archive job of `verify.yml` then have no use and go. `tests/errno_vectors`, which the packaging tests put in the place of kinko, accepts these two options before `version`.
-- `python -B tests/release_scripts.py --compare RELEASE_DIR HOMEBREW_DIR` compares both programs of each target between the two directories byte for byte. The directories come from separate runs, so this shows independent builds. Such a run takes several minutes and belongs to the local delivery check. Both runs need the same sources: `helper-delivery` uses a [frozen copy](design-odin-migration.md#work-packages-of-iteration-2), because other packages edit `src` at that time, and `release-evidence` the final tree.
+- `python -B tests/release_scripts.py --compare RELEASE_DIR HOMEBREW_DIR` compares both programs of each target between the two directories byte for byte. The directories come from separate runs, so this shows independent builds. Such a run takes several minutes and belongs to the local delivery check. Both runs need the same sources. Since iteration 4 a second source is a [complete second root](#two-source-roots), not a copy of `src` given with `--package`.
 
 The formula installs all of it:
 
@@ -798,6 +800,65 @@ Its `test` block also asserts that `libexec/"kinko-iroh"` is executable. `libexe
 **Offline proof.** After `mise run helper:prepare` and a filled zig cache, one run of each script on macOS inside `/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)'` must succeed. In the same sandbox `curl https://crates.io` must fail, or the proof is void.
 
 **Packaged transfer (D11).** Unpack the Darwin arm64 archive of each kind into a new directory below `TMPDIR` and run `tests/iroh_loopback.py --install DIR`. The script [copies DIR](design-odin-sync-iroh.md#two-vaults) below `oracle.output_root()` as it is and uses `bin/kinko` or the one file `kinko_*` in it. This shows both layouts with the real programs, on loopback only.
+
+#### Reproducible archives (A13)
+
+The audit found 184 to 186 absolute source paths in kinko, and other bytes in all six archives when the same sources lay in another directory (I206). The helper has none, because its build [maps its paths](#build-script). Only two files change: `scripts/build-target.sh` and `tests/release_scripts.py`.
+
+**Mapping.** Odin orders symbols by source paths before it applies the maps. For a package inside the checkout, `build_target` stages the source under `kinko` in its scratch directory and links the Odin root beside it as `odin`. This fixes their relative order across builds. It compiles from the staged source root with the linked root as `ODIN_ROOT`, using these common flags on Darwin and Linux:
+
+```bash
+flags+=("-path-prefix-map:$source_root=/kinko" "-path-prefix-map:$toolchain=/odin")
+```
+
+- The checkout, Odin root and output directory must be free of `=` because the compiler splits each map at its first `=`, and the output directory contains the scratch paths. The builder rejects these paths before compilation or creation of OUT.
+- The toolchain map stays last. The last matching map wins.
+- The compiler uses the spelling supplied by `ODIN_ROOT`. The builder takes the original path from `odin root`, including any symlink spelling, and points the staged link at it. It resolves an in-checkout package before passing its relative path to the compiler.
+- A `PACKAGE` outside the checkout is not mapped, and the check below refuses its paths. A release always builds `src`.
+- Runtime messages keep file, line and column, for example `/kinko/src/main.odin(7:16)`. Do not use `-source-code-locations`, which would shorten or remove them. Compiler errors keep the real path.
+- `-vet`, optimization, linker flags, minimum macOS version, stripping, notices and `pack-archive.py` stay as they are.
+
+**Private paths.** `inspect_archive` checks the bytes of both programs directly after `archive_payload`, before it writes or starts one. A new procedure `check_private_paths(name, data, paths)`, with NAME the program's name in the archive, raises `AssertionError` with `NAME contains the private path PATH` for
+
+1. any match of this expression, which also finds paths of other machines and of the other source root:
+
+   ```python
+   PRIVATE_PATH = re.compile(rb"/(?:(?:Users|home|Volumes)/[^/\0]|root/|tmp/|var/(?:folders|tmp)/|private/(?:tmp|var)/)")
+   ```
+
+2. any of these paths, absolute and resolved: home, checkout, `.raven`, output root (`BUILD_HELPER._root()`), directory of the archive, `tempfile.gettempdir()` and `odin root`. Skip a path with only one component, such as `/tmp` or `/root`: kinko contains such names itself, and the expression covers what lies below them.
+
+`/kinko/`, `/odin/`, `/cargo/`, `/kinko-iroh/`, `/build/` and `/rustc/` are the public names. For kinko, `inspect_archive` itself also requires `/kinko/` and `/odin/`, so that a build without source locations fails with `NAME lacks the source prefix PREFIX`. The checks of `build-helper.py` stay.
+
+**Comparison of two roots.** `python -B tests/release_scripts.py --compare-roots FIRST SECOND` calls `compare_roots(first, second, version)`. Each directory holds `release` and `homebrew` as the scripts left them. It compares byte for byte the six pairs of archives, `release/SHA256SUMS`, the three `.sha256` files and `homebrew/Formula/kinko.rb`. It reads the files themselves and never trusts a checksum. The two files of a pair must not be the same file (`samefile`). A difference raises `AssertionError` with `NAME differs between the source roots` and, for an archive, the names of its different members or `container only`. It reads these members with `tarfile.open(path, "r:gz")` and not with `archive_members`, which accepts only the gzip header of `pack-archive.py` and would hide the message. Bytes, mode and presence of a member count as different. `--compare` keeps its meaning: two layouts of one root.
+
+##### Two source roots
+
+| Input | First | Second |
+|---|---|---|
+| Sources | The checkout | A new directory outside the checkout and `.raven`, with a path of another length. It gets every file of `git ls-files --cached --others --exclude-standard` of the checkout and of `vendor/raven`, with its mode |
+| Raven output | As configured | `RAVEN_BUILD_ROOT` set to another new directory for every command, prepared with `vendor/raven/cli/build_paths.py --project SECOND` |
+| Crate cache | `.raven/cargo/home` | A copy of it at the same place below its own `.raven` |
+| Tools | `mise exec --` in the checkout, with the pinned Rust toolchain in `PATH` | The same call from the checkout with the scripts of the second root, `mise exec -- bash SECOND/scripts/build-release.sh`. This needs no `mise trust` |
+| `RELEASE_DIR` | New, `EVIDENCE/first/release` and `EVIDENCE/first/homebrew` | New, `EVIDENCE/second/release` and `EVIDENCE/second/homebrew` |
+
+1. Record a digest over names, modes and bytes of the build inputs in both roots: the listed files that are `VERSION`, `README.md` or `mise.toml` or lie below `src`, `slap`, `helper`, `scripts` or `vendor/raven`. Both are equal, before and after the builds. Other files, such as tests and plans, may change meanwhile.
+2. In each root run both build scripts for all three targets and render the formula. These are four independent builds, at most two at a time. A copied archive or program is no evidence.
+3. In each root run its own `--check-release` and `--check-homebrew`, `ruby -c` on the formula and `--compare`. On Darwin arm64 this starts both programs.
+4. Run `--compare-roots` once, and delete the second root and its Raven output.
+
+The evidence names version, tool versions, source digest, the SHA-256 of the six archives, exit codes and logs, with paths relative to the repository. The work package does this for Darwin arm64 only. `--check-release`, `--check-homebrew` and `--compare-roots` need all three targets, so it calls `inspect_archive` on its four archives and `cmp` on the two pairs. The Linux builds belong to the one delivery check of integration.
+
+##### Tests in `tests/release_scripts.py`
+
+| Test | Content |
+|---|---|
+| `test_release_build_ignores_the_source_root` | Copies `src`, `slap`, `tests/errno_vectors`, `VERSION` and `scripts/build-target.sh` into two roots, one with a space and a longer name, and builds the fixture natively in both. The bytes are equal, contain `/kinko/` and `/odin/`, and pass `check_private_paths`. Removing either flag must make it fail |
+| `test_release_build_refuses_an_equals_sign` | A checkout, Odin root or output directory with `=` exits 1 and identifies the path restriction before creating the output file |
+| `test_archives_reject_private_paths` | For each program of both layouts, append home, checkout, toolchain, temporary, output and Raven path and `/home/user/x`, each with a file name, to the good program and pack it. `inspect_archive` names the program each time, because the check runs before the program is unpacked. The accepted names are tested with `check_private_paths` alone, on the good bytes plus each public name with a file name and the bare names `/tmp`, `/home` and `/root`: appended bytes break the signature of a Darwin program, so `inspect_archive` would refuse it later for another reason. A kinko without `/kinko/` or `/odin/` fails |
+| `test_compare_roots_rejects_changed_archives` | Small files in place of programs, as in the test of `--compare`. Equal directories pass. For each layout change one program, pack again and write `SHA256SUMS` or the sidecar anew: the checksum is right and the comparison still fails. The same with equal members and another gzip level, with a changed formula, and with a link to the first archive |
+
+The present case `local path` of `test_release_builder_and_manifest` would now stop at the new check. It calls `BUILD_HELPER.check_release` directly instead, so the older check keeps its test.
 
 Zig 0.17.0 is pinned in `mise.toml`. Publishing stays a manual step of the release-workflow skill.
 
@@ -942,7 +1003,7 @@ An archive check says nothing about running the program. Reports, `notes.md` and
 | linux amd64 | Strict vet passed. Both executables passed ELF architecture, static musl linkage and archive checksum checks and matched across layouts. | Excluded by the 2026-12-29 decision |
 | linux arm64 | Strict vet passed. Both executables passed ELF architecture, static musl linkage and archive checksum checks and matched across layouts. | Excluded by the 2026-12-29 decision |
 
-The [parity matrix](../../impl-plans/active/odin-migration-parity.md#evidence-register) records the final three-target compiler checks (I164), native suite (I166) and archive and packaged execution checks (I169). The isolated home, environment filter and file modes of the [bws adapter](design-odin-bws.md) (E09, F25 and X06) are exercised on macOS.
+The [parity matrix](../../impl-plans/completed/odin-migration-parity.md#evidence-register) records the final three-target compiler checks (I164), native suite (I166) and archive and packaged execution checks (I169). The isolated home, environment filter and file modes of the [bws adapter](design-odin-bws.md) (E09, F25 and X06) are exercised on macOS.
 
 ### Evidence checklist
 
@@ -1265,7 +1326,28 @@ The binaries alternate. The report has median, 95th percentile, minimum, peak me
 
 The cases of this area are `version` and `get --help`, 60 runs after 5 discarded ones. Goal: the median of each command is not above Go's. Run them before and after `registration`; the extra commands must not change that. The helper has its own cases in sync-iroh. The delivery check reports the sizes of both programs and of each archive. There is no size limit; the trial gave 3.6 to 5.2 MB for the helper and about 2 to 2.5 MB more per archive.
 
+Iteration 4 adds one item. The rows above keep their evidence.
+
+| Item | Evidence required | By |
+|---|---|---|
+| Reproducible archives (A13, D08, D09) | [Two source roots](#two-source-roots): six equal pairs of archives, equal manifests, sidecars and formulas, and all checks in each root | Work package for Darwin arm64, integration for all three targets |
+
+D06 needs the user's push and nothing new here. The hosted archive jobs run `--check-release` and `--check-homebrew`, so they get the check for private paths without a change of the workflow.
+
 ### Confirmed by probes
+
+Of iteration 4, on 2026-12-30 at a load of 3 to 12, with the sources of `44f2ab2`. All copies and programs were deleted.
+
+| Question | Result |
+|---|---|
+| Does the map make kinko independent of its directory? | Yes. `src` for Darwin arm64 from two roots, one with a space in its path: equal bytes. 185 places name `/kinko/`, 97 `/odin/`, none a private path |
+| Does the whole release procedure work in a second root? | Yes. `build-release.sh darwin_arm64` with a draft of the flags in two complete copies, each with its own Raven output, crate cache and helper build: equal archives and equal `SHA256SUMS`, 104 s each side by side. The unchanged `inspect_archive` passed for both, including `version` and `hello` |
+| Linux | `tests/errno_vectors` for amd64 and arm64 from two roots: equal static programs without private paths. `src` for Linux was not built with the map |
+| Another toolchain directory | A copy of the toolchain in a directory with a space gave the same fixture. Without the flags the bytes differ |
+| Rules of the map | It compares whole directory names, and the last match wins. A root reached by a link keeps the link's spelling, so a map of the physical path misses it. After changing into a linked directory a relative package has the physical path. With `=` in the old path the map is ignored without a message |
+| Diagnostics | A failed bounds check prints `/kinko/p/main.odin(7:16) Bounds check failed: ...`. Compiler errors print the real path |
+| Draft of the check | No finding in both real Darwin programs. Each of nine planted paths was found in each program. kinko contains `/tmp`, `/home`, `/root`, `/var` and `/opt` as bare names. The earlier Linux programs contain nothing else that the expression would refuse wrongly |
+| Cost of the native test | 1.4 s for one build of the fixture |
 
 Of iteration 3, on 2026-12-30 at a load of 37 to 52, on `ae1971b` with changes in documents only. Drafts and private copies were deleted. The rehearsal logs are in `.raven/tmp/design-cli-delivery.Sen32G`.
 
@@ -1359,6 +1441,7 @@ Not probed: `BASH_COMP_DEBUG_FILE` and execution on Linux.
 | Licence files are generated, not checked in | They follow `Cargo.lock`. A copy in the repository would have about 2 MB and could be outdated |
 | Completing `__complete` itself | `kinko __complete __complete -` lists the flags in another order than Go. Nobody types it, and it needs an extra node |
 | `test-coverage`, `tidy`, `fmt` | Removed, see tasks |
+| Source paths in release programs | `/kinko` and `/odin` instead of Go's module paths. A failed assertion still names file and line |
 | Homebrew output | `.raven/homebrew` instead of `dist/homebrew`, for build and render, because `dist/` stays untouched |
 | Working directory | Go's `$PWD` rule is kept, because path scopes depend on it |
 
@@ -1555,7 +1638,7 @@ Verification has corrected its own passage: the Linux job runs only `mise run ve
 
 | Place | New text |
 |---|---|
-| `design-odin-migration.md:7`, end of the sentence on iteration 2 | "... removes the code for Windows and closes A1, A2, A5, A6 and A7 of the first audit. Iteration 3 works on A3, the timing part of A4 and A8 to A11. The [plan](../../impl-plans/active/odin-migration.md#iteration-3-acceptance-checks) has their state." |
+| `design-odin-migration.md:7`, end of the sentence on iteration 2 | "... removes the code for Windows and closes A1, A2, A5, A6 and A7 of the first audit. Iteration 3 works on A3, the timing part of A4 and A8 to A11. The [plan](../../impl-plans/completed/odin-migration.md#iteration-3-acceptance-checks) has their state." |
 | `design-odin-session-admin.md:765`, last sentence. Not in the audit's list | "The project does not run it: by the 2026-12-29 decision D03 covers compiler and artifact checks only." |
 | `design-odin-session-admin.md:854`, end | "... passed compiler checks for its targets and is not run by the project (D03)." |
 | `design-odin-session-admin.md:855`, second sentence | "The four-role scenarios in `tests/scenarios/admin` check live keychain operations and session reuse between Go and Odin on Darwin arm64 (I166)." |
@@ -1579,6 +1662,7 @@ When the contract or a later audit closes a finding, it changes the plan or the 
 | All | `tests/documentation.py`: a wrong status statement in a design fails lint. `tests/vectors/ci-omissions.json`: add or change an entry together with a live comparison |
 | verification | The [split test](#split-of-a-wiring-test). The inventory does not depend on the number of lines, shards or covered runs |
 | sync-iroh | The old archive as OLD, see [Evidence checklist](#evidence-checklist). The final Darwin arm64 archive as NEW |
+| Integration, audit | `--compare-roots FIRST SECOND` and the procedure for [two source roots](#two-source-roots). The builder, helper and archive interfaces keep their arguments and results |
 | Audit | [Evidence checklist](#evidence-checklist), [Evidence per platform](#evidence-per-platform-d02-d03), `--compare` and the statements that [documentation](#documentation-d10) must contain |
 
 ### Needs
@@ -1614,6 +1698,8 @@ Iteration 3 needs one package, `delivery-evidence`, on the first level. It write
 3. An evidence row for the [rehearsal of today](#confirmed-by-probes), marked as partial: I180.
 4. D10 belongs to this package. For D06 it delivers the tools. `final-evidence` runs the full rehearsal, the archives and the checklist on the final tree, and D06 stays partial until the hosted run.
 
+The iteration 4 package `reproducible-archives` writes `scripts/build-target.sh` and `tests/release_scripts.py`. Its review covered ShellCheck, the archive script tests and the Darwin arm64 part of [two source roots](#two-source-roots). The [integration run](../../impl-plans/completed/odin-migration-parity.md#evidence-register) verified D08 and D09 on all three targets (I212). Repeat the comparison if the build inputs change.
+
 ## Usage Examples
 
 ```bash
@@ -1631,6 +1717,7 @@ mise exec -- scripts/build-release.sh
 mise run build:homebrew -- darwin-arm64 linux-arm64 linux-x64
 mise run homebrew:formula -- "$(cat VERSION)"
 mise exec -- python -B tests/release_scripts.py --compare .raven/release .raven/homebrew
+mise exec -- python -B tests/release_scripts.py --compare-roots "$evidence/first" "$evidence/second"
 ```
 
 ## References
@@ -1638,6 +1725,6 @@ mise exec -- python -B tests/release_scripts.py --compare .raven/release .raven/
 See `design-docs/references/README.md` for external references.
 
 - [Workflow constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md)
-- [Migration plan](../../impl-plans/active/odin-migration.md)
+- [Migration plan](../../impl-plans/completed/odin-migration.md)
 - [CLI specification](command.md)
 - [Transfer between devices](design-odin-sync-iroh.md), [execution](design-odin-sync-run.md), [platform cleanup](design-odin-platform-cleanup.md), [check runner](design-odin-verification.md)

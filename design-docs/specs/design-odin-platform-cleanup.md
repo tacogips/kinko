@@ -4,7 +4,7 @@ Removal of the Windows-only application code, and the storage, process, stream, 
 
 ## Overview
 
-The platform decision of 2026-12-29 limits kinko to `darwin_arm64`, `linux_amd64` and `linux_arm64`. The earlier [Windows decision](../user-qa/pending-windows-arm64.md) still applies. D04 and G33 are closed by that decision and are not reopened here. This document covers audit item A2 and the rows E02, E03, F02, F11, F12, F13, X02, X03, X04, X13, X15, X22, G34 and G43 of the [parity matrix](../../impl-plans/active/odin-migration-parity.md).
+The platform decision of 2026-12-29 limits kinko to `darwin_arm64`, `linux_amd64` and `linux_arm64`. The earlier [Windows decision](../user-qa/pending-windows-arm64.md) still applies. D04 and G33 are closed by that decision and are not reopened here. This document covers audit item A2 and the rows E02, E03, F02, F11, F12, F13, X02, X03, X04, X13, X15, X22, G34 and G43 of the [parity matrix](../../impl-plans/completed/odin-migration-parity.md).
 
 Shared names follow the [migration contract](design-odin-migration.md). It wins where this document differs. The contract changes that the removal needs are listed under [Corrections to other documents](#corrections-to-other-documents).
 
@@ -502,6 +502,6 @@ mise exec -- python -B tests/repository_policy.py
 ## References
 
 - [Reference index](../references/README.md)
-- [Migration plan](../../impl-plans/active/odin-migration.md), item A2
-- [Parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Migration plan](../../impl-plans/completed/odin-migration.md), item A2
+- [Parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - Go source on `main`: `internal/kinko/{app,bootstrap,io,password_change,password_change_fd_unix,path_prune_missing,session,vault,runtime_display,runtime_io_commands}.go`

@@ -37,12 +37,13 @@ Large features are split into multiple related plans with cross-references.
 
 ## Active Plans
 
+None.
+
+## Completed Plans
 
 | Plan | Status | Design Reference | Last Updated |
 |------|--------|------------------|--------------|
-| [Go to Odin migration](active/odin-migration.md) · [Parity matrix](active/odin-migration-parity.md) | [Final integration recorded](active/odin-migration.md#2026-12-30--iteration-3-final-integration) · [40 packages accepted](active/odin-migration-packages.json) · audit and hosted CI pending | [Migration contract](../design-docs/specs/design-odin-migration.md) · [Iteration 3 acceptance checks](active/odin-migration.md#iteration-3-acceptance-checks) | 2026-12-30 |
-
-## Completed Plans
+| [Go to Odin migration](completed/odin-migration.md) · [Parity matrix](completed/odin-migration-parity.md) | [All 42 packages accepted](completed/odin-migration-packages.json) · audit complete · hosted CI awaits the user's push | [Migration contract](../design-docs/specs/design-odin-migration.md) · [A12–A15 acceptance checks](completed/odin-migration.md#iteration-4-acceptance-checks) | 2026-12-30 |
 
 - [Security review remediation](completed/security-review-2026-11.md): Completed 2026-11-14.
 

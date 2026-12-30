@@ -4,7 +4,7 @@ One package layout, one owner per type and exact signatures for everything that 
 
 ## Overview
 
-The port replaces Go `main@0e4fdef`, version 0.1.11. The 2026-12-29 platform decision keeps macOS arm64 and Linux amd64 and arm64, with native verification on macOS arm64. The [2026-12-28 Windows decision](../user-qa/pending-windows-arm64.md) still applies. Iteration 1 delivered the port. Iteration 2 adds the sync provider `iroh`, removes the code for Windows and closes A1, A2, A5, A6 and A7 of the first audit. Iteration 3 works on A3, the timing part of A4 and A8 to A11. The [plan](../../impl-plans/active/odin-migration.md#iteration-3-acceptance-checks) has their state. Eleven area designs describe behaviour, formats, tests, models and proofs:
+The port replaces Go `main@0e4fdef`, version 0.1.11. The 2026-12-29 platform decision keeps macOS arm64 and Linux amd64 and arm64, with native verification on macOS arm64. The [2026-12-28 Windows decision](../user-qa/pending-windows-arm64.md) still applies. Iteration 1 delivered the port. Iteration 2 adds the sync provider `iroh`, removes the code for Windows and closes A1, A2, A5, A6 and A7 of the first audit. Iteration 3 worked on A3, the timing part of A4 and A8 to A11. Iteration 4 is a small closing round for A12 to A15 and changes no Odin code, model or proof. The [plan](../../impl-plans/completed/odin-migration.md#iteration-4-acceptance-checks) has their state. Eleven area designs describe behaviour, formats, tests, models and proofs:
 
 | Area | Design |
 |---|---|
@@ -22,11 +22,11 @@ The port replaces Go `main@0e4fdef`, version 0.1.11. The 2026-12-29 platform dec
 
 This document decides where areas meet: names, owners, signatures, errors, memory and test layout. **If an area design disagrees with it on one of these, this document wins.** On everything else the area design is the source. A signature in a code block is exact; a line with several names declares each of them with this signature. Types that only one package uses are not repeated here.
 
-The packages for parallel work are in [`odin-migration-packages.json`](../../impl-plans/active/odin-migration-packages.json) and the [plan](../../impl-plans/active/odin-migration.md#implementation-packages). An implementer who needs another shared signature reports it as an integration request and does not change a file of another package.
+The packages for parallel work are in [`odin-migration-packages.json`](../../impl-plans/completed/odin-migration-packages.json) and the [plan](../../impl-plans/completed/odin-migration.md#implementation-packages). An implementer who needs another shared signature reports it as an integration request and does not change a file of another package.
 
 There are two providers. `bws` is a store. `iroh` hands one batch to another device and lacks a realm, record IDs, state, `Reread`, `Write` and `Delete`. The engine knows both only through `src/provider`.
 
-The sections up to [Shared files](#shared-files) describe the finished tree, with the additions of iteration 3. [Work packages of iteration 3](#work-packages-of-iteration-3) says who writes them. [Iteration 2](#work-packages-of-iteration-2) is delivered and its rules stay as the record.
+The sections up to [Shared files](#shared-files) describe the finished tree, with the additions of iterations 3 and 4. [Work packages of iteration 4](#work-packages-of-iteration-4) says who writes now and which checks run. [Iteration 2](#work-packages-of-iteration-2) and [iteration 3](#work-packages-of-iteration-3) are delivered, and their rules stay as the record.
 
 ## Technical Details
 
@@ -747,7 +747,8 @@ given: bit_set[Given; u8]
 | `tests/iroh_loopback.py` | Two vaults with the real kinko and the real helper, on loopback (peer-cli). `--memory` compares two release archives (peer-memory) |
 | `tests/fixture/counted_kinko` | Program `counted_kinko`: `src/main.odin` with an observer that counts config publications (sync-evidence-3) |
 | `tests/test_bench.py`, `tests/test_iroh_memory.py` | Self-tests of the benchmark driver (archive-timing) and of the memory verdict (peer-memory), without kinko |
-| `tests/documentation.py`, `tests/policy_cases/status` | Status statements of the documents against plan, matrix and CI (delivery-evidence) |
+| `tests/documentation.py`, `tests/policy_cases/status` | Status statements of the documents against plan, matrix and CI (delivery-evidence). Place of the migration records and the links to them (record-closure) |
+| `tests/release_scripts.py` | Tests of the release scripts, checks of finished archives, comparison of layouts (delivery) and of source roots (reproducible-archives) |
 | `tests/rehearse_ci.py`, `tests/vectors/ci-omissions.json` | Rehearsal of the hosted run and the comparisons it leaves out, by name and count (delivery-evidence) |
 | `tests/checks/<work-package>.json` | What to check, see below. A work package that only extends an earlier area adds to the file of that area |
 
@@ -782,7 +783,7 @@ fake_store :: proc(f: ^Fake_Store) -> session.Store
 
 ### Checks
 
-`mise.toml` has one writer, in iteration 2 `iroh-helper`. Iteration 3 does not change it. Its tasks call one runner, so a work package adds checks without touching a shared file:
+`mise.toml` has one writer, in iteration 2 `iroh-helper`. Later iterations do not change it. Its tasks call one runner, so a work package adds checks without touching a shared file:
 
 ```sh
 python -B scripts/package_checks.py run vault            # all checks of one work package
@@ -908,6 +909,21 @@ Iteration 2 adds these rules, all written by `platform-cleanup`:
 
 `tests/policy_cases` has a bad and a good file for each rule. For the neutrality of the engine it has a bad file for each term, one for a mixed-case term, and good files with the reserved key and with `project`.
 
+Iteration 4 adds two interfaces of the test scripts that later steps use:
+
+```python
+# tests/documentation.py, called by tests/repository_policy.py
+def record_directory(root) -> Path: ...  # impl-plans/active or impl-plans/completed, relative to root; else ValueError
+def link_findings(root, records): ...    # yields "path:line: problem"
+
+# tests/release_scripts.py
+def check_private_paths(name, data, paths): ...    # AssertionError
+def compare_roots(first, second, version): ...     # --compare-roots FIRST SECOND
+```
+
+- Plan, matrix and manifest are one set. All three lie in `active` or all three in `completed`. `check_uses` in `scripts/package_checks.py` finds the manifest in both and does not change. See [migration records](design-odin-verification.md#migration-records-a12).
+- Release programs name their sources `/kinko/` and `/odin/`, and the helper `/kinko-iroh/`, `/cargo/` and `/build/`. No other absolute source or build path may be in them. See [reproducible archives](design-odin-cli-delivery.md#reproducible-archives-a13).
+
 #### Replay entries
 
 1. Build the adapter.
@@ -991,7 +1007,16 @@ def recover(path: Path) -> None: ...  # repeats the keychain cleanup of a crashe
 
 ### Shared files
 
-One writer per file at a time. Everybody else reports an `integration_request`. Iteration 3:
+One writer per file at a time. Everybody else reports an `integration_request`. Iteration 4:
+
+| File | Writer |
+|---|---|
+| `tests/documentation.py`, `design-docs/user-qa/pending-optimized-live-gate.md`, the three test files of A15 | record-closure |
+| `scripts/build-target.sh`, `tests/release_scripts.py` | reproducible-archives |
+| Matrix, plan, manifest, `impl-plans/README.md`, this document, area designs | contract, integrate and audit steps |
+| Everything else | nobody. A needed change is an integration request |
+
+Iteration 3, as the record:
 
 | File | Writer |
 |---|---|
@@ -1016,7 +1041,7 @@ A new command or provider touches the command line in one work package only. The
 
 Delivered and reviewed. The table and the rules are the record of that iteration. The writers named here have no current rights.
 
-The [manifest](../../impl-plans/active/odin-migration-packages.json) has briefs, paths and checks.
+The [manifest](../../impl-plans/completed/odin-migration-packages.json) has briefs, paths and checks.
 
 | Level | Work package | Waits for | Delivers |
 |---|---|---|---|
@@ -1055,6 +1080,8 @@ The [manifest](../../impl-plans/active/odin-migration-packages.json) has briefs,
 - **Budget.** With six workers the full suite may take 900 seconds. A package reports the run time and resources of its new checks. `integrate` measures the final tree with one and with six workers and compares both reports, see the [acceptance measurement](design-odin-verification.md#acceptance-measurement).
 
 ### Work packages of iteration 3
+
+Delivered and reviewed. The [rules of iteration 4](#work-packages-of-iteration-4) replace its rules for checks and measurements.
 
 | Level | Work package | Waits for | Delivers |
 |---|---|---|---|
@@ -1096,6 +1123,38 @@ The [manifest](../../impl-plans/active/odin-migration-packages.json) has briefs,
 | D06 | delivery-evidence, final-evidence | The user's push | The local rehearsal is a part. The row waits for the first hosted run |
 
 A limit that is missed leaves the row as it is. Nobody changes a limit, drops a sample or removes a check to pass.
+
+### Work packages of iteration 4
+
+| Level | Work package | Waits for | Delivers | Rows and findings |
+|---|---|---|---|---|
+| 1 | `record-closure` | – | Policy for the records in `active` or `completed`, check of the links to them, timing note, three blank lines | D10, A12, A14, A15 |
+| 1 | `reproducible-archives` | – | Stable source names in release programs, check for private paths, comparison of two source roots | D08, D09, A13 |
+
+Both start at once, share no file and need nothing from each other. A package uses its own `TMPDIR` and `ODIN_BUILD_ROOT` as in [iteration 2](#work-packages-of-iteration-2). It prepares shared scripts in a private copy and puts them in place at once.
+
+**Checks.** The [closing-round rule](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md#round-4-is-a-small-closing-round) decides:
+
+- A package runs only the checks of the files that it changed. No package runs a whole suite, a benchmark, the rehearsal or a Linux release build.
+- Nobody repeats the optimized gate, the one-worker run, a benchmark, the packaged transfer, the rehearsal or a comparison with the oracle outside the suite. The change of A13 reaches only the path texts in release programs, and that of A12 only a policy script. If integration has to change something else, it repeats what that change can touch.
+
+**Integration** works alone, in this order:
+
+1. Integration requests, then the checks of the changed files and `git diff --check ae1971b`.
+2. The [two source roots](design-odin-cli-delivery.md#two-source-roots) for all three targets and both layouts. The build inputs do not change afterwards.
+3. Results of steps 1 and 2 in matrix, plan and manifest.
+4. [The move](design-odin-verification.md#the-move) to `completed`, the policy, then the complete suite once with `KINKO_CHECK_JOBS=6 KINKO_CHECK_HEAVY_LIMIT=2 mise run -j 1 test`, then the move back to `active`. The suite runs in the checkout, because a second one would need its own tools, caches and trust for mise. The workflow reads the manifest in `active` once more after this step.
+5. The result of the suite in the records, then only `tests/repository_policy.py` and `git diff --check`.
+
+If its review sends integration back, the suite is repeated only when a file other than the records or a design changed. **Audit** moves the records for good, updates the index, runs the policy and commits.
+
+**What decides each open row:**
+
+| Row | Code | Decided by | Condition |
+|---|---|---|---|
+| D08, D09 | reproducible-archives | Integration | Six equal pairs of archives from two source roots, equal manifests, sidecars and formulas, all archive checks in both roots |
+| D10 | record-closure | Integration | Policy and complete suite pass with the records in `completed`, and the timing note has the measured times |
+| D06 | – | The user's push | The first hosted run. No package works on it, and it does not block closing |
 
 ### Decisions
 
@@ -1145,6 +1204,9 @@ A limit that is missed leaves the row as it is. Nobody changes a limit, drops a 
 | 42 | The live gate keeps testing a `-o:none` build | Project rule. The [question to the user](../user-qa/pending-optimized-live-gate.md) is open and nothing waits for it |
 | 43 | Exactly two tests of `tests/test_oracle.py` need the live oracle | `delivery-evidence` checks their names in the rehearsal while `check-runner-3` adds tests to the same file |
 | 44 | A script builds its mutant into a temporary directory below `oracle.output_root()` | `tests/oracle.py` refuses programs in a private tree, and a fixed path in the shared build root could be replaced by a second group. Tried with two builds at once |
+| 45 | Two packages for A12 to A15, and no closing package | The findings touch two separate groups of files. The final evidence needs the combined tree and is a few commands of integration |
+| 46 | The suite with the completed layout runs in the checkout, and integration moves the records back | Dispatch reads `active` after integration. A staged copy would test the same files with other caches and tools |
+| 47 | The digest of the two source roots covers the build inputs only | `record-closure` edits tests and a document while the archives are built |
 
 Deviations from Go are listed once, in the area designs, and have rows X01 to X09 in the matrix. Rows X10 to X25 cover what Go does not have, such as the provider boundary, the one-shot transfers, the check tools and the measurements. Linux compilation and native execution are recorded separately. The release and verification gates follow the supported platform set.
 
@@ -1163,5 +1225,5 @@ python -B tests/differential.py --scenarios tests/scenarios/archive --reference-
 See `design-docs/references/README.md` for external references.
 
 - [Workflow constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md)
-- [Parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - [Architecture](architecture.md) and [command interface](command.md)

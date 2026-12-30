@@ -15,8 +15,10 @@ class Facts(NamedTuple):
     evidence: frozenset = frozenset()
 
 
-PLAN = Path("impl-plans/active/odin-migration.md")
-MATRIX = PLAN.with_name("odin-migration-parity.md")
+RECORDS = ("odin-migration.md", "odin-migration-parity.md", "odin-migration-packages.json")
+ACTIVE = Path("impl-plans/active")
+COMPLETED = Path("impl-plans/completed")
+PLAN_INDEX = Path("impl-plans/README.md")
 WORKFLOW = Path(".github/workflows/verify.yml")
 CLI = Path("tests/checks/cli.json")
 GATE = "tests/parity/cli/differential_gate.py"
@@ -65,9 +67,29 @@ def plan_findings(text):
     return {name: all(states[max(states)]) for name, states in iterations.items()}
 
 
+def record_directory(root) -> Path:
+    active, completed = (
+        {name for name in RECORDS if (root / directory / name).is_file()}
+        for directory in (ACTIVE, COMPLETED)
+    )
+    duplicate = active & completed
+    if duplicate:
+        names = ", ".join(sorted(duplicate))
+        raise ValueError(f"duplicate migration records in {ACTIVE} and {COMPLETED}: {names}")
+    if active and completed:
+        left, right = ", ".join(sorted(active)), ", ".join(sorted(completed))
+        raise ValueError(f"mixed migration records: {left} in {ACTIVE}, {right} in {COMPLETED}")
+    missing = set(RECORDS) - (active | completed)
+    if missing:
+        raise ValueError(f"missing migration records: {', '.join(sorted(missing))}")
+    return ACTIVE if active else COMPLETED
+
+
 def read_facts(root):
-    plan = plan_findings((root / PLAN).read_text(encoding="utf-8"))
-    matrix = (root / MATRIX).read_text(encoding="utf-8")
+    records = root / record_directory(root)
+    plan_path, matrix_path = (records / name for name in RECORDS[:2])
+    plan = plan_findings(plan_path.read_text(encoding="utf-8"))
+    matrix = matrix_path.read_text(encoding="utf-8")
     heading = re.search(r"^## Evidence register\s*$", matrix, re.M)
     register = re.split(r"^#{1,2}\s", matrix[heading.end():], maxsplit=1, flags=re.M)[0] if heading else ""
     evidence = frozenset(re.findall(rf"^\|\s*({EVIDENCE})\s*\|", register, re.M))
@@ -117,6 +139,8 @@ CODE = r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)"
 FENCE = re.compile(r"^\s*(?:>\s*)?(?:-\s+)?(`{3,}|~{3,})(.*)$")
 BLOCK = re.compile(r"^\s*(?:#{1,6}\s|[-+*]\s|[0-9]+[.)]\s|\||>)")
 LINK = re.compile(r"\[([^\[\]]+)\]\((?:[^()]|\([^()]*\))*\)")
+LINK_TARGET = re.compile(r"\]\(([^()\s]+)")
+HEADING = re.compile(r"^#{1,6}\s+(.*)$")
 PUNCTUATION = re.compile(r"[.!?][*_~]*(?=\s|$)")
 
 
@@ -229,12 +253,60 @@ def claims(text, facts, *, omit_rule=None, omit_skip=None, remove_code=True):
                 yield line, problem
 
 
+def heading_anchors(text):
+    anchors = set()
+    for block in blocks(text):
+        for _, line in block:
+            heading = HEADING.fullmatch(line)
+            if heading:
+                label = re.sub(r"\s+#+$", "", heading[1])
+                label = LINK.sub(r"\1", label).lower()
+                base = re.sub(r"[^\w -]", "", label).replace(" ", "-")
+                anchor = base
+                number = 1
+                while anchor in anchors:
+                    anchor = f"{base}-{number}"
+                    number += 1
+                anchors.add(anchor)
+    return anchors
+
+
+def link_findings(root, records):
+    plan, matrix = (root / records / name for name in RECORDS[:2])
+    paths = {root / PLAN_INDEX, plan, matrix, *(root / "design-docs").rglob("*.md")}
+    documents = {path: path.read_text(encoding="utf-8") for path in sorted(paths)}
+    targets = {name: (root / records / name).resolve() for name in RECORDS}
+    anchors = {path.name: heading_anchors(documents[path]) for path in (plan, matrix)}
+
+    for path, text in documents.items():
+        relative = path.relative_to(root)
+        for block in blocks(text):
+            for number, line in block:
+                for match in LINK_TARGET.finditer(line):
+                    target = match[1]
+                    link_path, _, fragment = target.partition("#")
+                    name = Path(link_path).name
+                    if name not in targets:
+                        continue
+                    if (path.parent / link_path).resolve() != targets[name]:
+                        yield f"{relative}:{number}: stale migration record link {target}"
+                    elif fragment and fragment not in anchors.get(name, ()):
+                        yield f"{relative}:{number}: unknown heading in migration record link {target}"
+
+
 def findings(root):
+    try:
+        records = record_directory(root)
+    except ValueError as error:
+        yield str(error)
+        return
+
     facts = read_facts(root)
     paths = [*(root / path for path in DOCUMENTS), *(root / SPECS).glob("design-odin-*.md")]
     for path in sorted(paths):
         for line, problem in claims(path.read_text(encoding="utf-8"), facts):
             yield f"{path.relative_to(root)}:{line}: {problem}"
+    yield from link_findings(root, records)
 
 
 def self_test(directory):
@@ -311,51 +383,157 @@ def self_test(directory):
     yield from facts_self_test()
 
 
+def write_fixture(root, files):
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8")
+
+
+def fact_source_self_test(root, files, plan, matrix, scenario):
+    workflow = files[WORKFLOW]
+    (root / WORKFLOW).write_text(workflow.replace("mise run vet", "mise run test:parity"),
+                                 encoding="utf-8")
+    if list(claims("The Linux job runs `test:parity`.", read_facts(root))):
+        yield "status self-test: changing the Linux job did not change the claim"
+    (root / WORKFLOW).write_text(workflow, encoding="utf-8")
+
+    (root / scenario).write_text(files[scenario].replace('"keychain": true, ', ""), encoding="utf-8")
+    if list(claims("Keychain operations await the command scenarios.", read_facts(root))):
+        yield "status self-test: removing the keychain field did not change the claim"
+    (root / scenario).write_text(files[scenario], encoding="utf-8")
+
+    for path, invalid, message in (
+        (plan, "## Empty\n", "missing plan findings"),
+        (matrix, "## Evidence register\n| I1 | first |\n", "missing matrix rows"),
+        (matrix, files[matrix].split("## Evidence register")[0]
+         + "## Evidence register\n| P1 | plan |\n", "missing evidence register"),
+        (WORKFLOW, workflow.replace("  linux:", "  renamed:"), "missing Linux job tasks"),
+    ):
+        (root / path).write_text(invalid, encoding="utf-8")
+        try:
+            read_facts(root)
+        except ValueError as error:
+            if str(error) != message:
+                yield f"status self-test: {path} returned {error!s}, expected {message}"
+        else:
+            yield f"status self-test: accepted invalid source {path}"
+        finally:
+            (root / path).write_text(files[path], encoding="utf-8")
+
+
+def record_link_self_test(root, records, other):
+    design = SPECS / "design-odin-status.md"
+    note = Path("design-docs/user-qa/status.md")
+    plan, matrix, manifest = RECORDS
+
+    def links(directory):
+        return {
+            PLAN_INDEX: f"{directory.name}/{plan}",
+            design: f"../../{directory}/{matrix}#evidence-register",
+            note: f"../../{directory}/{manifest}",
+        }
+
+    correct = {path: f"[record]({target})\n\n" for path, target in links(records).items()}
+    write_fixture(root, correct)
+    if problems := list(findings(root)):
+        yield f"status self-test: unexpected findings in {records}: {problems}"
+
+    stale = links(other)
+    write_fixture(root, {path: f"[record]({target})\n" for path, target in stale.items()})
+    expected = [f"{path}:1: stale migration record link {target}"
+                for path, target in sorted(stale.items())]
+    if list(findings(root)) != expected:
+        yield f"status self-test: expected every stale migration record link in {records}"
+    write_fixture(root, correct)
+
+    target = links(records)[design].split("#", 1)[0]
+    for text, expected in (
+        ("Closes A2.\n", [f"{design}:3: open IDs claimed closed: A2"]),
+        (f"[record]({target}#hidden)\n",
+         [f"{design}:3: unknown heading in migration record link {target}#hidden"]),
+        (f"[record]({target}#repeat-this-now-1)\n", []),
+        (f"```md\n[record]({target}#hidden)\n```\n", []),
+    ):
+        (root / design).write_text(correct[design] + text, encoding="utf-8")
+        actual = list(findings(root))
+        if actual != expected:
+            yield f"status self-test: {records} returned {actual}, expected {expected} for {text.strip()!r}"
+    (root / design).write_text(correct[design], encoding="utf-8")
+
+
+def rejected_layout_self_test(root, files, contents):
+    plan, matrix, manifest = RECORDS
+    all_names = "odin-migration-packages.json, odin-migration-parity.md, odin-migration.md"
+    no_plan = "odin-migration-packages.json, odin-migration-parity.md"
+    duplicate = "duplicate migration records in impl-plans/active and impl-plans/completed"
+    cases = [((), (), f"missing migration records: {all_names}")]
+    for active_first in (True, False):
+        for first, second, message in (
+            ((plan,), (), f"missing migration records: {no_plan}"),
+            ((plan, matrix), (), "missing migration records: odin-migration-packages.json"),
+            ((plan,), (matrix, manifest), None),
+            ((plan, matrix), (manifest,), None),
+            (RECORDS, (plan,), f"{duplicate}: odin-migration.md"),
+            (RECORDS, RECORDS, f"{duplicate}: {all_names}"),
+        ):
+            active, completed = (first, second) if active_first else (second, first)
+            if message is None:
+                left, right = ", ".join(sorted(active)), ", ".join(sorted(completed))
+                message = f"mixed migration records: {left} in {ACTIVE}, {right} in {COMPLETED}"
+            cases.append((active, completed, message))
+
+    for number, (active, completed, message) in enumerate(cases):
+        fixture = root / str(number)
+        write_fixture(fixture, {
+            **files,
+            PLAN_INDEX: "",
+            **{ACTIVE / name: contents[name] for name in active},
+            **{COMPLETED / name: contents[name] for name in completed},
+        })
+        if list(findings(fixture)) != [message]:
+            yield f"status self-test: findings expected {message}"
+        try:
+            read_facts(fixture)
+        except ValueError as error:
+            if str(error) != message:
+                yield f"status self-test: read_facts returned {error!s}, expected {message}"
+        else:
+            yield f"status self-test: read_facts expected {message}"
+
+
 def facts_self_test():
+    plan, matrix, manifest = RECORDS
+    contents = {
+        plan: "## Iteration 3 scope\n- [x] **A1 · done**\n- [ ] **A2, open**\n",
+        matrix: "| D06 | hosted | I |\n| X23 | store | P |\n| D03 | Linux | D |\n"
+                "| X25 | timings | V |\n## Evidence register\n| P1 | plan |\n"
+                "| I1 | first |\n| I166 | latest |\n## Other\n| I999 | ignored |\n"
+                "## Repeat [this](elsewhere.md) (Now)!\n## Repeat [this](elsewhere.md) (Now)!\n"
+                "```md\n## Hidden\n```\n",
+        manifest: '{"packages": []}\n',
+    }
+    scenario = Path("tests/scenarios/admin/sessions.json")
+    files = {
+        **{path: "" for path in DOCUMENTS},
+        WORKFLOW: "jobs:\n  macos:\n    - run: mise run test\n"
+                  "  linux:\n    - run: mise run vet\n  archives:\n"
+                  "    - run: mise run helper:prepare\n",
+        CLI: json.dumps({"scripts": [{"argv": ["python", GATE]}]}),
+        scenario: json.dumps({"keychain": True, "steps": [
+            {"by": "a", "args": ["unlock"]}, {"by": "b", "args": ["get", "NAME"]},
+        ]}),
+    }
+    expected = Facts(frozenset({"A2", "D06", "X23"}), frozenset({"A1", "D03", "X25"}),
+                     frozenset({"vet"}), True, frozenset({"I1", "I166"}))
     with tempfile.TemporaryDirectory(prefix="status-") as tmp:
         root = Path(tmp)
-        case = Path("tests/scenarios/admin/sessions.json")
-        files = {
-            PLAN: "## Iteration 3 scope\n- [x] **A1 · done**\n- [ ] **A2, open**\n",
-            MATRIX: "| D06 | hosted | I |\n| X23 | store | P |\n| D03 | Linux | D |\n"
-                    "| X25 | timings | V |\n## Evidence register\n| P1 | plan |\n"
-                    "| I1 | first |\n| I166 | latest |\n## Other\n| I999 | ignored |\n",
-            WORKFLOW: "jobs:\n  macos:\n    - run: mise run test\n"
-                      "  linux:\n    - run: mise run vet\n  archives:\n"
-                      "    - run: mise run helper:prepare\n",
-            CLI: json.dumps({"scripts": [{"argv": ["python", GATE]}]}),
-            case: json.dumps({"keychain": True, "steps": [
-                {"by": "a", "args": ["unlock"]}, {"by": "b", "args": ["get", "NAME"]},
-            ]}),
-        }
-        for path, text in files.items():
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_text(text, encoding="utf-8")
-        expected = Facts(frozenset({"A2", "D06", "X23"}), frozenset({"A1", "D03", "X25"}),
-                         frozenset({"vet"}), True, frozenset({"I1", "I166"}))
-        if read_facts(root) != expected:
-            yield "status self-test: fact sources disagree with expected facts"
-
-        job_sentence = "The Linux job runs `test:parity`."
-        (root / WORKFLOW).write_text(files[WORKFLOW].replace("mise run vet", "mise run test:parity"))
-        if list(claims(job_sentence, read_facts(root))):
-            yield "status self-test: changing the Linux job did not change the claim"
-        (root / case).write_text(files[case].replace('"keychain": true, ', ""))
-        if list(claims("Keychain operations await the command scenarios.", read_facts(root))):
-            yield "status self-test: removing the keychain field did not change the claim"
-        for path, invalid in (
-            (PLAN, "## Empty\n"),
-            (MATRIX, "## Evidence register\n| I1 | first |\n"),
-            (MATRIX, files[MATRIX].split("## Evidence register")[0]
-             + "## Evidence register\n| P1 | plan |\n"),
-            (WORKFLOW, files[WORKFLOW].replace("  linux:", "  renamed:")),
-        ):
-            (root / path).write_text(invalid, encoding="utf-8")
-            try:
-                read_facts(root)
-            except ValueError:
-                pass
-            else:
-                yield f"status self-test: accepted invalid source {path}"
-            finally:
-                (root / path).write_text(files[path], encoding="utf-8")
+        for records, other in ((ACTIVE, COMPLETED), (COMPLETED, ACTIVE)):
+            fixture = root / records.name
+            sources = {**files, **{records / name: text for name, text in contents.items()}}
+            write_fixture(fixture, sources)
+            if read_facts(fixture) != expected:
+                yield f"status self-test: {records} fact sources disagree with expected facts"
+            yield from fact_source_self_test(fixture, sources, records / plan, records / matrix,
+                                             scenario)
+            yield from record_link_self_test(fixture, records, other)
+        yield from rejected_layout_self_test(root, files, contents)

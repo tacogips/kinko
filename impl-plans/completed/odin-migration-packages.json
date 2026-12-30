@@ -1589,6 +1589,53 @@
         "mise run bench -- --cases tests/bench/sync-run.json --only sync-one-shot-push-commit --samples .raven/tmp/final-evidence-commit.json --require-limits"
       ],
       "status": "accepted"
+    },
+    {
+      "id": "record-closure",
+      "title": "Migration records in their completed place, timing note and blank lines",
+      "depends_on": [],
+      "write_paths": [
+        "tests/documentation.py",
+        "design-docs/user-qa/pending-optimized-live-gate.md",
+        "tests/parity/foundation/json_outline_test.odin",
+        "tests/parity/sync-plan/state_memory_test.odin",
+        "tests/parity/sync-plan/test_memory_mutants.py"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-verification.md"
+      ],
+      "brief": "Row D10 and findings A12, A14 and A15. Implement the sections \"Migration records (A12)\", \"Timing note (A14)\" and \"Blank lines (A15)\" of the design `verification`. The Go reference is T31, `internal/kinko/repository_policy_test.go`.\n\n1. **A12.** `record_directory(root)` and `link_findings(root, records)` in `tests/documentation.py`, used by `read_facts` and `findings`. Exact messages for duplicate, mixed and missing records. `facts_self_test` covers every case of the table in \"Tests\", in both layouts, through `findings` and `read_facts`. Show that the tests fail for a selection that prefers one directory, and for a policy without the link check. `tests/repository_policy.py` and `scripts/package_checks.py` do not change.\n2. **The move.** Try the program of the section \"The move\" on a private copy of the repository files outside `.raven`: the policy exits with 0 in `completed`, and the way back restores every byte. Leave the real records in `active`. Audit moves them for good.\n3. **A14.** The six replacements of the table in `design-docs/user-qa/pending-optimized-live-gate.md`. The decision stays pending and the live gate stays at `-o:none`.\n4. **A15.** Delete the last byte of the three named test files and nothing else. `git diff --numstat ae1971b` counts older changes too, so use `git diff --numstat` against HEAD, which must show `0 1` for each.\n\nRules for this package. Read the contract section \"Work packages of iteration 4\" first. It and the section \"Round 4 is a small closing round\" of CONSTRAINTS.md replace the longer check schedules of older plans. Write only `write_paths`; report everything else in `integration_requests`. The other package of this round runs at the same time and shares no file with you. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-record-closure\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-record-closure\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`. Prepare changed scripts in a private copy below `$TMPDIR` and put them in place at once when they pass. If a check fails because of a file outside your `write_paths`, wait until its writer has finished and repeat the whole command. Run no whole suite, benchmark, rehearsal or optimized gate; integration runs the suite once. Never weaken a check. Keep complete logs below `$TMPDIR`, give their paths relative to the repository, and report real exit codes and everything that was not run. Tests and records must not contain a personal path: `tests/repository_policy.py` refuses it. Do not commit.",
+      "checks": [
+        "python -B tests/repository_policy.py",
+        "git diff --numstat -- tests/parity/foundation/json_outline_test.odin tests/parity/sync-plan/state_memory_test.odin tests/parity/sync-plan/test_memory_mutants.py",
+        "git diff --check ae1971b",
+        "odin check tests/parity/foundation -no-entry-point -vet -ignore-unknown-attributes",
+        "odin check tests/parity/sync-plan -no-entry-point -vet -ignore-unknown-attributes",
+        "python -B -c 'import ast, pathlib; ast.parse(pathlib.Path(\"tests/parity/sync-plan/test_memory_mutants.py\").read_text())'"
+      ],
+      "status": "accepted"
+    },
+    {
+      "id": "reproducible-archives",
+      "title": "Release and Homebrew archives that do not depend on the source directory",
+      "depends_on": [],
+      "write_paths": [
+        "scripts/build-target.sh",
+        "tests/release_scripts.py"
+      ],
+      "design_paths": [
+        "design-docs/specs/design-odin-migration.md",
+        "design-docs/specs/design-odin-cli-delivery.md"
+      ],
+      "brief": "Rows D08 and D09 and finding A13. Implement the section \"Reproducible archives (A13)\" of the design `cli-delivery`. The Go references are G01 `cmd/kinko/main.go`, G02 `internal/build/build.go` and T01 `internal/build/build_test.go`; version injection stays as it is.\n\n1. The two `-path-prefix-map` flags and the check for `=` in `build_target`, for Darwin and Linux, in the given order. File, line and column stay in runtime messages.\n2. `check_private_paths`, called by `inspect_archive` for both programs before anything is unpacked, and the required prefixes `/kinko/` and `/odin/` in kinko.\n3. `compare_roots` and `--compare-roots FIRST SECOND`. It reads the archives and never trusts a checksum. For the message it reads members with `tarfile` directly, because `archive_members` refuses another gzip level.\n4. The four tests of the table \"Tests in `tests/release_scripts.py`\", and the case `local path` calls `BUILD_HELPER.check_release` directly. Test accepted names with `check_private_paths` on bytes, not on a repacked program. Show in a private copy that removing either flag, the private path check or the byte comparison makes a test fail.\n5. The procedure \"Two source roots\" for Darwin arm64 only: release and Homebrew in both roots, at most two builds at a time, `inspect_archive` on the four archives and `cmp` on the two pairs. Record tool versions, digest of the build inputs before and after, SHA-256 of the archives, exit codes and logs. Delete the second root and its Raven output.\n\nIntegration builds Linux amd64 and arm64 once, on the combined tree, and decides D08 and D09. Do not build them here. Touch nothing in `dist/`, and install, publish, tag and push nothing. If the map does not work for the real `src`, report it; do not shorten or remove source locations. Every kinko process gets its own temporary `--kinko-dir` and `--config`, the same paths in `KINKO_DATA_DIR` and `KINKO_CONFIG`, and the real `HOME`.\n\nRules for this package. Read the contract section \"Work packages of iteration 4\" first. It and the section \"Round 4 is a small closing round\" of CONSTRAINTS.md replace the longer check schedules of older plans. Write only `write_paths`; report everything else in `integration_requests`. The other package of this round runs at the same time and shares no file with you. In every shell from the repository root: `mkdir -p .raven/tmp && export TMPDIR=\"$(cd .raven/tmp && pwd -P)\"`, `mkdir -p \"$TMPDIR/odin-reproducible-archives\" && export ODIN_BUILD_ROOT=\"$TMPDIR/odin-reproducible-archives\"`, `export MISE_DISABLE_TOOLS=rust MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false`, then `rust_bin=$(find \"$(cd .raven && pwd -P)/rust/rustup/toolchains\" -path '*/1.99.1-*/bin' -prune 2>/dev/null | head -n 1); [ -z \"$rust_bin\" ] || export PATH=\"$rust_bin:$PATH\"`. The last line finds the private Rust toolchain that the helper needs; if it is missing, install it again as \"Rust and mise\" of the contract says. Never let mise or rustup change anything outside `.raven`. Prepare changed scripts in a private copy below `$TMPDIR` and put them in place at once when they pass. If a check fails because of a file outside your `write_paths`, wait until its writer has finished and repeat the whole command. Run no whole suite, benchmark, rehearsal or optimized gate; integration runs the suite once. Never weaken a check. Keep complete logs below `$TMPDIR`, give their paths relative to the repository, and report real exit codes and everything that was not run. Tests and records must not contain a personal path: `tests/repository_policy.py` refuses it. Do not commit.",
+      "checks": [
+        "shellcheck scripts/build-target.sh scripts/build-release.sh scripts/build-homebrew-release.sh scripts/render-homebrew-formula.sh",
+        "python -B tests/release_scripts.py",
+        "python -B tests/repository_policy.py",
+        "git diff --check -- scripts/build-target.sh tests/release_scripts.py"
+      ],
+      "status": "accepted"
     }
   ]
 }

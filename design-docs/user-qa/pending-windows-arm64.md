@@ -10,4 +10,4 @@ Windows implementation in the following iteration.
 The original question concerned only the ARM archive because the pinned Odin
 compiler had no Windows arm64 target. The decision applies to both architectures.
 See [the delivery design](../specs/design-odin-cli-delivery.md#decisions-and-deviations)
-and [parity row D04](../../impl-plans/active/odin-migration-parity.md#platform-and-delivery-coverage).
+and [parity row D04](../../impl-plans/completed/odin-migration-parity.md#platform-and-delivery-coverage).

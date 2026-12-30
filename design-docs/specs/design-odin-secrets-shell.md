@@ -725,5 +725,5 @@ kinko_dev path prune-missing --json
 
 - [Command interface](command.md), [architecture](architecture.md)
 - [Import](design-import.md), [shared keys](design-shared-keys.md), [show all scopes](design-show-all-scopes.md), [export exclusions](design-export-exclude-keys.md), [security review](design-security-review-2026-11.md)
-- [Migration plan](../../impl-plans/active/odin-migration.md), [parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Migration plan](../../impl-plans/completed/odin-migration.md), [parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - See `design-docs/references/README.md` for external references.

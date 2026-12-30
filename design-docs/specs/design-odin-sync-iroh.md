@@ -1278,7 +1278,7 @@ See `design-docs/references/README.md` for external references.
 - [Migration contract](design-odin-migration.md)
 - [Child conversations](design-odin-platform-cleanup.md#conversation-with-a-child)
 - [Sync execution](design-odin-sync-run.md), [sync planning](design-odin-sync-plan.md), [providers](design-odin-bws.md)
-- [Plan, finding A1](../../impl-plans/active/odin-migration.md#audit-resolutions-and-acceptance-checks) and [parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Plan, finding A1](../../impl-plans/completed/odin-migration.md#audit-resolutions-and-acceptance-checks) and [parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 
 ## Appendix: checked model
 

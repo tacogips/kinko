@@ -888,7 +888,7 @@ Targets: no case slower than Go by more than 10 percent, and peak memory not abo
 - [Command reference](command.md)
 - [Password change design](design-password-change.md)
 - [Security review 2026-11](design-security-review-2026-11.md)
-- [Migration plan](../../impl-plans/active/odin-migration.md) and [parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Migration plan](../../impl-plans/completed/odin-migration.md) and [parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - [Design references](../references/README.md)
 - go-keyring 0.2.6, godbus 5.1.0 and `golang.org/x/term`, as pinned in `go.mod` at `main`
 - Secret Service API: https://specifications.freedesktop.org/secret-service-spec/latest/

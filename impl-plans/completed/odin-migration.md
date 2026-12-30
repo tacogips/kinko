@@ -1,6 +1,6 @@
 # Go to Odin migration implementation plan
 
-**Status** In progress. All 40 packages are accepted. The [iteration 3 audit](#2026-12-30--iteration-3-audit) identified follow-up work on delivery and documentation. The first hosted CI run awaits an authorized push.
+**Status** Completed. All 42 packages passed review. The [final audit](#2026-12-30--iteration-4-audit) closed A12–A15. D06 awaits the first hosted run after the user's push.
 
 **Created** 2026-12-27
 
@@ -15,6 +15,39 @@
 Port the behaviour of `main` at `0e4fdef808ce58b7e00465ebe05493baca3dd712`, version 0.1.11. Read files with `git show main:PATH`. Reconcile tests, README and specifications against the actual public dispatch and read-only Go oracle. Record differences with reasons and evidence in the design and matrix. The original audit history starts at `0676650` with the Odin scaffold and no working kinko. Keep Go source, tests and tooling out of this checkout.
 
 The inventory covers 70 production files, 75 test files, 608 tests, one TestMain fixture and 150 subtest call sites. Paths below are proposed boundaries. The design owns exact signatures, lifetimes, platform choices and probes. Update targets when names change. Carry each existing test's assertions, tables, fixtures and platform conditions forward, including private-helper behaviour that can share one Odin implementation. Do not reintroduce duplicate parsers or a public legacy sync route.
+
+## Iteration 4 scope
+
+Close only A12–A15 from the [audit](#audit-findings) at `44f2ab22c74612dc75d67da54b7e83906d50ec8b`. The [closing-round rule](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md#round-4-is-a-small-closing-round) supersedes the earlier check schedules. Extend the two existing designs briefly in parallel. Keep the verified Go mappings, Odin interfaces, proofs and models unchanged.
+
+| Area | Partial rows | Findings | Regression references at `main` | Deliverables | Status |
+|---|---|---|---|---|---|
+| [verification](../../design-docs/specs/design-odin-verification.md) | D10 | A12, A14, A15 | T31 `internal/kinko/repository_policy_test.go`. No Go production file | Record selection and link tests, timing note, three file endings | Accepted (I211, I213) |
+| [cli-delivery](../../design-docs/specs/design-odin-cli-delivery.md) | D08, D09, D06 (external) | A13 | G01 `cmd/kinko/main.go`, G02 `internal/build/build.go`, T01 `internal/build/build_test.go` | Reproducible release and Homebrew archives, binary path checks | Accepted (I211, I212) |
+
+A15 is test maintenance without a new parity row. Each [package](#work-packages-of-iteration-4) needs an independent `impl-review`. Integration coordinates shared links and the final record layout. Audit owns the permanent move of the plan, matrix and manifest, index and phase updates, and local commit.
+
+### Work packages of iteration 4
+
+One package for each area, in one parallel wave. They write different files and wait for nothing. The [manifest](odin-migration-packages.json) has briefs, write paths and checks. The [contract](../../design-docs/specs/design-odin-migration.md#work-packages-of-iteration-4) has the order of integration and what decides each row.
+
+| Level | Package | Waits for | Content | Rows and findings | Status |
+|---|---|---|---|---|---|
+| 1 | `record-closure` | – | Records in `active` or `completed`, check of the links to them, timing note, three file endings | D10, A12, A14, A15 | accepted |
+| 1 | `reproducible-archives` | – | Stable source names in release programs, check for private paths, comparison of two source roots | D08, D09, A13 | accepted |
+
+No package works on D06. It keeps `final-evidence` as the package of its local part.
+
+### Iteration 4 acceptance checks
+
+- [x] **A12 · mid · D10.** The policy resolves all three migration records as one set and rejects missing, mixed and duplicate layouts. Fixtures verify the same facts and claim checks in both layouts, along with links from the index, designs and user QA. Policy and the complete suite passed in the checkout with the records in `completed` (I211, I213).
+- [x] **A13 · mid · D08 and D09.** I206 found 184 local references on Darwin and 186 per Linux target. The builder stages sources and maps the checkout and toolchain to stable names while preserving file, line and column. Archive inspection rejects private paths in both executables. The planted path and changed archive controls failed as expected (I211).
+- [x] **Release evidence for A13.** All six archive pairs, the manifest, the sidecars and the formula matched byte for byte across roots. Both roots passed `--check-release`, `--check-homebrew`, formula syntax and `--compare`. The archive checks ran Darwin arm64 version and helper greeting and verified Linux amd64 and arm64 architecture and static linkage (I212).
+- [x] **A14 · low · D10.** The [timing note](../../design-docs/user-qa/pending-optimized-live-gate.md) records 564.15, 560.11 and 484.03 s against the 900 s target. It labels the 76–161 s savings as a projection from a busy-host simulation. The user's choice stays pending and the live gate uses `-o:none` (I194, I204, I211).
+- [x] **A15 · low.** Removed one surplus trailing newline each from `tests/parity/foundation/json_outline_test.odin`, `tests/parity/sync-plan/state_memory_test.odin` and `tests/parity/sync-plan/test_memory_mutants.py`. Each shows zero insertions and one deletion against `44f2ab2`. `git diff --check ae1971b` passed (I211).
+- [x] **Integration.** One complete six-worker suite with two heavy slots passed in the checkout with the three records in `completed`. [The move](../../design-docs/specs/design-odin-verification.md#the-move) back to `active` restored the 38 files in its scope byte for byte. The final audit moved the three records permanently and checked the links (I213–I215).
+
+**Deferred work.** D06 alone awaits the user's push for the first hosted workflow, helper build and cold and restored cache evidence. Keep it explicitly unverified and nonblocking. No local finding is deferred. No compiler policy change, push, installation, publication or `dist/` edits.
 
 ## Iteration 3 scope
 
@@ -890,3 +923,41 @@ Load is the one-minute average at each end. Ratios use medians and paired 10,000
 | `archive-default-kdf/restore-small` | 20 | 2.50 / 2.34 | 60.744 / 92.754 | 0.655× [0.640, 0.672] | 70,893,568 / 76,562,432 |
 | `archive-minimal-kdf repeat/backup-small` | 60 | 2.44 / 2.44 | 4.642 / 4.236 | 1.096× [1.070, 1.116] | 3,833,856 / 8,486,912 |
 | `archive-minimal-kdf repeat/restore-small` | 60 | 2.33 / 2.33 | 9.014 / 7.959 | 1.133× [1.098, 1.179] | 3,784,704 / 8,634,368 |
+
+### 2026-12-30 — Iteration 4 planning
+
+Assigned all four findings and four partial rows to two parallel designs. The [current checklist](#iteration-4-acceptance-checks) tracks closure. The earlier audit records the original failures.
+
+### 2026-12-30 — Iteration 4 contract
+
+Both designs passed their reviews. The two low findings on cli-delivery are corrected: `compare_roots` reads differing archives without the strict header check, and accepted names are tested on bytes instead of a repacked program with a broken signature. The contract settles three points between the areas. The digest of the two source roots covers the build inputs only, because the other package edits tests meanwhile. The suite with the completed layout runs in the checkout, and integration moves the records back for dispatch. The same short program makes the move in integration and audit. The manifest adds two pending packages on one level and leaves the 40 accepted entries unchanged. Checks are P17. No suite, build of a release, proof, model, replay or measurement ran in this step.
+
+### 2026-12-30 — Iteration 4 integration
+
+The operator's preserved log, I171, ends with exit 0 and all 17 sync cases. Across 13 interleaved store comparisons, Odin's medians span 0.018× to 0.795× Go. The 10,000-entry unchanged push, unchanged pull and online status were 0.021×, 0.018× and 0.661× Go. The one-minute load went from 42.60 to 40.59. Heavy load and swapping make absolute times unsuitable for comparison across runs. I200 supplies the later acceptance measurements for the current sync implementation.
+
+The supplied `integrate-final.JS22LBsX` logs came from iteration 2 at `79af785`. Their suite predates the record-policy and release test changes, and their archives predate path mapping. The later I204 suite also precedes these changes. Those gaps require the round 4 completed-layout suite and two-root archive check. The round leaves the optimized gate, timed sync and archive benchmarks, serial comparison, packaged transfer and hosted-mode rehearsal at their existing evidence.
+
+Both package reviews returned zero findings. The registration audit found disjoint write paths and retained the real Gitleaks scan, replay vet coverage and flag-aware folder snapshots. No registration changes were required (I211).
+
+The first root and a separate physical copy built kinko 0.1.11 using Odin `dev-2026-12-nightly:709b1cf`, Rust 1.99.1, Zig 0.17.0, Python 3.13.18 and macOS SDK 27.3. I212 records all tool versions and the source SHA-256 `d1497065e4e56d9ccafb739abcbf213ba8e9ecbe81defc250dcb1f3918e6db48` over 1,198 build inputs by name, mode and bytes. The digest matched in both roots before and after all four successful builds. The initial checker exited 1 because Python's isolated mode hid the sibling `oracle` module. The documented `python -B` invocation then passed on all retained archives. The validation used a fresh copy of the same build inputs for the second root. Both temporary source copies and their Raven outputs were removed. The archive comparison read the actual bytes and matched both roots.
+
+| Target | Release SHA-256 | Homebrew SHA-256 |
+|---|---|---|
+| Darwin arm64 | `f40d053dbd7e834e0a7263ffb947049eafa8b558ae3d18feaf4edee815967383` | `413af00239733742b52467f48bb5ef3820da7139f64294ab22ef3fc8e5b98b15` |
+| Linux amd64 | `6669b9df4c726b52a4a3a1f6ad0aeb6627c605dba22f8e6053962b7fdfe823d0` | `32356e313cb0adf06783cddcd2707030418ce5d6cf2bfcf3aed2f1cb27757fef` |
+| Linux arm64 | `24d76bd0ec8303d13d92f83f57939ebc4c24df811001d079877c549f88f2d700` | `187ce5b67f13a2e4bbbde179b8af88fb1679a20c3fab643720e164cfb1840f57` |
+
+On Darwin arm64, the policy and `KINKO_CHECK_JOBS=6 KINKO_CHECK_HEAVY_LIMIT=2 mise run -j 1 test` passed in the checkout with the records in `completed`. The suite took 484.44 s at one-minute load 3.17 to 12.38, including 456.86 s for the package phase. It passed package and safety verification, all registered builds, Odin tests and sanitizer variants, Lean, Quint, replay, the real Gitleaks scan, 25 four-role scenarios and both parser seeds with zero mismatches. The move back restored 38 files byte for byte (I213).
+
+Integration accepted `record-closure` and `reproducible-archives`. All 42 packages are accepted, A12–A15 are closed and D08–D10 are verified. The records are in `active` for dispatch. Audit owns their permanent move. D06 still awaits the user's push and the first hosted run.
+
+### 2026-12-30 — Iteration 4 audit
+
+**Decision** Close the migration. The [matrix](odin-migration-parity.md#evidence-register) has 902 verified rows and six justified decisions. D06 remains partial by the closing-round decision. The first hosted run after the user's push must still show the helper build and cold and restored caches.
+
+The audit reconciled the Go file and test inventory at `0e4fdef` and the 42 accepted packages. The completed-layout suite in I213 matched all three I204 check inventories. It ran 14 exhaustive checks with nonzero exploration, found 104 expected violations and rejected 63 Lean and 55 replay mutants. All 11 adapters met coverage over 7,148 generated and 14 fixed traces. The live comparison covered 25 four-role scenarios and both parser seeds.
+
+The current 1,198 build inputs match I212. Direct inspection of both executables in all 12 archives confirmed the path cleanup and stable source prefixes in kinko. The Darwin arm64 CLI is 5,020,024 bytes. Application sources, models and benchmarks are unchanged from `44f2ab2`. The [iteration 3 measurements](#fresh-iteration-3-release-comparisons) and the durability justification for small backups and restores still apply. The live gate stays at `-o:none`.
+
+The plan, matrix and manifest now reside together in `completed`. The index and design links point here. The repository policy and manifest dependency checks passed in this layout. See I214–I215 for the audit logs.

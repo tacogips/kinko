@@ -163,4 +163,3 @@ json_outline_skips_child_allocations :: proc(t: ^testing.T) {
 		testing.expect(t, node.items == nil && node.members == nil)
 	}
 }
-

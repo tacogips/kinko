@@ -4,11 +4,13 @@ How `scripts/package_checks.py` runs every check of kinko with six workers, what
 
 ## Overview
 
-This document covers matrix row X16 and audit finding A3. The Go reference is `repository_policy_test.go` (T31), see [Repository policy](#repository-policy-t31). Go has no counterpart for the runner itself. Shared names and the base format of check files follow the [migration contract](design-odin-migration.md#checks).
+This document covers matrix rows X16 and D10 and the audit findings A3, A12, A14 and A15. The Go reference is `repository_policy_test.go` (T31), see [Repository policy](#repository-policy-t31). Go has no counterpart for the runner itself. Shared names and the base format of check files follow the [migration contract](design-odin-migration.md#checks).
 
 Iteration 2 built the scheduler: small jobs, phases, named resources, shards, reports and the comparison of two runs. It keeps the workers busy (98.6 percent), but the suite still needs 1,636 s instead of at most 900 s (I174). Waiting is no longer the problem. The work is too large.
 
 Iteration 3 therefore removes repeated work and holds the heavy places for less time. No check, sanitizer mode, live comparison, key derivation cost, trace or flush goes away. [Less work](#less-work) lists the changes, [Expected result](#expected-result) says what they can reach and what they cannot.
+
+Iteration 4 changes no runner code, model, proof or compiler flag. It lets the documentation policy read the [migration records](#migration-records-a12) in their completed place, corrects the [timing note](#timing-note-a14) for the user and removes three [blank lines](#blank-lines-a15).
 
 ### Terms
 
@@ -640,7 +642,7 @@ A discrete simulation used the phases and dependencies of the three measured rep
 | Reviewed run | 1,569 s | 1,289 s | 7,428 | 2,222 s | 942 s |
 | **Limit for 900 s in total** | | **838 s** | **5,028** | **1,676 s** | **838 s** |
 
-This is a forecast. It says two things:
+This is a forecast from before the changes. The [measured result](#measured-result) is better, because the host was less busy. The forecast says two things:
 
 - The checks fit into 900 s if six workers inflate their durations by at most about 10 percent compared with one worker. The whole suite would then take about 860 s.
 - At the load of about 50 of the measured runs they do not fit. The heavy places alone would need 1,008 to 1,111 s. No order of jobs changes that, only less work or a less busy host.
@@ -652,6 +654,18 @@ If the measurement misses the target, A3 stays open. The integration step then r
 1. The answer to the [question for the user](#question-for-the-user).
 2. Split the two `-o:speed` builds of `tests/release_scripts.py` from its light tests with `--list-shards` (cli-delivery). The proportion was not measured.
 3. Further long derivation tests of `admin` in tests of their own, so that both sanitizers end earlier. This shortens the longest job, not the work.
+
+### Measured result
+
+The finished iteration 3 meets the target with the live gate at `-o:none`. All runs used six workers on Darwin arm64 and exited with 0.
+
+| Run | Whole suite | One-minute load, start to end |
+|---|---:|---:|
+| I194, first | 564.15 s | 10.62 to 14.90 |
+| I194, repeated | 560.11 s | 8.09 to 9.69 |
+| I204, audit | 484.03 s | 4.09 to 5.10 |
+
+The loads are far below the 50 or so behind the slower forecasts. No run shows how long the suite takes at such a load now.
 
 ### Question for the user
 
@@ -665,7 +679,7 @@ May the live gate and `scripts/dev-e2e.sh` test the shipped `-o:speed` build of 
 
 Three scenarios passed with such a build: `doctor-basics` took 5.9 instead of 67.7 s, `archive/refusals` 4.9 instead of 59.1 s and `bws/preflight` 3.6 instead of 45.5 s. The gate would compare the program that users get, with the same key derivation. The unit tests would keep `-o:none` and both sanitizers.
 
-`AGENTS.md` and the workflow constraints allow `-o:speed` only for release checks, benchmarks and shipped binaries. This design therefore does **not** use it. The question is recorded in [pending-optimized-live-gate.md](../user-qa/pending-optimized-live-gate.md). Implementation does not wait for the answer. Even with a yes, the forecast stays above 838 s at the measured load.
+`AGENTS.md` and the workflow constraints allow `-o:speed` only for release checks, benchmarks and shipped binaries. This design therefore does **not** use it. The question is recorded in [pending-optimized-live-gate.md](../user-qa/pending-optimized-live-gate.md). Implementation does not wait for the answer. The table is a projection for the busy host of iteration 2. The target is met without the change, and nobody has measured the saving at the loads of the [measured result](#measured-result).
 
 ## Acceptance measurement
 
@@ -817,6 +831,114 @@ Each new rule gets a `bad_` and a `good_` case in `tests/policy_cases`. The work
 
 **Review of `vault_replace`.** `platform-cleanup` removes `|| ODIN_OS == .Windows` from the coverage row `unsynced`. This is correct: the row becomes stricter, the names of the categories stay, and Darwin already hits it.
 
+## Migration records (A12)
+
+The plan, the matrix and the manifest move together from `impl-plans/active` to `impl-plans/completed` when the migration closes. `tests/documentation.py` reads the first two only from `active`, so the policy failed after the move (I207).
+
+### Selection
+
+```python
+RECORDS = ("odin-migration.md", "odin-migration-parity.md", "odin-migration-packages.json")
+
+def record_directory(root) -> Path: ...  # impl-plans/active or impl-plans/completed, relative to root
+def link_findings(root, records): ...    # yields "path:line: problem"
+```
+
+`record_directory` replaces the constants `PLAN` and `MATRIX`. It looks with `is_file()` for the three names in both directories below the given root. One directory must have all three and the other none. Everything else is a `ValueError`, tested in this order:
+
+| Layout | Message |
+|---|---|
+| A name is in both directories | `duplicate migration records in impl-plans/active and impl-plans/completed: NAMES` |
+| Both directories have records, but no name twice | `mixed migration records: NAMES in impl-plans/active, NAMES in impl-plans/completed` |
+| A name is in neither directory | `missing migration records: NAMES` |
+
+`NAMES` is sorted and joined with `, `. `read_facts(root)` reads the plan and matrix from this directory and raises the error. `findings(root)` calls `record_directory` first, yields the message as its only finding and stops, so `tests/repository_policy.py` prints one clear line, still applies its other rules and exits with 1. Errors for an unreadable or empty source stay as they are.
+
+The manifest counts although this script does not read it. `check_uses` in `scripts/package_checks.py` takes the manifest from `active` and otherwise from `completed`. With exactly one complete set, both scripts use the same directory. `package_checks.py` does not change. Other files, such as the checkpoint reviews beside the manifest, do not count.
+
+### Links
+
+`findings(root)` also yields the results of `link_findings`. It reads `impl-plans/README.md`, all `design-docs/**/*.md`, the plan and the matrix. In the lines from `blocks`, which skips fenced blocks, it takes each link target `\]\(([^()\s]+)` whose file name is in `RECORDS`:
+
+- The path, resolved from the directory of the document, must be the record in the selected directory. Otherwise: `stale migration record link TARGET`.
+- A fragment must be a heading of that record. Otherwise: `unknown heading in migration record link TARGET`. The anchor is the heading without link targets, in lower case, without all characters except word characters, spaces and hyphens, and with a hyphen for each space. A repeated heading gets `-1`, `-2` and so on. Headings in fenced blocks do not count.
+
+Links in code spans count too, so quote an old link in a fenced block. A path in plain text or in a code span is no link and is not checked. This keeps `git show 79af785:impl-plans/active/...` in the plan valid.
+
+### The move
+
+Links from the records to designs and to each other do not change, because both directories have the same depth. This program, run from the repository root, moves the three files and changes the link targets in the index and in `design-docs`. With the two names swapped it restores every byte:
+
+```sh
+python -IB - active completed <<'PY'
+from pathlib import Path
+import re
+import sys
+
+old, new = sys.argv[1:]
+plans = Path("impl-plans")
+records = ("odin-migration.md", "odin-migration-parity.md", "odin-migration-packages.json")
+if any((plans / new / name).exists() or not (plans / old / name).is_file() for name in records):
+    sys.exit("the records are not complete in one directory")
+for name in records:
+    (plans / old / name).rename(plans / new / name)
+names = "|".join(map(re.escape, records))
+target = re.compile(rf"(\]\((?:[^()\s]*/)?){old}/(?={names})".encode())
+for path in (plans / "README.md", *Path("design-docs").rglob("*.md")):
+    data = path.read_bytes()
+    changed = target.sub(lambda match: match[1] + new.encode() + b"/", data)
+    if changed != data:
+        path.write_bytes(changed)
+PY
+```
+
+After each run `python -B tests/repository_policy.py` must exit with 0. It names a link that was forgotten.
+
+- **Integration** runs it in the tree, starts the complete suite, and runs it again with `completed active` before the step ends, also after a failed suite. `scripts/dispatch.py` of the workflow still reads the manifest in `active` once more before the audit. An attempt that finds the records in `completed` restores them first.
+- **Audit** runs it once for good, moves the row of the index from "Active Plans" to "Completed Plans" and stages both sides of the renames.
+
+`.riela/` keeps naming `active` and is not checked.
+
+### Tests
+
+They run in `facts_self_test`, which `tests/repository_policy.py` calls through `documentation.self_test`. The small tree gets the manifest, the files of `DOCUMENTS`, an index, a design and a note in `user-qa`, each of the last three with links to the records, one with a fragment.
+
+| Case | Expected |
+|---|---|
+| All present cases of `read_facts`, once with the records in `active` and once in `completed` | The same `Facts` and the same `ValueError` cases |
+| Correct links in each layout | `findings` is empty |
+| The design says `Closes A2.` with A2 among the open findings, in each layout | Exactly the same finding, with path and line |
+| Records in `completed`, links to `active`, and the reverse | One stale link for each link, in the index, the design and the note |
+| A fragment without a heading; a repeated heading with `-1`; the same wrong link in a fenced block | Finding; none; none |
+| No record; only the plan; no manifest | `missing`, with the names |
+| Plan in one directory, matrix and manifest in the other; only the manifest in the other | `mixed` |
+| Complete set in one directory and the plan, or everything, in the other | `duplicate` |
+
+Each rejected layout is tested with `findings`, which must yield exactly the message, and with `read_facts`, which must raise it. The tests with a complete set and one more record fail for a selection that simply prefers one directory.
+
+## Timing note (A14)
+
+`design-docs/user-qa/pending-optimized-live-gate.md` calls the missed target current and the savings certain. Title, status, category, question and alternatives stay, and the decision stays pending. The changes:
+
+| Place | New content |
+|---|---|
+| Background, last sentence of the first paragraph | "The full test suite meets its target of 900 seconds under this rule. With six workers it took 564.15 and 560.11 s (I194) and 484.03 s (I204), at one-minute loads between 4 and 15." |
+| Background, text before the table | "The [verification design](../specs/design-odin-verification.md#question-for-the-user) has an older projection. It was simulated from runs of iteration 2 at loads between 27 and 58, before the changes of iteration 3 were measured. It covers only the part of the suite that the check runner controls, so its figures cannot be compared with the measured times above:" |
+| Background, sentence after the table | "The limit for this part was 838 s. The suite was not measured again at such a load." |
+| Alternatives, first row | "No change of the rule. The target is met, and the gate stays the slower of the two" |
+| Impact | "The simulation projects a saving of 76 to 161 s on a busy host and a shorter use of the real keychain. The saving was not measured, and the target does not depend on it." |
+| Awaiting | "The user's choice. No work waits for it. Until then the live gate and `dev-e2e.sh` test the `-o:none` build." |
+
+## Blank lines (A15)
+
+Remove the last byte, a surplus newline, from each of these files and nothing else:
+
+- `tests/parity/foundation/json_outline_test.odin`
+- `tests/parity/sync-plan/state_memory_test.odin`
+- `tests/parity/sync-plan/test_memory_mutants.py`
+
+`git diff --numstat` must show `0 1` for each, and `git diff --check ae1971b` must exit with 0 for the whole change.
+
 ## Shared interfaces
 
 ### Offered
@@ -833,6 +955,8 @@ Each new rule gets a `bad_` and a `good_` case in `tests/policy_cases`. The work
 | sync-run, sync-iroh | Benchmarks are not part of `mise run test`. They run one at a time and not beside a check run of this checkout. Foreign load is allowed. A benchmark in a check file needs `machine` |
 | cli-delivery | Hosted runs print the same report. In vector mode the exchange has two shards with the omission lines in [Archive exchange](#archive-exchange), the gate shards validate definitions, and covered entries add no omission lines of their own, so the expected number of omission lines changes. `malformed archive comparisons` still appears once with 3,159. `omitted_live` does not change |
 | Integration step | The [acceptance measurement](#acceptance-measurement), `work` and the limits for new checks |
+| cli-delivery, integration, audit | `documentation.record_directory(root)` and the check of links to the records. A wrong layout or link fails lint |
+| Integration, audit | The steps of [the move](#the-move) |
 
 ### Needed
 
@@ -850,6 +974,15 @@ Each new rule gets a `bad_` and a `good_` case in `tests/policy_cases`. The work
 | Serial contract | The work package `check-runner-3` is the only writer of the files in [Files](#files). Of `tests/checks/` it writes the files that [Registrations](#registrations), [`holds`](#properties-that-hold-after-a-change) and the replay shards name: `admin`, `archive`, `bws`, `folder`, `foundation`, `harness` and `sync-run`. `harness` and `sync-run` go to later packages afterwards. `tests/test_differential.py` goes to folder-archive for the one test that its design names. `tests/cli_differential.py` and `differential_gate.py` go to cli-delivery, which changes their omission lines |
 | Serial contract | `scripts/bench.py` and `tests/test_bench.py` belong to folder-archive in this iteration, as [its design](design-odin-folder-archive.md#shared-interfaces) says. `check-runner-3` does not edit them. Order: first `Result.cpu_seconds` and `poll` in `tests/oracle.py` and `tests/differential.py`, then folder-archive. The entry of `tests/test_bench.py` in `harness.json` lands with that file |
 | Serial contract | The owner of `scripts/bench.py` and the comment of `ORACLE_BIN` in `design-odin-migration.md`. Both are corrected there |
+
+Iteration 4 needs from the others:
+
+| From | Interface |
+|---|---|
+| Serial contract | One package for A12, A14 and A15. It writes `tests/documentation.py`, the timing note and the three test files. `tests/repository_policy.py` needs no change. No other package writes these files |
+| cli-delivery | Its section on [status statements](design-odin-cli-delivery.md#status-statements-a11) stays valid. Only the source of plan and matrix changes |
+| Integration | The complete suite once with the records in `completed` and the edited links |
+| Audit | The permanent move and the index |
 
 ### Cases without a Go value
 
@@ -889,9 +1022,25 @@ Each new rule gets a `bad_` and a `good_` case in `tests/policy_cases`. The work
 | 20 | CPU time in the report | Without it nobody can tell a slow check from a busy host, which was the open point of I166 |
 | 21 | `work` derives names from the labels instead of a new field | The reports of I166 and I174 have only labels, and one rule for old and new reports is enough |
 | 22 | Children are collected without blocking and only under the lock | Stop, escalation and timeout send signals by process number. It must belong to our child at that moment |
-| 23 | The target of 900 s stays, although the forecast misses it at a load of 50 | It is the user's criterion. The design reports the gap instead of hiding it |
+| 23 | The target of 900 s stays, although the forecast misses it at a load of 50 | It is the user's criterion. The design reports the gap instead of hiding it. At lower loads the suite [meets it](#measured-result) |
+| 24 | The manifest belongs to the set of records | Otherwise an old manifest in `active` would win in `package_checks.py` while the policy reads `completed` |
+| 25 | No preferred directory in the policy | A leftover copy would hide the current record or be read in its place |
+| 26 | The policy checks the links instead of rewriting them | The move happens once. A forgotten link is found by name |
 
 ## What was confirmed
+
+### Iteration 4
+
+A draft of `record_directory` and `link_findings` ran on a clone of `44f2ab2` with the planning edits. The clone was deleted.
+
+| Question | Result |
+|---|---|
+| Are all links to the records valid today? | Yes, 63 links, with their fragments. 37 files were read |
+| What does the move alone break? | 34 links in 14 files: the index, 12 designs and `pending-windows-arm64.md`. The contract has added a few since |
+| Does the program for the move work? | Yes, on a copy with the contract edits. The policy draft had no finding in `completed`, and the way back restored every byte |
+| Does the edit of the link targets suffice? | Yes. No finding, equal `Facts` and no status finding in the completed layout |
+| Are wrong layouts told apart? | Yes. Seven wrong layouts gave the expected message, both valid ones were accepted |
+| Do three deleted newlines satisfy the whitespace check? | Yes. `0 1` for each file, and `git diff --check ae1971b` changed from exit code 2 to 0 |
 
 ### Iteration 3
 
@@ -963,4 +1112,4 @@ See `design-docs/references/README.md` for external references.
 
 - [Migration contract](design-odin-migration.md#checks)
 - [Workflow constraints](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md)
-- [Parity matrix](../../impl-plans/active/odin-migration-parity.md), rows X16, I166, I168 and I174
+- [Parity matrix](../../impl-plans/completed/odin-migration-parity.md), rows X16, I166, I168 and I174

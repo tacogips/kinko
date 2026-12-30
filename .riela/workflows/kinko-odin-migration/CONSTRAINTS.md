@@ -120,3 +120,13 @@ do not depend on the load. Never stop foreign processes.
 
 - The audit's findings leave out the two one-shot `push-commit` ratios (10.743 at 10 entries, 1.492 at 1,000 entries, target 1.2), although the plan records them as missed. They exceed their ceilings by 0.923 ms and 1.662 ms while the vault lock is held. Iteration 3 must either reduce them or replace the target with a justified one (for example an absolute limit for small inputs) and record that decision; it must not drop them silently.
 - The full test limit of 900 seconds was measured on a host with a load of 35 to 50 and heavy swapping. Judge improvements by worker-seconds and serialized time as well as by the wall time.
+
+## Round 4 is a small closing round
+
+This section takes precedence over the prompts and older plans. Only the open
+items A12 to A15 of the round 3 commit are in scope. Keep the design to the few
+sentences they need and use as few packages as possible. Every step runs only
+the checks of the changed files. The integration runs the complete suite once,
+on the final tree, with six workers. Do not repeat measurements, comparisons with
+the Go oracle or single-worker runs unless a change affects their result. D06
+needs a push by the user and is not a reason for another round.

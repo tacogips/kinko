@@ -686,4 +686,3 @@ exercise_state_memory :: proc(text: string, stored, legacy: ^model.Stored, ctx: 
 	if _, err := format.forget_with(stored, keys[:], true, a, scratch); err.kind != .None do return err
 	return {}
 }
-

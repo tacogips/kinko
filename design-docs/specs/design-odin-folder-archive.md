@@ -1010,7 +1010,7 @@ The documentation check of cli-delivery (D10) compares the statements of this do
 | A failed detach at the end keeps mount and mountpoint, code 13 | `leave(p, unmount_fails)` in the replay. New: `close_after_failed_detach_keeps_mountpoint`, which closes again after the failure is lifted and then finds the directory gone |
 | The mountpoint is left alone if its identity cannot be read | New: `mountpoint_without_identity_is_kept`, with a fault at the `Lstat` after `Make_Dir` |
 
-Rows of the [parity matrix](../../impl-plans/active/odin-migration-parity.md) of this area:
+Rows of the [parity matrix](../../impl-plans/completed/odin-migration-parity.md) of this area:
 
 | Row | Evidence on Darwin arm64 | Remains open |
 |---|---|---|
@@ -1525,7 +1525,7 @@ kinko_dev --path "$tmp/project" folder unlock private   # holds until Ctrl-C
 
 - [Folder vault](design-folder-vault.md), [restore](design-restore.md), [architecture](architecture.md), [command interface](command.md), [security review](design-security-review-2026-11.md)
 - [Vault design](design-odin-vault.md), [session design](design-odin-session-admin.md), [CLI design](design-odin-cli-delivery.md), [secrets and shell design](design-odin-secrets-shell.md)
-- [Migration plan](../../impl-plans/active/odin-migration.md), [parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Migration plan](../../impl-plans/completed/odin-migration.md), [parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - See `design-docs/references/README.md` for external references, among them the hdiutil manual.
 
 ## Appendix: checked drafts

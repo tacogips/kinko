@@ -931,7 +931,7 @@ kinko sync pull --provider=bws --map-path work=/home/me/work --delete=keep
 - [Design references](../references/README.md)
 - [Existing BWS sync design](design-bws-sync.md)
 - [Bitwarden provider](design-odin-bws.md), [vault](design-odin-vault.md), [secrets and shell](design-odin-secrets-shell.md), [CLI and delivery](design-odin-cli-delivery.md)
-- [Parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 
 ## Appendix: checked drafts
 

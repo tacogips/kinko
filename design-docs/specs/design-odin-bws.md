@@ -888,7 +888,7 @@ k sync push --provider=bws --bws-transport=cli-legacy --allow-secret-argv --yes
 
 - [BWS sync design](design-bws-sync.md), [command interface](command.md), [architecture](architecture.md), [shared keys](design-shared-keys.md)
 - [cli-delivery](design-odin-cli-delivery.md), [secrets-shell](design-odin-secrets-shell.md), [session-admin](design-odin-session-admin.md), [sync-plan](design-odin-sync-plan.md) and [vault](design-odin-vault.md) designs
-- [Migration plan](../../impl-plans/active/odin-migration.md), [parity matrix](../../impl-plans/active/odin-migration-parity.md)
+- [Migration plan](../../impl-plans/completed/odin-migration.md), [parity matrix](../../impl-plans/completed/odin-migration-parity.md)
 - [Design references](../references/README.md), with the Bitwarden CLI and access token pages
 
 ## Appendix: checked drafts

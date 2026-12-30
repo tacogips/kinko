@@ -156,7 +156,7 @@ archive_helper() {
 
 build_target() (
   local platform="$1" arch="$2" output="$3" package="$4" version
-  local host work binary zig_arch
+  local host work binary zig_arch toolchain output_dir source_root package_dir
   local -a flags
   validate_release_target "$platform" "$arch"
   version="$(release_version)"
@@ -166,16 +166,56 @@ build_target() (
     return 1
   fi
   output="$(release_path "$output" file)"
-  mkdir -p -- "$(dirname "$output")"
-  work="$(mktemp -d "$(dirname "$output")/.build-target.XXXXXXXX")"
-  trap 'rm -rf -- "$work"' EXIT
+  output_dir="$(dirname "$output")"
   cd "$delivery_root"
-
+  toolchain="$(odin root)"
+  toolchain="${toolchain%/}"
+  # The compiler splits each map at its first "=".
+  if [[ "$delivery_root$toolchain$output_dir" == *=* ]]; then
+    printf 'a release build needs checkout, Odin and output directory paths without "="\n' >&2
+    return 1
+  fi
+  mkdir -p -- "$output_dir"
+  work="$(mktemp -d "$output_dir/.build-target.XXXXXXXX")"
+  trap 'rm -rf -- "$work"' EXIT
   export TMPDIR="$work" TMP="$work" TEMP="$work"
   export ZIG_LOCAL_CACHE_DIR="$work/zig-cache"
   export ZIG_GLOBAL_CACHE_DIR="${5:-$work/zig-global-cache}"
+  source_root="$delivery_root"
+  package_dir="$(CDPATH='' cd -- "$package" 2>/dev/null && pwd -P)" || package_dir=
+  if [[ "$package_dir" == "$delivery_root/"* ]]; then
+    package="${package_dir#"$delivery_root/"}"
+    source_root="$work/kinko"
+    # Odin orders symbols by the original paths before applying the maps.
+    # Keep the checkout and toolchain in the same order in every build.
+    python -IB - "$delivery_root" "$source_root" "$package" <<'PY'
+from pathlib import Path
+import shutil
+import sys
+
+root, staged, package = map(Path, sys.argv[1:])
+sources = (Path("src"), Path("slap"))
+if not any(source == package or source in package.parents for source in sources):
+    sources += (package,)
+
+
+def ignore_work(directory, _names):
+    # OUT may be inside a source directory being copied.
+    return {staged.parent.name} if Path(directory) == staged.parent.parent else set()
+
+
+for source in sources:
+    shutil.copytree(root / source, staged / source, symlinks=True, ignore=ignore_work)
+PY
+    ln -s -- "$toolchain" "$work/odin"
+    toolchain="$work/odin"
+    export ODIN_ROOT="$toolchain"
+    cd "$source_root"
+  fi
   flags=(-o:speed -vet -ignore-unknown-attributes "-target:${platform}_${arch}" "-define:KINKO_VERSION=$version")
-  binary="$work/kinko"
+  flags+=("-path-prefix-map:$source_root=/kinko" "-path-prefix-map:$toolchain=/odin")
+  binary="$work/bin/kinko"
+  mkdir -- "$work/bin"
   case "$platform" in
     darwin)
       odin build "$package" "${flags[@]}" -minimum-os-version:13.0 \
