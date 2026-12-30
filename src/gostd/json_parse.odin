@@ -47,11 +47,15 @@ Json_State :: enum u8 {
 }
 
 @(private)
+Json_Borrow :: enum u8 { None, ASCII, UTF8 }
+
+@(private)
 Json_Parser :: struct {
 	input: string,
 	i: int,
 	doc: ^Json_Document,
-	borrow: bool,
+	borrow: Json_Borrow,
+	levels, depth: int,
 	// Open frames share two stacks. Each frame owns the suffix from its first index.
 	items: [dynamic]Json_Value,
 	members: [dynamic]Json_Member,
@@ -61,8 +65,9 @@ json_destroy :: proc(doc: ^Json_Document) {
 	for doc.blocks != nil {
 		block := doc.blocks
 		doc.blocks = block.previous
-		crypto.zero_explicit(mem.ptr_offset(cast(^byte)block, size_of(Json_Block)), block.used - size_of(Json_Block))
-		mem.free_with_size(block, block.size, doc.allocator)
+		size := block.size
+		crypto.zero_explicit(cast(^byte)block, size)
+		mem.free_with_size(block, size, doc.allocator)
 	}
 	doc^ = {}
 }
@@ -171,7 +176,7 @@ read_hex_digits :: proc(digits: string) -> (value: rune, ok: bool) {
 }
 
 @(private)
-decode_string :: proc(p: ^Json_Parser, out: ^Json_Out) -> Json_Error {
+decode_string :: proc(p: ^Json_Parser, out: ^Json_Out, unchanged: ^bool = nil) -> Json_Error {
 	for p.i < len(p.input) {
 		span := json_ascii_span(p.input[p.i:], false)
 		if span != 0 {
@@ -188,6 +193,7 @@ decode_string :: proc(p: ^Json_Parser, out: ^Json_Out) -> Json_Error {
 			return syntax(p, "in string")
 		case r != '\\':
 			if r == 0xfffd && width == 1 {
+				if unchanged != nil do unchanged^ = false
 				json_append_raw(out, "\uFFFD")
 			} else {
 				json_append_raw(out, p.input[p.i:p.i + width])
@@ -195,6 +201,7 @@ decode_string :: proc(p: ^Json_Parser, out: ^Json_Out) -> Json_Error {
 			p.i += width
 			continue
 		}
+		if unchanged != nil do unchanged^ = false
 		start := p.i
 		p.i += 1
 		if p.i == len(p.input) do return json_end()
@@ -234,13 +241,18 @@ decode_string :: proc(p: ^Json_Parser, out: ^Json_Out) -> Json_Error {
 
 @(private)
 json_string :: proc(p: ^Json_Parser) -> (string, Json_Error) {
+	if p.depth > p.levels {
+		p.i += 1
+		count: Json_Out
+		return "", decode_string(p, &count)
+	}
 	start := p.i + 1
 	span := json_ascii_span(p.input[start:], false)
 	tail := start + span
 	if tail == len(p.input) do return "", json_end()
 	p.i = tail + 1
 	if p.input[tail] == '"' {
-		if p.borrow do return p.input[start:tail], {}
+		if p.borrow != .None do return p.input[start:tail], {}
 		data, ok := json_alloc(p.doc, byte, span)
 		if !ok do return "", json_oom()
 		copy(data, p.input[start:tail])
@@ -249,7 +261,9 @@ json_string :: proc(p: ^Json_Parser) -> (string, Json_Error) {
 	// Escapes and invalid UTF-8 can change the length. Size only the suffix.
 	p.i = tail
 	count := Json_Out{used = span}
-	if err := decode_string(p, &count); err.kind != .None do return "", err
+	unchanged := true
+	if err := decode_string(p, &count, &unchanged); err.kind != .None do return "", err
+	if p.borrow == .UTF8 && unchanged do return p.input[start:p.i - 1], {}
 	data, ok := json_alloc(p.doc, byte, count.used)
 	if !ok do return "", json_oom()
 	copy(data[:span], p.input[start:tail])
@@ -337,12 +351,13 @@ push_value :: proc(p: ^Json_Parser, frames: ^[dynamic]Json_Frame, value: ^Json_V
 		value^, ready^ = new_value, true
 		return {}
 	}
-	if len(frames^) == 10_000 do return {.Syntax, "exceeded max depth", {}}
+	if p.depth == 10_000 do return {.Syntax, "exceeded max depth", {}}
 	state := Json_State.Array_First if b == '[' else Json_State.Object_First
 	first := len(p.items) if b == '[' else len(p.members)
 	frame := Json_Frame{start = p.i, first = first, state = state}
 	_, alloc_err := append(frames, frame)
 	if alloc_err != nil do return json_oom()
+	p.depth += 1
 	p.i += 1
 	return {}
 }
@@ -353,21 +368,24 @@ close_frame :: proc(p: ^Json_Parser, frames: ^[dynamic]Json_Frame, value: ^Json_
 	items: []Json_Value
 	members: []Json_Member
 	ok: bool
-	if kind == .Array {
-		items, ok = json_alloc(p.doc, Json_Value, len(p.items) - frame.first)
-		if !ok do return json_oom()
-		copy(items, p.items[frame.first:])
-		_ = resize(&p.items, frame.first)
-	} else {
-		members, ok = json_alloc(p.doc, Json_Member, len(p.members) - frame.first)
-		if !ok do return json_oom()
-		copy(members, p.members[frame.first:])
-		_ = resize(&p.members, frame.first)
+	if p.depth <= p.levels {
+		if kind == .Array {
+			items, ok = json_alloc(p.doc, Json_Value, len(p.items) - frame.first)
+			if !ok do return json_oom()
+			copy(items, p.items[frame.first:])
+			_ = resize(&p.items, frame.first)
+		} else {
+			members, ok = json_alloc(p.doc, Json_Member, len(p.members) - frame.first)
+			if !ok do return json_oom()
+			copy(members, p.members[frame.first:])
+			_ = resize(&p.members, frame.first)
+		}
 	}
 	p.i += 1
 	value^ = {kind = kind, raw = p.input[frame.start:p.i], items = items, members = members}
 	ready^ = true
 	pop(frames)
+	p.depth -= 1
 	return {}
 }
 
@@ -397,13 +415,15 @@ parse_document :: proc(p: ^Json_Parser, prefix: bool) -> Json_Error {
 		}
 		frame := &frames[len(frames) - 1]
 		if ready {
-			alloc_err: mem.Allocator_Error
-			if frame.state == .Array_After {
-				_, alloc_err = append(&p.items, value)
-			} else {
-				_, alloc_err = append(&p.members, Json_Member{frame.key, value})
+			if p.depth <= p.levels {
+				alloc_err: mem.Allocator_Error
+				if frame.state == .Array_After {
+					_, alloc_err = append(&p.items, value)
+				} else {
+					_, alloc_err = append(&p.members, Json_Member{frame.key, value})
+				}
+				if alloc_err != nil do return json_oom()
 			}
-			if alloc_err != nil do return json_oom()
 			ready = false
 		}
 		json_whitespace(p)
@@ -456,20 +476,27 @@ parse_document :: proc(p: ^Json_Parser, prefix: bool) -> Json_Error {
 
 // Raw values borrow input. Decoded text and nodes are owned by doc.
 json_parse :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix := false) -> Json_Error {
-	return json_parse_input(doc, input, allocator, prefix, false)
+	return json_parse_input(doc, input, allocator, prefix, .None, max(int))
 }
 
 // Like json_parse, with unescaped ASCII keys and strings aliasing input.
 // Keep input alive and unchanged while using doc. The caller owns wiping input.
 json_parse_borrowed :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix := false) -> Json_Error {
-	return json_parse_input(doc, input, allocator, prefix, true)
+	return json_parse_input(doc, input, allocator, prefix, .ASCII, max(int))
+}
+
+// Raw values and unescaped, valid UTF-8 strings borrow input. Only the first
+// levels of containers keep children. Deeper containers retain kind and raw text.
+json_outline :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, levels: int, prefix := false) -> Json_Error {
+	assert(levels >= 1)
+	return json_parse_input(doc, input, allocator, prefix, .UTF8, levels)
 }
 
 @(private)
-json_parse_input :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix, borrow: bool) -> Json_Error {
+json_parse_input :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix: bool, borrow: Json_Borrow, levels: int) -> Json_Error {
 	json_destroy(doc)
 	building := Json_Document{allocator = allocator}
-	parser := Json_Parser{input = string(input), doc = &building, borrow = borrow}
+	parser := Json_Parser{input = string(input), doc = &building, borrow = borrow, levels = levels}
 	err := parse_document(&parser, prefix)
 	if err.kind != .None {
 		json_destroy(&building)

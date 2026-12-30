@@ -25,8 +25,9 @@ formatted_error :: proc(parts: []string, kind: fault.Kind, a: mem.Allocator) -> 
 }
 
 @(private)
-parse_json :: proc(doc: ^gostd.Json_Document, b: []byte, a: mem.Allocator) -> fault.Error {
-	err := gostd.json_parse(doc, b, a)
+// When borrowing, the input must outlive the document.
+parse_json :: proc(doc: ^gostd.Json_Document, b: []byte, a: mem.Allocator, borrow := false) -> fault.Error {
+	err := gostd.json_parse_borrowed(doc, b, a) if borrow else gostd.json_parse(doc, b, a)
 	switch err.kind {
 	case .None: return {}
 	case .Out_Of_Memory: return fault.out_of_memory()

@@ -34,10 +34,15 @@ def scenarios(path):
     args = ["--scenarios", str(path)]
     if vectors:
         args.append("--reference-only")
-        paths = differential.discover([path], recursive=True)
-        print(f"CI vector mode omitted all four-role comparisons for {len(paths)} scenario definitions.",
-              flush=True)
-    return differential.main(args, vectors=vectors)
+    code = differential.main(args, vectors=vectors)
+    if vectors and code == 0:
+        for file in differential.discover([path], recursive=True):
+            case = differential.load_json(file)
+            if not differential.skip_reason(case):
+                redact = differential.Redactor(case.get("secrets", []))
+                oracle.omitted_live(len(differential.ROLE_PAIRS),
+                                    redact(f"role combinations for scenario {case['name']}"))
+    return code
 
 
 def parser_check():

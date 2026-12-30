@@ -260,3 +260,43 @@ TestRestoreE2E_MutationLockConflict :: proc(t: ^testing.T) {
 	_ = restore_from(t, &target, path, code = 12)
 	no_vault(t, target.data)
 }
+
+@(test)
+restore_names_file_of_failed_commit :: proc(t: ^testing.T) {
+	Failure :: struct {
+		step: storage.Step,
+		name: string,
+	}
+	failures := [5]Failure{
+		{.Rename, storage.META_FILE},
+		{.Rename, storage.CONFIG_FILE},
+		{.Rename, storage.VAULT_MARKER},
+		{.Open_Dir, storage.CONFIG_FILE},
+		{.Sync_Dir, storage.CONFIG_FILE},
+	}
+	for failure in failures {
+		root := temp(t)
+		defer drop(root)
+		if !expect_code(t, storage.ensure_layout(nil, root, A()), 0) do return
+		failed := failure
+		sys := storage.system()
+		sys.data = &failed
+		sys.fault = proc(data: rawptr, step: storage.Step, path: string) -> storage.Os_Code {
+			failure := (^Failure)(data)
+			if step != failure.step do return 0
+			if step == .Rename {
+				start := strings.last_index_byte(path, '/') + 1
+				if path[start:] != failure.name do return 0
+			}
+			return storage.IO_ERROR
+		}
+		r := fake_restored()
+		err := archive.commit_restored(&sys, root, &r, A())
+		tail := strings.trim_prefix(err.text, "commit restore file ")
+		end := strings.index_byte(tail, ':')
+		testing.expect(t, tail != err.text && end >= 0 && tail[:end] == failure.name, err.text)
+		_ = expect_code(t, err, fault.EXIT_IO)
+		no_vault(t, root)
+		assert_directory_size(t, root, 0)
+	}
+}

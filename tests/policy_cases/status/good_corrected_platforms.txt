@@ -1,0 +1,10 @@
+{"linux": ["vet"], "keychain": true, "evidence": ["I166"]}
+The Linux Secret Service adapter passed compiler checks for its targets and is not run by the project (D03).
+
+The four-role scenarios in `tests/scenarios/admin` check live keychain operations and session reuse between Go and Odin on Darwin arm64 (I166).
+
+Tests cover prompts on a pseudo-terminal. The oracle was run without a terminal, so prompts were not compared live. The project does not run kinko on Linux; D03 records the compiler and artifact checks.
+
+The Linux job runs only `mise run vet`.
+
+The project does not run it: by the 2026-12-29 decision D03 covers compiler and artifact checks only.

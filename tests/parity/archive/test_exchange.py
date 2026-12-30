@@ -1,4 +1,5 @@
 """Exchange archives with Go and compare malformed archive diagnostics."""
+import argparse
 import base64
 import hashlib
 import json
@@ -12,7 +13,8 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from oracle import ORACLE, Root, build, omitted_live, vector_mode
+import oracle
+from oracle import Root, build, omitted_live, vector_mode
 
 PASSWORD = b"archive-fixture-pw"
 PASSWORD_LINE = PASSWORD + b"\n"
@@ -57,13 +59,13 @@ def archive_entries(path):
 
 
 def exchange(root, odin):
-    checked(root.run(ORACLE, ["init"], stdin=PASSWORD_LINE * 2, env=NO_KEYCHAIN))
-    go_zip = backup(root, ORACLE, "go")
+    checked(root.run(oracle.ORACLE, ["init"], stdin=PASSWORD_LINE * 2, env=NO_KEYCHAIN))
+    go_zip = backup(root, oracle.ORACLE, "go")
     odin_zip = backup(root, odin, "odin")
     assert archive_entries(go_zip) == archive_entries(odin_zip)
     if unzip := shutil.which("unzip"):
         subprocess.run([unzip, "-tq", "-P", PASSWORD.decode(), str(odin_zip)], check=True)
-    for reader, path, target in ((odin, go_zip, "go-to-odin"), (ORACLE, odin_zip, "odin-to-go")):
+    for reader, path, target in ((odin, go_zip, "go-to-odin"), (oracle.ORACLE, odin_zip, "odin-to-go")):
         checked(root.run(reader, ["restore", "--current-stdin", "--include-bootstrap", str(path)],
                          at=target, stdin=PASSWORD_LINE, env=NO_KEYCHAIN))
         original = root.path / "data" / "vault"
@@ -101,14 +103,15 @@ def frames(raw):
         cursor += size
 
 
-def live_outcomes(root, sample, distinct):
+def live_outcomes(root, sample, distinct, selected):
     args = ["restore", "--current-stdin", str(sample)]
-    expected = []
-    for data in distinct:
-        sample.write_bytes(data)
-        result = root.run(ORACLE, args, env=NO_KEYCHAIN, stdin=PASSWORD_LINE, timeout=10)
+    program = oracle.unguarded_oracle()
+    expected = {}
+    for index in selected:
+        sample.write_bytes(distinct[index])
+        result = root.run(program, args, env=NO_KEYCHAIN, stdin=PASSWORD_LINE, timeout=10)
         assert result.code in (10, 11) and not result.stdout, (result.code, result.stderr)
-        expected.append((result.code, result.stderr.removesuffix(b"\n")))
+        expected[index] = (result.code, result.stderr.removesuffix(b"\n"))
     assert not (root.path / "data" / "vault" / ".kinko-vault-marker").exists()
     return expected
 
@@ -121,42 +124,76 @@ def outcome_digest(results):
     return digest.hexdigest()
 
 
-def compare_corpus(root, odin):
-    sample = root.path / "sample.zip"
-    vectors = vector_mode()
-    if vectors:
-        vector = json.loads((VECTORS / "go-corpus.json").read_bytes())
-        base = base64.b64decode(vector["base"], validate=True)
-    else:
-        checked(root.run(odin, ["make-corpus-base", str(sample)], env=NO_KEYCHAIN))
-        base = sample.read_bytes()
+def corpus_inputs():
+    vector = json.loads((VECTORS / "go-corpus.json").read_bytes())
+    base = base64.b64decode(vector["base"], validate=True)
     distinct = list(dict.fromkeys(mutations(base)))
-    expected = None if vectors else live_outcomes(root, sample, distinct)
-    # Repeat the complete corpus in a fixed shuffled order to cover parser
-    # instance lifetimes. Each distinct input is evaluated once by the oracle.
+    assert len(distinct) == vector["distinct"] == 3159
     order = list(range(len(distinct)))
-    rng = random.Random(7)
-    rng.shuffle(order)
+    random.Random(7).shuffle(order)
     order = (order * (60000 // len(order) + 1))[:60000]
+    return vector, distinct, order
+
+
+def validate_parts(split, count, inputs, order):
+    selected = [index for part in split for index in part]
+    assert len(split) == count and all(split), "missing corpus part"
+    assert sorted(selected) == list(range(inputs)), "corpus inputs must occur once"
+    covered = set(selected)
+    assert sum(index in covered for index in order) == 60000, "missing corpus reads"
+
+
+def parts(count):
+    _, distinct, order = corpus_inputs()
+    split = [range(i, len(distinct), count) for i in range(count)]
+    validate_parts(split, count, len(distinct), order)
+    return split
+
+
+def write_corpus(path, archives):
+    with path.open("wb") as output:
+        for data in archives:
+            output.write(struct.pack("<I", len(data)))
+            output.write(data)
+
+
+def compare_corpus(root, odin, part, count):
+    vector, distinct, order = corpus_inputs()
+    selected = set(parts(count)[part - 1])
+    vectors = vector_mode()
+    expected = {} if vectors else live_outcomes(root, root.path / "sample.zip", distinct, sorted(selected))
+    # Preserve the full shuffled order and lifetime check in every shard.
     corpus = root.path / "corpus"
-    with corpus.open("wb") as output:
-        for i in order:
-            output.write(struct.pack("<I", len(distinct[i])))
-            output.write(distinct[i])
+    write_corpus(corpus, (distinct[i] for i in order))
     result = checked(root.run(odin, ["check-corpus", str(corpus)], env=NO_KEYCHAIN, timeout=90))
-    outcomes = {}
+    outcomes = dict(expected)
     for i, actual in zip(order, frames(result.stdout), strict=True):
-        if expected is not None:
-            assert actual == expected[i], (i, actual, expected[i])
-        else:
-            assert actual == outcomes.setdefault(i, actual), (i, "inconsistent read")
+        assert actual == outcomes.setdefault(i, actual), (i, actual, outcomes[i])
     if vectors:
         assert len(outcomes) == vector["distinct"]
         assert outcome_digest(outcomes[i] for i in range(len(distinct))) == vector["sha256"]
         omitted_live(len(distinct), "malformed archive comparisons")
-    print("[effective]", json.dumps(dict(reads=len(order), distinct=len(distinct))))
-    print(f"Matched {len(order)} reads against {len(distinct)} distinct Go oracle outcomes"
+    reads = sum(i in selected for i in order)
+    print("[effective]", json.dumps(dict(case="corpus", part=part, parts=count,
+                                        reads=reads, distinct=len(selected))))
+    print(f"Matched {reads} reads against {len(selected)} distinct Go oracle outcomes"
           + (" in the checked-in vector" if vectors else ""))
+
+
+def fresh_base(root, odin):
+    sample = root.path / "fresh.zip"
+    checked(root.run(odin, ["make-corpus-base", str(sample)], env=NO_KEYCHAIN))
+    corpus = root.path / "corpus"
+    write_corpus(corpus, [sample.read_bytes()])
+    expected = (11, b"unexpected archive entry name: kinko-backup/example")
+    result = checked(root.run(odin, ["check-corpus", str(corpus)], env=NO_KEYCHAIN))
+    assert list(frames(result.stdout)) == [expected]
+    if vector_mode():
+        omitted_live(1, "fresh archive base comparisons")
+    else:
+        result = checked(root.run(oracle.ORACLE, ["restore", "--current-stdin", str(sample)],
+                                  stdin=PASSWORD_LINE, env=NO_KEYCHAIN), expected[0])
+        assert not result.stdout and result.stderr.removesuffix(b"\n") == expected[1]
 
 
 def exchange_with_vector(root, odin):
@@ -172,16 +209,40 @@ def exchange_with_vector(root, odin):
     omitted_live(2, "locked-vault archive interchange directions")
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--list-shards", action="store_true")
+    modes.add_argument("--interchange", action="store_true")
+    modes.add_argument("--corpus", choices=["all", *map(str, range(1, 7))])
+    args = parser.parse_args(argv)
+    vectors = vector_mode()
+    if args.list_shards:
+        listing = [{"id": "interchange", "args": ["--interchange"]}]
+        if vectors:
+            listing.append({"id": "corpus", "args": ["--corpus", "all"]})
+        else:
+            listing.extend({"id": f"corpus-{i}", "args": ["--corpus", str(i)]}
+                           for i, _ in enumerate(parts(6), 1))
+        print(json.dumps(listing))
+        return
+    if vectors and args.corpus not in (None, "all"):
+        parser.error("the vector archive corpus requires --corpus all")
+
     configured = os.environ.get("KINKO_TEST_ARCHIVE_PEER")
     odin = Path(configured) if configured else build("archive_peer")
-    with Root() as root:
-        if vector_mode():
-            exchange_with_vector(root, odin)
-        else:
-            exchange(root, odin)
-    with Root() as root:
-        compare_corpus(root, odin)
+    if args.corpus is None:
+        with Root() as root:
+            (exchange_with_vector if vectors else exchange)(root, odin)
+        with Root() as root:
+            fresh_base(root, odin)
+        print("[effective]", json.dumps(dict(case="interchange", directions=0 if vectors else 2)))
+    if not args.interchange:
+        count = 1 if vectors else 6
+        selected = range(1, count + 1) if args.corpus in (None, "all") else (int(args.corpus),)
+        for part in selected:
+            with Root() as root:
+                compare_corpus(root, odin, part, count)
 
 
 if __name__ == "__main__":

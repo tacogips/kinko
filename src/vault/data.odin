@@ -204,7 +204,7 @@ load_encrypted :: proc(sys: ^storage.System, data_dir, name, aad: string, dek: ^
 	path, ae := storage.vault_path(data_dir, name, a)
 	if ae != nil do return nil, fault.out_of_memory()
 	defer delete(path, a)
-	blob, err := storage.read_file(sys, path, a)
+	blob, err := storage.read_envelope(sys, path, a)
 	if err.kind != .None do return nil, err
 	defer delete(blob, a)
 	return open_blob(dek[:], string(blob), aad, a)

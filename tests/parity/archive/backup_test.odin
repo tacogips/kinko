@@ -150,50 +150,57 @@ pad_archive_source :: proc(t: ^testing.T, path: string, size: i64) -> bool {
 }
 
 @(test)
-backup_enforces_restore_entry_size_limit :: proc(t: ^testing.T) {
-	for bootstrap in ([2]bool{true, false}) {
-		source, target: Fixture
-		prepare(t, &source)
-		defer finish(&source)
-		prepare(t, &target, false)
-		defer finish(&target)
-		fixture_values(t, &source, true)
-		original := vpath(t, source.data, storage.VAULT_FILE)
-		defer delete(original, A())
-		restored := vpath(t, target.data, storage.VAULT_FILE)
-		defer delete(restored, A())
-		input := source.config if bootstrap else original
-		output := target.config if bootstrap else restored
-		entry := BOOTSTRAP if bootstrap else NAMES[2]
+backup_enforces_bootstrap_restore_entry_size_limit :: proc(t: ^testing.T) {
+	check_restore_entry_size_limit(t, true)
+}
 
-		if !pad_archive_source(t, input, archive.MAX_ENTRY_SIZE) do return
-		path := backup_to(t, &source, source.out)
-		defer delete(path, A())
-		if !restore_from(t, &target, path, include = true) do return
-		fixture_values(t, &target, false)
-		{
-			expected, actual := read(t, input), read(t, output)
-			defer delete(expected, A())
-			defer delete(actual, A())
-			testing.expect_value(t, len(actual), archive.MAX_ENTRY_SIZE)
-			testing.expect(t, bytes.equal(expected, actual))
-		}
+@(test)
+backup_enforces_vault_restore_entry_size_limit :: proc(t: ^testing.T) {
+	check_restore_entry_size_limit(t, false)
+}
 
-		if !pad_archive_source(t, input, archive.MAX_ENTRY_SIZE + 1) do return
-		dest := join(t, source.root, "too-large")
-		defer delete(dest, A())
-		stdout, stderr: bytes.Buffer
-		bytes.buffer_init_allocator(&stdout, 0, 0, A())
-		defer bytes.buffer_destroy(&stdout)
-		bytes.buffer_init_allocator(&stderr, 0, 0, A())
-		defer bytes.buffer_destroy(&stderr)
-		err := invoke(&source, PASSWORD + "\n", &stdout, &stderr, archive.Backup_Options{dest, STDIN_PASSWORD})
-		testing.expect(t, strings.contains(err.text, entry))
-		testing.expect(t, strings.contains(err.text, "maximum allowed size"))
-		_ = expect_code(t, err, fault.EXIT_IO)
-		testing.expect_value(t, bytes.buffer_to_string(&stdout), "")
-		absent(t, dest)
+check_restore_entry_size_limit :: proc(t: ^testing.T, bootstrap: bool) {
+	source, target: Fixture
+	prepare(t, &source)
+	defer finish(&source)
+	prepare(t, &target, false)
+	defer finish(&target)
+	fixture_values(t, &source, true)
+	original := vpath(t, source.data, storage.VAULT_FILE)
+	defer delete(original, A())
+	restored := vpath(t, target.data, storage.VAULT_FILE)
+	defer delete(restored, A())
+	input := source.config if bootstrap else original
+	output := target.config if bootstrap else restored
+	entry := BOOTSTRAP if bootstrap else NAMES[2]
+
+	if !pad_archive_source(t, input, archive.MAX_ENTRY_SIZE) do return
+	path := backup_to(t, &source, source.out)
+	defer delete(path, A())
+	if !restore_from(t, &target, path, include = true) do return
+	fixture_values(t, &target, false)
+	{
+		expected, actual := read(t, input), read(t, output)
+		defer delete(expected, A())
+		defer delete(actual, A())
+		testing.expect_value(t, len(actual), archive.MAX_ENTRY_SIZE)
+		testing.expect(t, bytes.equal(expected, actual))
 	}
+
+	if !pad_archive_source(t, input, archive.MAX_ENTRY_SIZE + 1) do return
+	dest := join(t, source.root, "too-large")
+	defer delete(dest, A())
+	stdout, stderr: bytes.Buffer
+	bytes.buffer_init_allocator(&stdout, 0, 0, A())
+	defer bytes.buffer_destroy(&stdout)
+	bytes.buffer_init_allocator(&stderr, 0, 0, A())
+	defer bytes.buffer_destroy(&stderr)
+	err := invoke(&source, PASSWORD + "\n", &stdout, &stderr, archive.Backup_Options{dest, STDIN_PASSWORD})
+	testing.expect(t, strings.contains(err.text, entry))
+	testing.expect(t, strings.contains(err.text, "maximum allowed size"))
+	_ = expect_code(t, err, fault.EXIT_IO)
+	testing.expect_value(t, bytes.buffer_to_string(&stdout), "")
+	absent(t, dest)
 }
 
 @(test)

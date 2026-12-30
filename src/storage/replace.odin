@@ -159,6 +159,23 @@ commit_file :: proc(sys: ^System, staged, path: string, allocator: mem.Allocator
 	return op.outcome, op.err
 }
 
+// Renames in order, then syncs dir once. All targets are in dir.
+commit_files :: proc(sys: ^System, dir: string, staged, targets: []string, outcomes: []Replace_Outcome, allocator: mem.Allocator) -> Error {
+	assert(len(staged) == len(targets) && len(targets) == len(outcomes))
+	for &outcome in outcomes do outcome = .Not_Replaced
+	for target, i in targets {
+		rename := Replace_Op{staged = staged[i], target = target, allocator = allocator, phase = .Rename}
+		replace_step(sys, &rename)
+		outcomes[i] = rename.outcome
+		if rename.err.kind != .None do return rename.err
+	}
+	op := Replace_Op{dir = dir, allocator = allocator, phase = .Open_Dir, outcome = .Replaced_Unsynced}
+	for op.phase == .Open_Dir || op.phase == .Sync_Dir do replace_step(sys, &op)
+	if op.err.kind != .None do return op.err
+	for &outcome in outcomes do outcome = .Replaced
+	return {}
+}
+
 replace_file :: proc(sys: ^System, path: string, data: []byte, allocator: mem.Allocator) -> (Replace_Outcome, Error) {
 	dir, ae := gostd.dir_path(path, allocator)
 	if ae != nil do return .Not_Replaced, fault.out_of_memory()

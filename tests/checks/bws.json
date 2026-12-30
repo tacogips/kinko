@@ -178,13 +178,6 @@
     }
   ],
   "scripts": [
-    [
-      "python",
-      "-B",
-      "tests/differential.py",
-      "--scenarios",
-      "tests/scenarios/bws",
-      "--reference-only"
-    ]
+    {"argv": ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/bws", "--reference-only"], "covered_by": "cli"}
   ]
 }

@@ -12,7 +12,9 @@ It covers matrix rows C44-C52, F15-F23, G04, G21-G27, G36-G38 and suites T03, T1
 
 Everything on disk stays interchangeable with Go: folder records, storage directories, image secrets, lock files and archives. The port differs from Go only where the table [Deviations from Go](#deviations-from-go) says so. Five of those entries (V1, V2, V3, V5, V7) fix defects that were reproduced with the Go oracle.
 
-Both packages exist and are in use. The second iteration changes three things:
+Both packages exist, are in use and passed their functional checks. The third iteration changes only how they are measured: row X19 and the timing part of A4, see [Benchmarks](#benchmarks). It changes no archive byte, message, exit code, proof or model. The fault sweep of the restore commit gets stricter, without a change of the code it tests, see [Commit of a restore](#commit-of-a-restore). One change of that commit is prepared and is made only if a measurement asks for it, see [Directory syncs of a restore](#directory-syncs-of-a-restore).
+
+The second iteration changed three things:
 
 | Audit item | Change | Sections |
 |---|---|---|
@@ -865,7 +867,25 @@ There is no model for this. The state is small enough to test every case on the 
 - after a reported failure without a crash, nothing of this attempt remains;
 - a file that existed before has the same content, inode and mode.
 
-Mutants for this test: commit the marker first; remove the marker last in the rollback.
+`Sync_Dir` needs its own check. A file system in use shows a rename at once, also without a sync, so none of the three conditions notices a missing one: with every directory sync of `commit_file` removed, the present sweep still passes (tried). `Fault_Sweep` therefore gets three more fields, filled by `sweep_hook`, which runs before each operation:
+
+| Field | Value |
+|---|---|
+| `last_data_rename` | Step number of the last `Rename` whose target is not the marker. Each one resets `data_sync` to 0 |
+| `data_sync` | First `Sync_Dir` after `last_data_rename` and before `marker_rename` |
+| `marker_sync` | First `Sync_Dir` after `marker_rename` |
+
+`marker_rename` exists already. `restore_commit_fault_sweep` checks, in addition to the rules above:
+
+| Run | Check | Diagnostic |
+|---|---|---|
+| Without a fault | `0 < last_data_rename < data_sync < marker_rename` | `the data files must be synced before the marker is renamed` |
+| Without a fault | `marker_rename < marker_sync` | `the marker must be synced` |
+| Fault at step `i < marker_rename` of the run without a fault, both as a single failure and as a crash | This run never reaches the rename of the marker | `a failure before the marker must stop the commit` |
+
+The last rule makes the order real: the sync must have succeeded, not only have been called. These checks hold for the present code with four syncs and for the [variant with two](#directory-syncs-of-a-restore), so they are added in any case.
+
+Mutants for this test, in `test_commit_mutants.py`: commit the marker first; remove the marker last in the rollback; new, leave out the directory syncs (in `replace_step`, `.Replaced_Unsynced, .Open_Dir` becomes `.Replaced, .Done`), which must fail with the first new diagnostic. An entry of `MUTANTS` gets the source file as a third value, because the new one is in `src/storage/replace.odin`.
 
 ### Known answers
 
@@ -942,6 +962,20 @@ scripted_exit   :: proc(s: ^Exit_Script) -> folder.Owner_Exit // waits until the
 - **Memory:** all suites with address sanitizer and `ODIN_TEST_FAIL_ON_BAD_MEMORY`, by `mise run verify:safety`.
 - **macOS image test** `tests/hdiutil`: register, unlock, write a file, status through both spellings, lock, unlock again and read it, busy detach, remove. It uses a temporary data directory, the in-memory secret store and a fixed DEK. A `finally` step detaches every image below the temporary root, checks `hdiutil info`, and only then deletes. It runs alone and takes about 10 s. A second case mounts an image that the oracle created and the reverse.
 
+- **Benchmark driver (A4):** new file `tests/test_bench.py`, with scripted programs in place of kinko and with made-up blocks. The existing benchmark tests in `tests/test_differential.py` stay; only the two expected texts for `go_ns` in `test_in_process_labels_baseline_and_quick` change, see [Report and samples](#report-and-samples). It needs no `machine`, because it checks no real time. A test that calls `bench.main` sets or removes `KINKO_CI_ORACLE_MODE` with `mock.patch.dict` and captures the output. The hosted run and the rehearsal set `vectors`, and there `--reference-only` skips Go cases and prints omission lines. The file passes in both modes with the same number of tests.
+  - *Order:* members rotate, programs alternate, the reset happens before every command, warm-up blocks are not counted, and nothing overlaps.
+  - *Pairing of control and workload,* in `costs`: a disturbance added to all samples of one block cancels, so all costs are equal. A mutant of `costs` that takes the control of the next block gives unequal costs and so fails. Swapping the controls of two blocks changes exactly these two costs.
+  - *Pairing of Go and Odin,* in `judge`: 20 blocks with `d[i] = 5 * (7 * i % 20)`, `base[i] = 100 + d[i]`, `odin[i] = 115 + d[i]` and limit 1.2. Nothing was subtracted, so the disturbance is still in both lists. The verdict is `within`, because each resample has `median(odin) - median(base) = 15`. The mutant replaces `resample` by one that draws the block numbers of `base` and `odin` separately; its interval contains 0, it says `inconclusive` and so fails.
+  - *Labels of a program:* `minus` lowers only `of`; with `to` smaller than `minus` the base stays positive. A `minus` larger than `of` is `inconclusive`, never `within`. The samples have `cpu_ns` `null` and the report has no CPU ratio. `no_limit` gives the verdict `none` and no excess.
+  - *Missing control:* `minus` or `of` without a member, a block without the control, and a control with exit 0, with another `stderr` or below `min_peak` are errors without a verdict.
+  - *Unstable base:* Go costs around zero give `inconclusive` and an `unbounded` or `undefined` ratio, never a crash or `within`, also if Odin's costs are more negative.
+  - *Known slowdown:* costs of 0.8, 1.5 and 2 times Go with little noise give `within`, `above`, `above`; exactly 1.2 with noise gives `inconclusive`; 9 blocks give `inconclusive`. A mutant that judges by the point estimate must fail at 1.2.
+  - *Peak:* one sample above the limit fails, although the medians are equal.
+  - *Format:* each wrong form of every new field; `move` with no match, two matches and an existing target; a setup `program` that is not registered.
+  - *Options:* `--only` keeps the needed control; samples have the order of execution; an existing samples file is refused; the exit codes of `--require-limits`.
+  - *Samples file:* one file with a group, a plain case with `lines`, a `go_ns` case, a `labels` case with `compare` and the startup case, so with several programs. `--from` prints the same report as the run. The keys at every level equal the lists under [Samples file](#samples-file). Each path, argument, environment value and secret of the cases has a unique marker, and none occurs in the file. `--from` refuses an unknown or missing key at every level, a wrong type, an unknown and an unused program, and a block with a missing or repeated sample. A command that fails in the third block leaves two blocks and `"complete": false`; then `--from` gives no verdict and exits 1.
+  - *Historical:* a `go_ns` case never has a verdict and says that its value is historical.
+
 #### Element documents
 
 The 16 documents that the audit compared (I134) are `{"KEY":[ELEMENT]}` for both values of `KEY`, `folders` and `FOLDERS`, with each of these elements:
@@ -986,7 +1020,7 @@ Rows of the [parity matrix](../../impl-plans/active/odin-migration-parity.md) of
 | G24, G26, T18, T18:11 | `TestLinuxFolderBackendUnavailable` with the generic backend, `odin check` for both Linux targets | None under D03 |
 | X05 | The table above; V1 in `tests/hdiutil` through a case alias or a link; V3 `foreground_exit_signals_and_closed_stdout`; V8 `retains_storage_after_config_replaced_but_unsynced`; V10 `folder_add_refuses_invalid_utf8`; V14 `whole_plist_and_entity_validation` | nothing |
 | X09 | V5 `backup_rejects_destination_under_case_alias`, `backup_destination_file_rules`; V6 `overlap_is_refused_before_decryption`; V7 scenario 2; V9 `manifest_windows_backslashes_and_type_errors`; V11 `backup_writer_fault_sweep`; V17 `restore_rejects_residual_session_token` and its neighbours; V18 `backup_enforces_restore_entry_size_limit`; V20 the new tests, all in `tests/parity/archive` | None under D03 |
-| X19 | [Benchmarks](#benchmarks) after A4 | nothing |
+| X19 | Memory: I146, I170. Time: the [acceptance run](#acceptance-of-a4) of the third iteration | The acceptance run |
 
 An open native run is recorded once under D02 or D03. It is not a reason to skip or weaken a local check.
 
@@ -1008,32 +1042,299 @@ Scenarios with an unlocked session use the keychain and follow the cleanup rules
 
 ## Benchmarks
 
-Build with `-o:speed` and compare with `~/.builds/kinko-oracle/kinko-go.bin`. One warm-up, 20 runs, alternating the programs. Report median, spread and peak memory. All cases work on a locked temporary vault or a copy of it, without the keychain.
+### What was wrong with the old measurement
 
-| Case | Command |
+Up to iteration 2 every case ran once per program and round with the normal key derivation (Argon2id, 64 MiB, 3 passes, 0.1 to 0.6 s on a busy host). `vault-one-kdf`, itself a complete small backup, was measured in separate rounds and subtracted as "the derivation". So the small backup was compared with itself, the control was not paired with the case, and the noise of two derivations hid an archive cost of 2 to 10 ms. The large restore ended at 1.212 times Go with an interval from 0.856 to 1.568 (I177), which proves nothing.
+
+Three changes fix this:
+
+1. **A control that does one derivation and no archive work:** `backup --current-stdin` with a wrong password. It starts, takes the mutation lock, reads the metadata, derives one key, fails to unwrap and exits 10 before `collect`.
+2. **Blocks.** One block runs the control and all four workloads with both programs. Costs are differences within a block, and the statistics resample whole blocks.
+3. **A second fixture with the cheapest derivation** (1 pass, 8 KiB, 1 lane), which both programs accept on reading. It removes the derivation instead of subtracting it. A real vault never gets these values: `init` and `password change` keep their minimum.
+
+### Fixture
+
+`tests/bench/archive/main.odin` (`bench_archive`) gets a second mode. The runner puts `--kinko-dir DIR --config FILE` before the arguments, so the program reads its directory from there and never has a default:
+
+| Arguments after the two options | Result |
 |---|---|
-| Small backup | `backup --current-stdin` of an empty vault |
-| Large backup | the same with 2,000 values of 8 KiB |
-| Small and large restore | `restore --current-stdin` of these archives into a new directory |
-| ZipCrypto | `encrypt` and `decrypt` of 64 MiB in memory, per MiB |
+| none | The ZipCrypto microbenchmark, unchanged |
+| `fixture COUNT SIZE PASSES MEMORY_KIB` | Always one lane. Reads one password line from stdin, then `storage.ensure_layout`, `vault.init_vault` with these parameters, `load_meta`, `unwrap_dek`, COUNT times `put_secret` (`ARCHIVE_KEY_<i>`, SIZE bytes of `0123456789abcdef`, profile `default`, path `/fixture`), `save_vault` |
 
-One key derivation of about 0.1 s dominates the small cases, and the vault design found it somewhat slower in Odin. Subtract it with the vault benchmark before judging the archive code. No case may need more than 1.2 times the time of Go apart from the derivation, or more peak memory than Go. First measurement on Apple arm64 with `-o:speed`: ZipCrypto 123 ms and `core:hash.crc32` 1.7 ms for 64 MiB. ZipCrypto cannot be vectorized, because each byte depends on the previous one.
+Anything else, an existing `vault/meta.v1.json`, or a SIZE that is not a multiple of 16 exits 2. Wipe the DEK and the password as in `src/archive`. `init_vault` already takes the parameters; no file in `src` changes. The vault is locked and has no session, so the cases need no keychain, no `import` and no `unlock`. 2,000 values of 8 KiB give a `vault.v1.bin` of 21,902,689 bytes, the empty vault has 137.
 
-**Acceptance of A4.** Run `mise run bench -- --cases tests/bench/archive.json` on the final release build, foreground and alone on the machine. It uses one warm-up and 20 alternating samples and reports median, spread and peak memory. `archive-backup-large` is the case of I137 (173.2 against 136.2 MiB). The program runs need the `machine` resource of the [verification design](design-odin-verification.md) and are no part of `mise run test`; the suite has the deterministic memory test instead. Subtract `vault-one-kdf`, measured in the same run, for the time without the derivation.
+### Case format
 
-First measurement of the prototype, backup of a locked vault, medians and peak memory, load 25 to 35, one warm-up and 20 alternating samples (5 for 64 MiB). `vault.v1.bin` was filled up to the given size, because `backup` does not open it:
+`scripts/bench.py` gets a third kind of case beside `run` and `program`: a **group**. An unknown field stays an error.
 
-| Case | Go | Before | Prototype |
+```json
+{"name": "archive-minimal-kdf", "secrets": ["archive-benchmark-fixture"],
+ "env": {"KINKO_KEYCHAIN_PREFLIGHT": "off"}, "peak_limit": 1.0,
+ "setup": [
+  {"program": "bench_archive", "at": "large", "args": ["fixture", "2000", "8192", "1", "8"],
+   "stdin": "archive-benchmark-fixture\n", "exit": 0},
+  {"at": "large", "args": ["backup", "--current-stdin", "{root}/made/large"],
+   "stdin": "archive-benchmark-fixture\n", "exit": 0},
+  {"move": {"made/large/kinko-backup-*.zip": "archives/large.zip"}}],
+ "reset": ["backups", "at/copy"],
+ "members": {
+  "control": {"at": "small", "args": ["backup", "--current-stdin", "{root}/backups"],
+              "stdin": "wrong-password-fixture\n", "exit": 10, "stderr": "current password is invalid\n"},
+  "restore-large": {"at": "copy", "args": ["restore", "--current-stdin", "{root}/archives/large.zip"],
+                    "stdin": "archive-benchmark-fixture\n", "exit": 0}},
+ "compare": [{"name": "restore-large", "of": "restore-large", "limit": 1.2}]}
+```
+
+| Field | Rule |
+|---|---|
+| `members` | At least one name with a command step. `differs`, `save`, `masks` and `archives` are not allowed. `stderr` is an optional text that the whole stream must equal; without it only the exit code counts |
+| `min_peak` in a member | Every sample of both programs needs at least this peak memory. The normal control has 67108864: a run that skipped the derivation cannot reach it |
+| `compare` | A nonempty list with distinct names, see below. Also allowed in a `program` case with `labels`, not in one with `go_ns` |
+| `peak_limit` | Optional, also for a plain `run` case, never for `program`. The highest peak of Odin divided by that of Go, for each member, may not be larger |
+| `limit` | In a plain `run` case: as a comparison of that command without control |
+| Setup step `program` | A step whose binary is a registered program instead of kinko. Setup only |
+| Setup step `move` | Each pattern below the root must match exactly one file, the target must not exist. `save` cannot replace it: two archives of the same second have the same name, and `save` refuses equal values |
+
+Names of cases, members, labels and comparisons match `[A-Za-z0-9][A-Za-z0-9._-]*`, as all present ones do. So `CASE/COMPARISON` is unambiguous and no name is a path.
+
+A comparison has these fields:
+
+| Field | Meaning |
+|---|---|
+| `name`, `of` | Name in the report and in `--only`; the member that is judged |
+| `minus` | Optional member, other than `of` and `to`, subtracted from `of` within the same block. In a group it is subtracted from `of` of both programs. In a `program` case it is subtracted **only from `of`, never from `to`** |
+| `limit` | Largest ratio to Go. Alternatively `no_limit` with a nonempty reason; exactly one of the two |
+| `advisory` | Optional, with `limit`: only `above` fails, `inconclusive` does not |
+| `bytes` | Optional size difference. The report adds the cost per MiB |
+| `to` | Only and always in a `program` case, where the labels are the members and one run of the program is one block. The cost is compared with this label instead of with Go |
+| `allowance_ns` | Optional, needs `limit` and `allowance_reason`. A fixed amount added to the right side |
+
+The two sides of a comparison in block `i` are:
+
+| Case | `base[i]` | `odin[i]` |
+|---|---|---|
+| Group | Go: `of - minus` | Odin: `of - minus` |
+| Plain `run` with `limit` | Go: the command | Odin: the command |
+| `program` | label `to`, unchanged | label `of - minus` |
+
+`to` and `allowance_ns` are for the one-shot measurements of [sync-run](design-odin-sync-run.md) (X25). There `push-commit-N` contains the durable lock, but `load-plan-N` never takes it (`load_and_plan` in `tests/bench/sync-run/main.odin`). Subtracting the lock from both would lower the base by time that it does not contain, possibly below zero. For every size sync-run can write two comparisons with `"of": "push-commit-N", "to": "load-plan-N"`: one without `minus`, which keeps the original ratio of I171, and one with `"minus"` and its label for the lock. A program whose base needs a reduction prints a label that is already reduced; there is no field for it.
+
+Plain `run` and `program` cases without the new fields behave as before.
+
+### Measuring
+
+- Each program has its own root and makes its own fixture. `reset` is restored before every command, outside the measured time.
+- Block `i` starts with member `i` modulo the number of members and goes round. For each member the two programs run directly after each other; Go is first in even blocks, Odin in odd ones. Plain cases keep Go first, because documented deviations need its snapshot.
+- The warm-up is whole blocks. Nothing runs at the same time: parallel samples would disturb each other. If any command fails, the group fails and has no verdict. A sample is never dropped as an outlier.
+- Each case reports the load average before and after.
+
+```python
+class Sample(NamedTuple): ns: int; cpu_ns: int | None; peak: int | None
+Block = dict[tuple[str, str], Sample]                 # (member, "Go" or "Odin")
+
+def run_group(case, programs, *, warmup, count, reference_only=False) -> Iterator[Block]  # measured blocks only
+def costs(blocks, program, of, minus=None) -> list[int]  # one per block; a missing sample is Invalid
+def resample(rng, base, odin) -> tuple[list, list]       # one draw of block numbers, used for both lists
+def judge(base, odin, limit: float | None, *, seed: str, allowance_ns=0, positive=False) -> Verdict
+
+@dataclass(frozen=True)
+class Verdict:
+    base_ns: float; odin_ns: float          # medians of the costs
+    nonpositive: tuple[int, int]            # blocks with a cost <= 0
+    unstable: float                         # share of resamples that rule 2 below counts
+    ratio: float | None; ratio_low: float | None; ratio_high: float | None
+    excess_ns: float | None; excess_low: float | None; excess_high: float | None  # None without a limit
+    verdict: str                            # within, above, inconclusive, or none without a limit
+```
+
+- `run_group` yields each block when it is complete, so the blocks before a failure are kept for the samples file.
+- Plain `run`, `program` and startup cases still go through `benchmark` and `Samples`, which additionally keeps the CPU time and the peak of each run. One function turns them into blocks: a plain case has its own name as the only member; one run of a `program` gives one sample per label, all with `"Odin"`.
+- **`cpu_ns` is `None` for every label of a `program` and for the startup case.** `wait4` knows only the CPU time of the whole process, with the fixture and all sizes, so it belongs to no label. `peak` of a label is that of the whole process, as in the report today. It is `None` only for the startup case.
+- For a `program` comparison call `judge(costs(blocks, "Odin", to), costs(blocks, "Odin", of, minus), limit, positive=True, ...)`.
+
+### Statistics
+
+For a comparison, `g[i]` and `o[i]` are `base[i]` and `odin[i]` of the table under [Case format](#case-format). Without `limit` (`no_limit`), `judge` gets `None`: the ratio and its interval are calculated as usual, the three excess values are `None`, and the verdict is `none`.
+
+1. The estimate is `ratio = median(o) / median(g)` and `excess = median(o) - limit * median(g) - allowance`.
+2. Draw 10,000 resamples of `n` block numbers with replacement. A drawn block brings its samples of all members and both programs. `random.Random(seed)` with the text `CASE/COMPARISON/42` makes the result repeatable and independent of the order of cases.
+3. Each interval goes from the 250th to the 9,750th of the sorted 10,000 values (95 %). For the ratio a resample with `median(g) <= 0` counts as infinite. An infinite bound is printed as `unbounded`; if the observed `median(g)` over all blocks of the run is at most 0, the estimated ratio is `undefined` and is not calculated.
+4. The verdict uses the excess, not the ratio, because it needs no division:
+
+| First rule that applies | Verdict |
+|---|---|
+| Fewer than 10 blocks, or `--quick` | `inconclusive` |
+| More than 2.5 % of the resamples have `median(g) <= 0`, or with `positive` also `median(o) <= 0` | `inconclusive`; the report adds `unstable` |
+| upper bound of the excess at most 0 | `within` |
+| lower bound of the excess above 0 | `above` |
+| otherwise | `inconclusive` |
+
+The second rule can only apply with `minus`, because every raw sample is at least 1 ns. `positive` is set for `program` cases: there `minus` is a part of `of`, so a control that is larger than the whole shows a wrong control. Without this rule it would pass as `within`.
+
+CPU time (user and system) gets the same ratio and interval, but no verdict. A comparison without `cpu_ns` has no CPU ratio, and its line is left out. It barely depends on foreign load and shows whether a wide interval comes from the code or from waiting for the disk.
+
+The rule was tried on real blocks, resampled and scaled to a known ratio, 100 trials for each of four comparisons:
+
+| True ratio, limit 1.2 | 20 blocks | 60 blocks |
+|---|---|---|
+| 0.8 | `within` 35 to 100, never `above` | `within` 88 to 100, never `above` |
+| 1.2 | `within` 0 to 2, `above` 2 to 4 | `within` 0 to 4, `above` 1 to 4 |
+| 1.5 | `above` 28 to 79, never `within` | `above` 71 to 99, never `within` |
+| 2.0 | `above` 84 to 100, never `within` | `above` 99 to 100, never `within` |
+
+So a wrong pass is rare, and a real slowdown of moderate size can need the repetition with 60 blocks.
+
+### Report and samples
+
+| Option | Effect |
+|---|---|
+| `--only NAME...` | Only these cases or comparisons (`CASE/COMPARISON`). A group then runs just the members they need. An unknown name is an error |
+| `--runs N` | Measured rounds of the selected cases, instead of `runs` |
+| `--samples FILE` | Writes all samples, also of a run that failed later. The file must not exist, mode 0600 |
+| `--from FILE` | Prints the report of such a file again and measures nothing. Only `--require-limits` may be combined with it |
+| `--require-limits` | Exit 1 if a verdict is `above`, a peak limit is broken, or a verdict without `advisory` is `inconclusive`. Refused together with `--quick` and `--reference-only`. Without the option only errors change the exit code, as today |
+
+For each member the report prints median, 5th and 95th percentile, minimum and peak of both programs. For each comparison it prints both costs in ms, the ratio with interval, the CPU ratio with interval, the excess with interval, the number of nonpositive blocks, the share of unstable resamples and the verdict. Without a limit it prints the reason in place of the excess.
+
+**Historical values.** `go_ns` stays for programs without a live reference. Its lines are now `Go LABEL: recorded N ns, historical Go value, not measured in this run`, and the ratio `1.500x Go` carries no `(slower)`. A plain case with a live reference keeps `(slower)`. No verdict may use `go_ns`. This changes one existing test, `test_in_process_labels_baseline_and_quick` in `tests/test_differential.py`: it demands `1.500x Go (slower)` today. It then demands a line with `1.500x Go` and no line with `(slower)`, and keeps `recorded 38 ns` with the new words after it.
+
+`--reference-only` runs only Go and prints members without comparisons. In vector mode a group counts members times rounds as omitted.
+
+#### Samples file
+
+The file is written from this list and from nothing else. A field of a case that is not listed here, such as `files`, `links`, `setup`, `reset`, `env`, `secrets`, `run` or the steps of the members, never reaches it, and neither does a field that a later version of the case format adds.
+
+```json
+{"version": 1, "quick": false, "reference_only": false,
+ "programs": {"Go": {"sha256": "...", "bytes": 1}, "kinko": {"sha256": "...", "bytes": 1},
+              "bench_archive": {"sha256": "...", "bytes": 1}},
+ "cases": [
+  {"name": "archive-minimal-kdf", "kind": "group", "complete": true, "warmup": 1, "runs": 20,
+   "uses": {"Go": "Go", "Odin": "kinko"}, "helpers": ["bench_archive"],
+   "members": ["control", "restore-large"], "min_peak": {}, "peak_limit": 1.0,
+   "compare": [{"name": "restore-large", "of": "restore-large", "limit": 1.2}],
+   "load": [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]],
+   "blocks": [[["control", "Go", 9000000, 8000000, 7000000], ["control", "Odin", 8000000, 7000000, 3000000]]]}]}
+```
+
+The programs are a map, because one run measures several: `archive.json` alone uses the Go binary, `kinko` and `bench_archive`. The key `Go` is the oracle; every other key is the registered name.
+
+| Field of a case | Present | Value |
+|---|---|---|
+| `name`, `complete` | always | `complete` is false if a command failed. The text of the error is not stored, because it can contain a path |
+| `kind` | always | `group`, `run`, `program` or `startup` |
+| `warmup`, `runs` | always | The numbers that were used, after `--runs` and `--quick` |
+| `uses` | always | Which program of the map ran as `Go` and as `Odin`. For `program` and with `--reference-only` one entry. For `startup` it is `{"fake_bws": "fake_bws"}` |
+| `helpers` | always | Sorted names of the other registered programs from `links` and setup steps, possibly none |
+| `members` | always | The members that ran, or the labels. For `run` and `startup` the name of the case |
+| `load` | always | Load average before and after, three numbers each |
+| `blocks` | always | In the order they ran. Each block lists its samples in order: member, program, `ns`, `cpu_ns`, `peak`. The last two may be `null` as defined for `Sample` |
+| `compare` | `group`; optional for `program` | The selected comparisons with exactly the fields of the [case format](#case-format) |
+| `min_peak` | `group` | Members with this limit, possibly none |
+| `peak_limit` | optional for `group` and `run` | As in the case |
+| `limit` | optional for `run` | As in the case |
+| `go_ns`, or `no_reference` | `program`, exactly one | As in the case |
+| `line_deltas` | `run` with `lines` | `{"calls.log": {"Go": [1], "Odin": [1]}}`, one count per block |
+
+- **Line files** have a path in the case (`bin/calls.log`). Only the last element is stored, and the report prints the same name, in a live run too. The last elements of one case must be distinct and contain no `{`; a violation is an error of the case file.
+- **Texts** (`no_limit`, `allowance_reason`, `no_reference`) are constants of the checked-in case. They pass through the redactor of the case.
+- **`--from`** checks the file as strictly as a case file: exactly these keys for the kind, types (a boolean is no number), names, comparisons that refer to listed members, one sample for each member and program in each block, `runs` blocks if `complete`, and otherwise fewer. Each program in `uses` and `helpers` is in the map, and the map has no other. It then prints the same lines for every case as the run that wrote it, except for skipped cases and the final count. Seeds use only stored names, so the intervals are equal. An incomplete case prints `INCOMPLETE NAME: N of M blocks, no verdict` and makes the exit code 1.
+
+### Cases of this area
+
+`tests/bench/archive.json` has two groups with the same members `control`, `backup-small`, `restore-small`, `backup-large` and `restore-large`, one warm-up block and 20 measured ones, and `peak_limit` 1.0. `archive-minimal-kdf` uses `1 8`, `archive-default-kdf` uses `3 65536` and `min_peak` in the control. `archive-zipcrypto-64-mib` stays. The four old command cases go; the groups replace them. `vault-one-kdf` stays in `vault.json` as the backup it is, and is not used as a control any more.
+
+| Comparison | `minus` | Minimal KDF | Default KDF |
 |---|---|---|---|
-| Empty vault | 192.7 ms, 73.3 MiB | 118.4 ms, 67.5 MiB | 128.3 ms, 67.6 MiB |
-| 22 MiB vault file | 304.6 ms, 139.8 MiB | 202.2 ms, 175.5 MiB | 193.9 ms, 89.6 MiB |
-| 64 MiB vault file | 506.8 ms, 266.0 MiB | 321.4 ms, 387.5 MiB | 285.4 ms, 67.6 MiB |
+| each of the four workloads | – | 1.2 | 1.2 |
+| `restore-large-size`, `backup-large-size` | the small workload | 1.2, `bytes` 21902552 | 1.2 advisory, `bytes` 21902552 |
+| `restore-large-adjusted`, `backup-large-adjusted` | `control` | 1.2 | 1.2 advisory |
+| `restore-small-adjusted`, `backup-small-adjusted` | `control` | `no_limit` | `no_limit` |
 
-The differences of the first row are noise: minimum 99.9 and 101.7 ms. Memory is the finding, and it repeats. `restore` needed 153.9 MiB against 189.0 MiB in Go in the audit and is not changed.
+- **The adjusted time of A4 is the time apart from the derivation.** That was the target from the start: "no case may need more than 1.2 times the time of Go apart from the derivation". The first row with the minimal KDF measures exactly this, without a subtraction. The rows with `control` also remove process start, lock and metadata, so they are stricter for the large cases and have limits there.
+- **Small cases minus control have no limit.** What remains is 1 to 9 ms. Odin does work there that Go does not: it flushes the archive (V11) and syncs the directory of a restore. These flushes protect the backup and stay. The row is always reported in ms, and its reason names the flushes. A ratio limit here would ask for less durability.
+- **The default KDF rows are advisory where they subtract,** because the noise of the derivation is larger than the cost. The first row there has a limit: it is what the user waits for.
+
+### First measurement of the method
+
+Prototype with the release build of the iteration 2 audit and the Go oracle, one-minute load 53 to 61 with heavy swapping, minimal KDF, 13 blocks after one warm-up block, 30 s in total. Medians, 95 % intervals in brackets:
+
+| Comparison | Go | Odin | Wall ratio | CPU ratio |
+|---|---:|---:|---|---|
+| `backup-small` | 10.7 ms | 9.8 ms | 0.911 [0.642, 1.159] | 0.722 [0.647, 0.862] |
+| `restore-small` | 15.6 ms | 15.8 ms | 1.018 [0.801, 1.224] | 0.784 [0.635, 0.856] |
+| `backup-large` | 320.5 ms | 97.8 ms | 0.305 [0.211, 0.430] | 0.547 [0.517, 0.593] |
+| `restore-large` | 1,004.4 ms | 751.9 ms | 0.749 [0.661, 0.850] | 0.608 [0.594, 0.648] |
+| `backup-large-size` | 311.2 ms | 87.3 ms | 0.280 [0.188, 0.407] | 0.539 [0.507, 0.591] |
+| `restore-large-size` | 988.9 ms | 723.7 ms | 0.732 [0.663, 0.831] | 0.606 [0.589, 0.645] |
+| `backup-small-adjusted` | 1.5 ms | 2.5 ms | 1.620, 4 and 5 of 13 blocks nonpositive | not usable |
+| `restore-small-adjusted` | 9.2 ms | 8.5 ms | 0.921 [0.653, 1.527] | 1.005 [0.858, 1.403] |
+
+- The large cases are clearly faster than Go. The 1.212 of I177 was noise of the method. The CPU cost per MiB of vault file is 2.6 ms against 4.8 ms in Go for `backup` and 8.3 ms against 13.8 ms for `restore`. This replaces the comparison with the historical ZipCrypto values, which came from an idle machine.
+- With the default KDF and 8 blocks the same subtraction gave 0.910 [0.597, 1.811] for the large restore, and most small blocks were useless. The CPU cost of the large cases in Go was the same with both fixtures (289 and 288 ms, 101 and 100 ms). In Odin it was 13 and 23 ms higher with the default KDF, still 0.68 and 0.69 times Go. So the minimal KDF does not hide a cost, but the default group stays in the acceptance run.
+- `restore-small` is the only case near its limit. An earlier run of 8 blocks gave 15.5 against 13.3 ms.
+
+These are values of a prototype. They do not close X19.
+
+### Directory syncs of a restore
+
+`commit_restored` syncs the directory after each of its four renames; Go never does. One such sync took 0.83 ms (95th percentile 1.88 ms). **Change this only if `restore-small` with the minimal KDF is `above` in the repetition with 60 blocks.** Then two syncs are enough for the same promise:
+
+1. Rename metadata, vault and configuration, then sync the directory once.
+2. Rename the marker, then sync the directory again.
+
+A crash still leaves either no marker or a complete vault, because the first sync ends before the marker is renamed. It needs one procedure in `src/storage/replace.odin`, beside `commit_file`, whose callers do not change:
+
+```odin
+// Renames in order, then syncs dir once. All targets are in dir.
+commit_files :: proc(sys: ^System, dir: string, staged, targets: []string, outcomes: []Replace_Outcome, allocator: mem.Allocator) -> Error
+```
+
+- The three slices have the same length, which is asserted. All strings are borrowed. First set every outcome to `.Not_Replaced`.
+- For each file make a `Replace_Op` that starts at `.Rename` and call `replace_step` once. After a success its outcome is `.Replaced_Unsynced`. At the first failure return the error at once: later files are not renamed and the directory is not synced.
+- Then one `Replace_Op` that starts at `.Open_Dir`, as in `archive.sync_directory`, does `Open_Dir`, `Sync_Dir` and the close. If one of them fails, return the error and leave all outcomes at `.Replaced_Unsynced`. After a success all are `.Replaced`.
+- **Staged files.** A file whose rename failed is removed by `replace_step`, as in `commit_file`. The later ones, which were never tried, stay for the caller. `rollback` removes each staged file that did not replace its target; for the one that is already gone this is a silent `Not_Exist`, as today.
+
+`commit_restored` calls `commit_files` for the first three of `VAULT_FILES` and then `commit_file` for the marker. `replaced[i]` is `outcomes[i] != .Not_Replaced` before the error is looked at, so `rollback` keeps its code. The message keeps its form, `commit restore file NAME: REASON`:
+
+| Failure | Outcomes | `NAME` |
+|---|---|---|
+| Rename of one of the three | The first `.Not_Replaced` is the failed file | That file |
+| Open, sync or close of the shared directory step | No `.Not_Replaced` | `config.v1.bin`, the last file before the sync |
+| Rename or directory step of the marker | – | The marker |
+
+So `NAME` follows from the outcomes, and `commit_files` needs no second result. Today a failure of the first directory sync names `meta.v1.json`; only this name changes. `restore_reports_rename_onto_directory` stays valid as it is.
+
+Tests of this variant:
+
+- `restore_commit_fault_sweep` with the checks of [Commit of a restore](#commit-of-a-restore). It has two steps fewer of each of `Open_Dir`, `Sync_Dir` and `Close`, and covers every remaining one.
+- New: `restore_names_file_of_failed_commit` with a failing rename of `meta.v1.json`, `config.v1.bin` and the marker, a failing `Open_Dir` and a failing `Sync_Dir`. It checks the name, code 13 and that nothing of the restore is left.
+- `test_commit_mutants.py`: the mutant of the marker order commits the marker before `commit_files`; that of the rollback stays; the mutant without directory syncs is replaced by two of `commit_files`:
+
+| Mutant | Diagnostic |
+|---|---|
+| Start the shared operation at `.Done` instead of `.Open_Dir` | `the data files must be synced before the marker is renamed` |
+| Destroy the error of the shared operation and continue | `a failure before the marker must stop the commit` |
+
+No other flush, of a file, an archive or a directory, may be removed for speed.
+
+### Acceptance of A4
+
+Release builds, foreground, one benchmark at a time, on the busy host as it is:
+
+```bash
+mise run bench -- --cases tests/bench/archive.json --samples "$TMPDIR/archive-samples.json" --require-limits
+```
+
+1. Expected duration: under one minute for the minimal group, two to three minutes for the default group, about one minute for ZipCrypto.
+2. For each `inconclusive` verdict repeat by name, once, with `--only CASE/COMPARISON --runs 60` and a new samples file. The repetition alone decides; never pool it with the first run or repeat until it passes. Report both.
+3. A comparison that is still `inconclusive` and not advisory keeps X19 open, with its name and interval.
+4. An `above` is a finding, also when advisory. For `restore-small` see the section before.
+5. X19 closes when all limits and peak limits hold. Record the tree, commands, exit codes, load, table and samples file in the matrix, and next to it the historical ratios, labelled as such.
+
+The memory results of iteration 2 stay valid (large backup 92.8 against 143.0 MB, large restore 161.5 against 203.6 MB, I170); the run repeats them. The exact memory test, the exact-limit, growth, failure, wipe and fault-sweep tests, the 60,000 archive reads and both directions of the exchange stay as they are.
 
 Folder commands are not measured: `hdiutil` takes from tenths of a second to one second.
-
-The benchmark cases are in `tests/bench/archive.json`. The Go ZipCrypto measurements use the encrypt and decrypt functions from the baseline source with the same 64 MiB input as `bench_archive`. The harness records one warm-up and 20 samples. The large command cases import 2,000 values of 8 KiB, then lock the vault before taking the measured backup or preparing the archive for restore.
 
 ## What was confirmed
 
@@ -1062,6 +1363,30 @@ Probes ran on macOS arm64 with Odin `dev-2026-12` in temporary directories, whic
 | Composed and decomposed names | `hdiutil` returns the bytes it was given, so detection works |
 | Process start | Pipes of `core:os` have close-on-exec. A killed child reports its signal |
 
+Of the third iteration, on 2026-12-30 with the audit's release build (`-o:speed`) and the oracle:
+
+| Claim | Evidence |
+|---|---|
+| The control fails alike | Both programs exit 10 with exactly `current password is invalid` and a line feed on stderr |
+| Control, backup and restore each derive one key | Vaults of 16 MiB with 1 and with 10 passes, 19 blocks. The 9 further passes cost 103.9 ms of CPU in the control, 99.4 in `backup` and 103.7 in `restore` in Go; 62.6, 62.9 and 62.4 ms in Odin. A second derivation would double the value. In the source, `unwrapDEKWithPassword` is called once in `backup.go` and once in `restore.go` |
+| The normal control derives at all | Peak 72 MiB in Go and 67 MiB in Odin, against 7 and 3 MiB with the minimal KDF |
+| Both programs accept the minimal KDF | Backup and restore of such a vault, empty and with 2,000 values of 8 KiB, exit 0 in both |
+| Verdict rule | The simulation under [Statistics](#statistics), with 400 resamples per trial |
+| Polling of the runner | The same command took 8.9 ms with a blocking wait, 9.6 ms with the present 2 ms polling and 8.8 ms with 0.2 ms. The extra time is the same for both programs, so it moves ratios of short commands towards 1 |
+
+Of the revision after the review, on the same day, with copies of the package and tests in the debug build:
+
+| Claim | Evidence |
+|---|---|
+| The present sweep does not see a missing directory sync | With all directory syncs removed from `replace_step`, `restore_commit_fault_sweep` passed. With the new checks it failed with the named diagnostic, and it passed with the unchanged code |
+| `commit_files` keeps the promises of the commit | A prototype passed all 90 tests of `tests/parity/archive`, with the new checks and `restore_names_file_of_failed_commit`, and with `ODIN_TEST_FAIL_ON_BAD_MEMORY` |
+| Mutants of the two-sync variant | All four failed in the sweep, each with its diagnostic |
+| Pairing in `judge` | For the 20 blocks of the test the excess was -18.5 to -10.5, `within`. With separate draws it was -47.0 to 17.5, `inconclusive` |
+| A control larger than its workload | `within` without `positive`, `inconclusive` with it |
+| Names | All present case names and labels in `tests/bench` match the pattern, and the last elements of `lines` are distinct in each case |
+
+Not tried: the groups inside `scripts/bench.py`. The prototype was a separate script with the same order, control and statistics.
+
 The probes of the first iteration came before the implementation; the package checks have since covered the replay, the sanitizers, the benchmarks and images mounted by both programs (I62, I103, I137). Never run: anything natively on Linux or on macOS amd64, and an archive written by Go on Windows. V4, V8 and the memory demand behind V6 follow from reading the source; for V4, interrupts from 60 to 600 ms after the start left no mount in Go.
 
 ## Shared interfaces
@@ -1076,6 +1401,9 @@ The probes of the first iteration came before the implementation; the package ch
 | platform-cleanup | The [sized read](#sized-read): two procedures and one open mode, added after the removal. No existing procedure changes |
 | cli-delivery (D10) | [Regression evidence](#regression-evidence) for V12 and V19; this document needs no further correction |
 | cli-delivery | `tests/vectors/folder/decode-errors.tsv` and the scenario `malformed-records.json` for `folder status` |
+| sync-run | The [case format](#case-format): `to`, `minus` and `allowance_ns` for labels of `bench_sync_run`, `limit` and `peak_limit` for the store cases, `--only`, `--runs`, `--samples`. `minus` lowers only `of`, so the base `load-plan-N` stays without the lock. Labels have wall time only, no CPU ratio. sync-run chooses its labels, limits and reasons, and writes `tests/bench/sync-run.json` and its program |
+| All benchmark files | Existing cases stay valid without a change. `scripts/bench.py` has one writer in this iteration, the work package `archive-timing` of this area |
+| verification | The rules for [sharding the exchange](#sharding-the-exchange) |
 | verification | New checks: `test_read_mutants.py` without a resource, as `test_commit_mutants.py`; `malformed-records.json` with `keychain` and without `disk-image`; no new test needs `machine`. The parity tests stay one variant per sanitizer |
 
 #### Sized read
@@ -1109,10 +1437,26 @@ file_read_sized :: proc(sys: ^System, file: ^File, size: int, allocator: mem.All
 - **What it does not detect:** bytes changed in place without a change of the size.
 - `read_file`, `file_read` and `read_contents` keep their results and callers. They serve files without a known limit. `restore` keeps `read_file` for the archive, because it has no limit for a whole archive and stays below Go's memory.
 
+#### Sharding the exchange
+
+verification owns the split of `tests/parity/archive/test_exchange.py` and its IDs. These properties of the check must survive:
+
+- The two directions of the exchange, with `unzip -t` and the comparison of the four files and the bootstrap file, are one shard with its own root.
+- The distinct inputs of `mutations(base)` are divided by their index, so every index is in exactly one shard. All shards use the same base archive: make it once and hand it over, because its header bytes are random. The live oracle judges each distinct input once.
+- The shards together read 60,000 archives. Each reads its share repeatedly in one process and in a shuffled order, to cover the lifetime of the reader.
+- `[effective]` reports `reads` and `distinct` per shard; the sums equal those of the unsharded run. A missing or repeated index fails.
+- Vector mode compares one digest over all outcomes and needs no oracle. It stays one shard.
+
 ### Needed
 
 | From | Interface |
 |---|---|
+| verification (`tests/oracle.py`) | `Result.cpu_seconds: float = 0.0`, user plus system time from the `wait4` that already gives the peak. It follows `peak_bytes`; `footprint_bytes: int = 0` for sync-iroh comes after it as the last field. `_reap` keeps its result, because `tests/iroh_loopback.py` uses it; move its loop into a helper that returns the whole usage record. `Root.run(..., poll: float = 0.002)` |
+| verification (`tests/differential.py`) | `Trial.command(step, program, *, timeout=oracle.DEFAULT_TIMEOUT, poll: float = 0.002)`, which only hands `poll` to `Root.run`. `execute` in `scripts/bench.py` passes 0.0002 for every kind of case except startup, which does not use `Root.run`. Other callers and results do not change, so the scenarios keep their present waiting |
+| verification | `["python", "-B", "tests/test_bench.py"]` in `tests/checks/harness.json`, without a resource. No benchmark joins `mise run test` |
+| sync-run | Its measurement needs in terms of the case format, through the serial contract, before `scripts/bench.py` is implemented |
+| cli-delivery | Its table of benchmark fields points to [Case format](#case-format) |
+| Serial contract | One writer for `scripts/bench.py`, `tests/test_bench.py`, `tests/bench/archive.json`, `tests/bench/archive/main.odin` and, for the one test named under [Report and samples](#report-and-samples), `tests/test_differential.py`. The new text and this test must land together, or `tests/checks/harness.json` fails. The two requests to verification land before them. In any case also `tests/parity/archive/restore_staging_security_test.odin` and `test_commit_mutants.py`, for the stricter sweep. The limits of [Cases of this area](#cases-of-this-area) as the reading of A4, with the reason for the rows without a limit. `src/storage/replace.odin` and `src/archive/restore.odin` only under the condition of [Directory syncs of a restore](#directory-syncs-of-a-restore) |
 | vault | `acquire_lock`, `acquire_mutation_lock`, `release_lock`, `replace_file`, `stage_file`, `commit_file`, `ensure_layout`, `remove_file`, `read_file`, `load_config`, `save_config`, `put_config`, `remove_config`, `load_meta`, `parse_meta`, `unwrap_dek`, `open_blob`, `uses_legacy_session_key`, and the file procedures below |
 | `gostd` | JSON, `quote`, `quote_time`, `trim_space`, `is_control`, `clean_path`, `abs_path`, `format_rfc3339`, `normalize_rfc3339`, `clean_slash_path`; `secret.sanitize_password` |
 | session-admin | `session.load_dek`; `input.read_no_trim`, `read_password_line`, `read_fd`, `confirm` |
@@ -1121,7 +1465,7 @@ file_read_sized :: proc(sys: ^System, file: ^File, size: int, allocator: mem.All
 | platform-cleanup | The removal lands first; then `src/storage/tree.odin` and `sys_posix.odin` have one writer for the sized read, which `src/archive/backup.odin` needs before it can compile. `storage.remove_empty_dir` stays as it is |
 | Serial contract | `open_regular`, `file_read_sized`, `Read_End` and `READ_CHUNK` in its storage section, and the deviation V20 in the matrix under X09. No import rule changes |
 | cli-delivery | `config set KEY VALUE` and `folder status` in scenarios, as they are today |
-| verification | The resources of its registration table; benchmarks alone on the machine |
+| verification | The resources of its registration table; one benchmark at a time, not at the same time as a check run of this checkout. Foreign load is allowed |
 
 `src/storage/tree.odin`, written by the `vault` package, has these file procedures. They are there because `System.fault` must cover them, and the purge needs the first two as well.
 

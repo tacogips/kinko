@@ -9,9 +9,14 @@
     "src/sync/run/one_shot",
     "replay/sync_send",
     "replay/sync_receive",
-    "tests/bench/sync-run"
+    "tests/bench/sync-run",
+    "tests/fixture/counted_kinko"
   ],
   "programs": [
+    {
+      "name": "counted_kinko",
+      "package": "tests/fixture/counted_kinko"
+    },
     {
       "name": "sync_run_replay",
       "package": "replay/sync_run"
@@ -180,6 +185,23 @@
   "quint": [
     {
       "spec": "specs/sync_run.qnt",
+      "holds": [
+        {
+          "find": "m != Move_Send implies reply == \"ok\",",
+          "replace": "m != Move_Send implies reply == \"ok\",\n      not(m == Move_Send and act.kind == K::Kind_Delete),",
+          "property": "never_deleted"
+        },
+        {
+          "find": "m != Move_Send implies reply == \"ok\",",
+          "replace": "m != Move_Send implies reply == \"ok\",\n      not(m == Move_Send and act.kind == K::Kind_Update),",
+          "property": "never_updated"
+        },
+        {
+          "find": "m != Move_Send implies reply == \"ok\",",
+          "replace": "m != Move_Send implies reply == \"ok\",\n      m != Move_Confirm,",
+          "property": "never_adopted"
+        }
+      ],
       "main": "sync_run",
       "step": "step",
       "invariant": "safe",
@@ -514,17 +536,6 @@
     }
   ],
   "scripts": [
-    {
-      "argv": [
-        "python",
-        "-B",
-        "tests/parity/sync-run/check_witnesses.py"
-      ],
-      "heavy": true,
-      "needs": [
-        "veil"
-      ]
-    },
     [
       "python",
       "-B",
@@ -541,15 +552,11 @@
       "replay/sync_run",
       "replay/sync_send",
       "replay/sync_receive",
-      "tests/bench/sync-run"
+      "tests/bench/sync-run",
+      "tests/fixture/counted_kinko"
     ],
-    [
-      "python",
-      "-B",
-      "tests/differential.py",
-      "--scenarios",
-      "tests/scenarios/sync-run",
-      "--reference-only"
-    ]
+    ["python", "-B", "tests/parity/sync-run/check_publications.py", "--group", "small"],
+    ["python", "-B", "tests/parity/sync-run/check_publications.py", "--group", "large"],
+    {"argv": ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/sync-run", "--reference-only"], "covered_by": "cli"}
   ]
 }

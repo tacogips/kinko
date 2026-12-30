@@ -11,6 +11,7 @@ import "../../../src/sync/model"
 import "../../../src/sync/run"
 import engine "../../fixture/sync_engine"
 import "../../../src/storage"
+import "../../../src/vault"
 import "../../../src/sync/run/durable"
 
 @(test)
@@ -168,6 +169,58 @@ TestExecuteSyncPlanV2ResumeReloadsLocalValuesAndRemotePreconditions :: proc(t: ^
 	if !no_error(t, load_disk(&s, &after)) do return
 	testing.expect_value(t, after.stored.format, 0)
 	testing.expect_value(t, after.data.shared[engine.KEYS[0]], engine.VALUES[1])
+}
+
+@(test)
+TestExecuteChecksLocalValueAgainAtSend :: proc(t: ^testing.T) {
+	for resume in ([?]bool{false, true}) {
+		s: Test_Run
+		defer teardown(&s)
+		if !setup(t, &s) || !put_local(t, &s, {1, 0, 0}) do return
+		if resume {
+			s.host.hook = {before = proc(_: rawptr, step: durable.Do) -> bool { return step != .Send }}
+			first := run_once(t, &s)
+			defer fault.destroy(&first.err)
+			if !testing.expect_value(t, first.err.text, "sync execution interrupted") do return
+		}
+
+		disk: run.Snapshot
+		defer run.close_snapshot(&disk)
+		batch: provider.Batch
+		defer provider.destroy_batch(&batch)
+		p: model.Plan
+		w: run.Work
+		state: model.State
+		if !prepare(t, &s, &disk, &w, &p, &state, &batch) do return
+		if resume {
+			checkpoint, exists := state.checkpoint.?
+			if !testing.expect(t, exists && checkpoint.phase == .Executing && checkpoint.plan_digest == p.digest) do return
+			w.resume = .Require
+		}
+
+		edit := Send_Edit{t = t, vault = &disk.data}
+		s.host.hook = {&edit, change_value_before_send}
+		got := run.execute(&w, s.a)
+		defer fault.destroy(&got.err)
+		testing.expect_value(t, edit.calls, 1)
+		testing.expect_value(t, got.failed, run.Failed.Run)
+		want := "local value changed since the checkpoint was created" if resume else "local value changed after planning"
+		testing.expectf(t, strings.has_suffix(got.err.text, want), "expected %s, got %s", want, got.err.text)
+		testing.expect_value(t, s.remote.calls.create, 0)
+	}
+}
+
+Send_Edit :: struct {
+	t: ^testing.T,
+	vault: ^vault.Vault_Data,
+	calls: int,
+}
+
+change_value_before_send :: proc(data: rawptr, step: durable.Do) -> bool {
+	if step != .Send do return true
+	edit := cast(^Send_Edit)data
+	edit.calls += 1
+	return no_error(edit.t, engine.set_local(edit.vault, 0, 2))
 }
 
 @(test)

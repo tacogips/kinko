@@ -157,7 +157,7 @@ open_bound :: proc(key: []byte, blob, aad: string, need_aad: bool, allocator: me
 	if len(key) == 0 do return nil, valid_aes_key(key, a)
 	doc: gostd.Json_Document
 	defer gostd.json_destroy(&doc)
-	err := parse_json(&doc, transmute([]byte)blob, a)
+	err := parse_json(&doc, transmute([]byte)blob, a, borrow = true)
 	if err.kind != .None do return nil, err
 	if doc.root.kind != .Object && doc.root.kind != .Null {
 		return nil, type_error(doc.root, "", "", "kinko.encryptedBlob", a)

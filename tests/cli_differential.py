@@ -304,7 +304,7 @@ def main(argv=None):
         observed = dict(platform=sys.platform, seed=options.seed, cases=options.cases,
                         compared=counts["compared"], handler=counts["handler"], sha256=digest.hexdigest())
         if vectors:
-            oracle.omitted_live(expected_vector["compared"] + 1, "CLI parser launches")
+            oracle.omitted_live(expected_vector["compared"] + 1, f"CLI parser launches for seed {options.seed}")
             if observed != expected_vector:
                 print(f"CLI parser vector mismatch: expected {expected_vector!r}, got {observed!r}", file=sys.stderr)
                 return 1

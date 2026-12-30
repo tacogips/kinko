@@ -86,10 +86,10 @@ look_pinned :: proc(w: ^Work, action: ^model.Action, r: ^model.Record) -> durabl
 }
 
 @(private)
-make_mutation :: proc(w: ^Work, action: ^model.Action, same: bool, a: mem.Allocator) -> (provider.Mutation, fault.Error) {
+make_mutation :: proc(w: ^Work, action: ^model.Action, same: bool, a: mem.Allocator, just_planned := false) -> (provider.Mutation, fault.Error) {
 	value, present, err := local_value(w, action, a)
 	if err.kind != .None do return {}, err
-	if !present || model.sha256_hex(value) != action.intended_value_sha256 {
+	if !present || (!just_planned && model.sha256_hex(value) != action.intended_value_sha256) {
 		if same do return {}, fault.fixed(1, "local value changed since the checkpoint was created")
 		return {}, fault.fixed(1, "local value changed after planning")
 	}

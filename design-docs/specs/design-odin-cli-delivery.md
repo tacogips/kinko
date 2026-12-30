@@ -6,7 +6,7 @@ Design of the command line, runtime contract, differential tests, CI and release
 
 Shared names, owners, signatures, errors and test paths are fixed by the [migration contract](design-odin-migration.md). Supported targets are macOS arm64 and Linux amd64 and arm64. See [Evidence per platform](#evidence-per-platform-d02-d03) for macOS runtime and Linux compiler and artifact checks.
 
-This document covers matrix rows C01-C06, C53-C57, E01, E03-E04, E09, F25, D01-D11, G01-G02, G06-G11, G12-G16, X06, suites T01, T05-T12, T31 and T48, and the audit findings A6 and A7 of the [parity matrix](../../impl-plans/active/odin-migration-parity.md). The behaviour is that of Go `main` at `0e4fdef`, version 0.1.11. Go files named below are read with `git show main:PATH`.
+This document covers matrix rows C01-C06, C53-C57, E01, E03-E04, E09, F25, D01-D11, G01-G02, G06-G11, G12-G16, X06, suites T01, T05-T12, T31 and T48, and the audit findings A6, A7 and A11 of the [parity matrix](../../impl-plans/active/odin-migration-parity.md). The behaviour is that of Go `main` at `0e4fdef`, version 0.1.11. Go files named below are read with `git show main:PATH`.
 
 Commands are slap structs. slap parses one command level and has its own error texts, so a kinko-side compatibility layer sits in front of it:
 
@@ -16,7 +16,9 @@ argv -> find walk -> traverse -> flag parser -> help/arity -> canonical argv -> 
 
 The layer decides what the arguments mean and produces every user-visible parse message. slap fills the typed struct from an argv that is already valid. An error from slap after that point is an internal defect, not a user error.
 
-Two parts are open. `registration` adds the provider `iroh` and the group `peer` to the command line, and `delivery` builds and ships the helper program `kinko-iroh`. Everything else in this document is implemented and stays. In the manifest `registration` is the work package `peer-cli`. `delivery` is `iroh-helper` for `mise.toml` and the build scripts, `helper-delivery` for archives, formula, CI and the offline proof, and `release-evidence` for the user documentation, the comparison of the final archives, the rehearsal of the hosted test run and the packaged transfer.
+Iteration 2 delivered all parts: the provider `iroh` and the group `peer` (`registration`, package `peer-cli`) and the helper program `kinko-iroh` (`delivery`, packages `iroh-helper`, `helper-delivery` and `release-evidence`).
+
+Iteration 3 changes no command, message, file format or archive. It adds a [check of status statements](#status-statements-a11) (D10), a [repeatable rehearsal](#rehearsal-of-the-hosted-run-d06) of the hosted test run (D06) and an [evidence checklist](#evidence-checklist). `src/main.odin` (G01) and `src/cli` (G14) stay as they are. T11, T12 and T41 are their regression tests, and one test of T12's file is [split](#split-of-a-wiring-test).
 
 Behaviour is byte compatible, including help and completion output. The extensions are the choice of a [sync provider](#sync-providers), the group [`peer`](#peer) and three flags of `sync push` and `sync pull`. Deviations are listed in [Decisions and deviations](#decisions-and-deviations).
 
@@ -836,15 +838,99 @@ The tasks `verify`, `test`, `model` and `verify:lean` use kinko's registered che
 
 | Job | Steps |
 |---|---|
-| macOS arm64 | `mise run helper:prepare`, `mise run test`, then `ODIN_CHECK_RELEASE=1 mise run verify:safety`, smoke. 90 minutes |
+| macOS arm64 | `mise run helper:prepare`, `mise run test`, then `ODIN_CHECK_RELEASE=1 mise run verify:safety`, smoke. 180 minutes |
 | Linux amd64 | `mise run vet` for compiler checks. Linux artifacts are staged on macOS. |
 | Archives, matrix `release` and `homebrew` | `mise run helper:prepare`, then stage and check the three archives of one kind. Needs `submodules: recursive`, because the cache is below `.raven`. Each uploads `archives-KIND`. 60 minutes each |
 | Secrets | gitleaks |
 
 - The jobs with helper builds run `helper:prepare` before building offline. Its dependency prepares `.raven` before archive staging. The secrets job installs only Gitleaks.
 - `KINKO_CI_ORACLE_MODE` stays set in the macOS `mise run test` step only, and the test of `tests/release_scripts.py` for this stays.
-- The time limits are estimates: one helper build took 85 to 215 s on a loaded 12-core Mac, and hosted runners have fewer cores. No hosted run has happened. D06 stays open until the first one, which the user starts by pushing.
+- No hosted run has happened. D06 stays open until the first one, which the user starts by pushing.
+- The limit of the macOS job rises from 90 to 180 minutes, also in `test_hosted_jobs_prepare_only_the_toolchains_they_need`. Its two long steps took 5,157 s with one worker (I166) and 1,323 s with two (I167), together 108 minutes on a loaded 12-core Mac. The runner uses half of the detected CPUs, and a hosted machine probably has fewer than 12. With 90 minutes the first run could end without a result. After the first hosted run the limit becomes twice its duration, rounded up to 30 minutes. The archive jobs keep 60 minutes; one helper build took 85 to 215 s.
 - The `mise.toml` enter and leave hooks call an installed `kinko`. CI has none, so they do nothing there. Checks and tasks never call it.
+
+#### Rehearsal of the hosted run (D06)
+
+Until now each rehearsal was a set of shell lines written by hand, and its result was a number of output lines. `tests/rehearse_ci.py` replaces both. It uses only the Python standard library.
+
+| Call | Work |
+|---|---|
+| `--out DIR` | The whole rehearsal below. `DIR` must not exist and lies below the physical path of `.raven/tmp` |
+| `--out DIR --package ID ...` | Steps 1 to 3, then `package_checks.py run ID --only scripts` for each ID instead of the suite. Prints `partial rehearsal` and never counts as evidence for the final tree |
+| `--log FILE` | Only step 5, on the saved log of a hosted run |
+| `--self-test` | The tests below. Registered in `tests/checks/delivery.json`. Needs no oracle and no sandbox, and prints no omission line |
+
+The script creates `DIR` and `DIR/tmp` with mode 0700 and sets `TMPDIR`, `TMP` and `TEMP` to the physical path of `DIR/tmp` for every child, whatever the caller has set. So the temporary files stay on the build volume, also when the shell has no `TMPDIR`. After a run with exit 0 it removes `DIR/tmp`.
+
+Steps. The first one that fails ends the run with 1, and each writes a complete log with the command, load and exit code to `DIR`:
+
+1. **Isolation.** Write a Seatbelt profile that allows everything except `file*` below the configured and the physical directory of the oracle. Under `sandbox-exec -f PROFILE`, reading `VERSION` must succeed, and reading `kinko-go` and `kinko-go.bin` must each fail with `Operation not permitted`. The first read shows that the sandbox itself started. The profile names a home directory, so it stays in `DIR`.
+2. **Live control.** `tests/test_oracle.py` without sandbox and without `KINKO_CI_ORACLE_MODE` ends with 0 and skips nothing.
+3. **Failure control.** The same command in the sandbox ends with 1. Exactly `test_reference_version` and `test_completion_can_receive_a_config_flag_as_a_word` end with an error, both a `PermissionError` whose path is the directory of the oracle or lies below it, in the configured or the physical spelling. `Path.resolve(strict=True)` stops at the first denied component, so today the message names the physical directory `.../kinko-oracle` and not `kinko-go`. The script reads the quoted path of the line `PermissionError: [Errno 1] Operation not permitted: '...'` with `ast.literal_eval` and compares with `is_relative_to`, not as text. With `KINKO_CI_ORACLE_MODE=vectors` it ends with 0 and skips exactly these two. The [contract](design-odin-migration.md#checks) fixes these names; new tests of `check-runner-3` in that file work without the oracle.
+4. **Suite.** `mise run -j 1 test` in the sandbox with `KINKO_CI_ORACLE_MODE=vectors` and `KINKO_CHECK_REPORT=DIR/report.json`. `KINKO_CHECK_JOBS` and `KINKO_CHECK_HEAVY_LIMIT` pass through; `ODIN_CHECK_RELEASE` is removed. `HOME` stays real, because the peer test and the disk image test use temporary keychain accounts. Every report has exit 0 and `tree_changed: false`.
+5. **Omissions.** The inventory of the log equals `tests/vectors/ci-omissions.json`.
+
+A denied oracle gives `PermissionError`, a missing one `FileNotFoundError`. `test_missing_live_oracle_is_an_error_by_default` in `tests/release_scripts.py` covers the second and stays.
+
+**Inventory.** A comparison is left out by name and number. The count of lines says little: today 20 of the 96 lines repeat a label, and the [covered reference runs](design-odin-verification.md#covered-reference-runs) and archive shards of iteration 3 change it again. Therefore:
+
+- An entry is `LABEL: COUNT`. It comes from one of two forms. Text before them, such as the time stamp of a hosted log, and white space at the end are ignored:
+
+  ```python
+  PRINTED = re.compile(r"CI vector mode omitted (\d+) live Go (\S.*?)\s*$")
+  SKIPPED = re.compile(r"""skipped (['"])CI vector mode omits (\d+) live Go (\S.*)\1\s*$""")
+  ```
+
+  `unittest` prints a skip reason with `repr`, as in `... skipped 'CI vector mode omits 1 live Go version check'`. The label ends before the closing quote, here `version check`.
+- A line with `CI vector mode omit` that fits neither form is an error, so a comparison without a number cannot hide.
+- A label may repeat only with the same count. A missing, unknown or changed label fails and is printed. With `--package`, missing labels are allowed.
+- Two labels are not exact today and change. `tests/cli_differential.py` prints `CLI parser launches for seed SEED`, because the seeds 7 and 11 leave out 2,898 and 2,889 launches under one label. `tests/parity/cli/differential_gate.py` loses its line `all four-role comparisons for N scenario definitions` and prints one line for each scenario:
+
+  ```python
+  def scenarios(path):
+      vectors = oracle.vector_mode()
+      args = ["--scenarios", str(path)]
+      if vectors:
+          args.append("--reference-only")
+      code = differential.main(args, vectors=vectors)
+      if vectors and code == 0:
+          for file in differential.discover([path], recursive=True):
+              case = differential.load_json(file)
+              if not differential.skip_reason(case):
+                  redact = differential.Redactor(case.get("secrets", []))
+                  oracle.omitted_live(len(differential.ROLE_PAIRS),
+                                      redact(f"role combinations for scenario {case['name']}"))
+      return code
+  ```
+
+  The name is the field `name` of the scenario, as in the line `commands for scenario NAME` of `differential.main`, not the shard ID, which has the directory in front, and not the file name, which differs in 10 of 25 files. One file (a shard) and the whole directory give the same entries. `differential.main` runs first, because it validates the files. After its error nothing is reported as left out. A scenario that `skip_reason` excludes has no entry, as in `differential.main`.
+- `ci-omissions.json` is a sorted object. With these two changes the 51 labels of today become 77: one more for the parser and 25 for the scenarios. The file starts with 78: verification adds `fresh archive base comparisons` with 1 when it shards the exchange. Until that change is in place, only a `--package` run is possible, which allows a missing label. Whoever adds or removes a live comparison edits it.
+
+The self-test keeps the file right without a rehearsal. It computes these entries from their sources and requires equality: commands and role combinations per file in `tests/scenarios`, whose names must be unique, output audits of `secrets-shell`, parser launches (`compared` of both vectors plus 1) and malformed archives (`distinct` of `go-corpus.json`). Bad examples for the inventory: a label missing, one unknown, one with another count, one with two counts, the old four-role line, an empty log. Good examples: a repeated equal line, a line with a time stamp, a skip line in single and in double quotes, whose label has no quote at its end. `differential_gate.scenarios` gets three small files: one with a file name other than its `name`, one for another platform, which gives no entry, and a broken one, which ends with 1 and gives none.
+
+Steps 1 to 4 run in the self-test with fakes only, see [below](#self-test-inside-the-rehearsal). They show that an oracle that can still be read, a sandbox that does not start, a failure control that passes, a `PermissionError` for a path outside the oracle, and a suite with exit 1 each end the rehearsal with 1. The errors with the configured and the physical directory and with the program itself are accepted. A fake suite prints its `TMPDIR`: it is `DIR/tmp`, with and without `TMPDIR` in the environment of the caller.
+
+##### Self-test inside the rehearsal
+
+`delivery.json` registers `--self-test`, so step 4, `--package delivery` and the hosted run also start it, the first two inside the sandbox and all of them with `KINKO_CI_ORACLE_MODE=vectors`. There macOS refuses a second sandbox with another profile: `sandbox_apply: Operation not permitted`, exit 71. And each omission line that the self-test prints would become part of the inventory of the real log. So the steps take their programs as a value:
+
+```python
+class Commands(NamedTuple):
+    sandbox: tuple = ("/usr/bin/sandbox-exec",)      # called with -f PROFILE PROGRAM ARGS
+    control: tuple = (sys.executable, "-B", "tests/test_oracle.py")
+    suite: tuple = ("mise", "run", "-j", "1", "test")
+    package: tuple = (sys.executable, "-B", "scripts/package_checks.py", "run")  # then ID --only scripts
+    oracle: Path = oracle.ORACLE.parent              # configured spelling
+
+def rehearse(out, expected, commands=Commands(), environ=None, packages=()) -> int: ...
+```
+
+- `main` calls `rehearse` with the defaults. No option and no variable changes them, so a rehearsal cannot run with fakes. `main` also checks that `DIR` is below `.raven/tmp`. `rehearse` does not, because the self-test uses a temporary directory.
+- The self-test always passes all five fields and never starts `/usr/bin/sandbox-exec`, `mise`, `tests/test_oracle.py` or the oracle. Its oracle is a temporary directory with two small files, reached through a symbolic link, so that the two spellings differ. The fake sandbox ends with 71 unless the `subpath` entries of its profile are exactly the two spellings, and refuses `/bin/cat` below them. It tells the fake control by a variable that it is inside.
+- `rehearse` copies the environment, `os.environ` by default, and removes `KINKO_CI_ORACLE_MODE`, `KINKO_CHECK_REPORT` and `ODIN_CHECK_RELEASE` from the copy. The vector control and step 4 get the mode again. Step 4 is the suite or, with `--package`, each `package_checks.py run ID --only scripts`. Only the suite gets the report path; a partial run sets none and checks only exit codes and labels. The self-test runs every case twice, with a caller environment without the mode and with `vectors`. Otherwise its steps 2 and 3 would pass alone and fail inside step 4.
+- The output of every child goes only to its log in `DIR`. `rehearse` itself prints the step, the exit code, the name of the log and, for a wrong inventory, `LABEL: COUNT`. For a line that fits neither form it prints the line number, not the line.
+- `--self-test` runs all cases under `contextlib.redirect_stdout` and `redirect_stderr`, those of `rehearse` and `differential_gate.scenarios` included, and prints only its own result afterwards. For `scenarios`, which reads the mode from `os.environ`, it sets `vectors` with `mock.patch.dict`, because in the other mode it would start the oracle. This also keeps the synthetic `[effective]` record of `differential.main` out of the check report. A failed case prints its name and the values, with `CI vector mode omit` replaced by `CI vector mode (omit)`.
+- The last case searches the captured text of the `scenarios` cases for the omission line, which must be there, and the text that `--self-test` is about to print, where it must not be.
 
 ### Evidence per platform (D02, D03)
 
@@ -857,6 +943,26 @@ An archive check says nothing about running the program. Reports, `notes.md` and
 | linux arm64 | Strict vet passed. Both executables passed ELF architecture, static musl linkage and archive checksum checks and matched across layouts. | Excluded by the 2026-12-29 decision |
 
 The [parity matrix](../../impl-plans/active/odin-migration-parity.md#evidence-register) records the final three-target compiler checks (I164), native suite (I166) and archive and packaged execution checks (I169). The isolated home, environment filter and file modes of the [bws adapter](design-odin-bws.md) (E09, F25 and X06) are exercised on macOS.
+
+### Evidence checklist
+
+For the release evidence of iteration 3. Local evidence and the hosted run are separate rows, and no local result fills the last one.
+
+| Item | Evidence required | By | State after iteration 3 integration |
+|---|---|---|---|
+| Status statements (A11, D10) | The corrections [below](#corrections-in-other-documents), `documentation.py` without findings, its failing examples | cli-delivery, serial contract | Passed in I182 and I194 |
+| CLI regression (G01, G14, T11, T12, T41) | `run cli-parser`, `run cli` and `run secrets-shell` on the final tree | cli-delivery | Passed in the full live suite in I194 |
+| Rehearsal (local part of D06) | `rehearse_ci.py --out DIR` on the final tree: controls, suite and inventory | `final-evidence`, again by integration if it changes more than documents | Passed with 78 named omissions in I197 and I202 |
+| Release artifacts (D02, D03, D11) | Both layouts staged again from the final tree, `--check-release`, `--check-homebrew`, `--compare`, packaged transfer from both on Darwin arm64 | `final-evidence`, again by integration if `src`, `helper` or `scripts` change | Both layouts passed in I198 |
+| Platform claims | Darwin arm64 is run. Linux amd64 and arm64 are compiled and their files checked, not run. Intel Mac and Windows are dropped. `README.md`, `notes.md` and the table above say the same | cli-delivery | Agree |
+| CLI benchmark | `version` and `get --help`, median not above Go's | `final-evidence` | `get --help` met the target in both runs. `version` measured 1.026× Go, then 0.710× in independent review (I199). |
+| Archive, sync, one-shot and peer measurements | As their designs require: [archive](design-odin-folder-archive.md), [sync](design-odin-sync-run.md), [peer memory](design-odin-sync-iroh.md#vault-snapshot-memory-x24) | `final-evidence`, with the tools of their areas | X19, X23, X24 and X25 passed in I199–I201 |
+| Suite time (X16) | [Acceptance measurement](design-odin-verification.md#acceptance-measurement) | Final integration, with `check-runner-3` | Both matched six-worker runs met 900 s and matched the serial inventory (I194, I195). |
+| **Hosted run (D06)** | After a push by the user: commit, run URL, result of all five jobs, `rehearse_ci.py --log` on the macOS log, the helper build, one run with an empty and one with a restored Veil cache | User | Not started. The only item that needs something outside this machine |
+
+- All local results name the same tree digest. If a file below `src`, `helper` or `scripts` changes later, repeat archives and the affected measurements.
+- The old archive for the peer measurement is `kinko_0.1.11_darwin_arm64.tar.gz` of I169, `.raven/tmp/integrate-final.JS22LBsX/release`. Its checksum was verified again, and no file below `src`, `helper` or `scripts` is newer than it. That directory can expire. Then build it again with `scripts/build-release.sh` in a worktree of `ae1971b` outside `.raven`.
+- Matrix, release notes and README call D06 passed only with the hosted evidence.
 
 ### BWS adapter and its tests (E09, F25, X06, G06-G11, T05-T09)
 
@@ -895,6 +1001,10 @@ The skills `raven-ir`, `raven-lean`, `raven-quint` and `odin-package-design` nam
 | T48:11, 49, 67, 78, 107, 133 | `tests/parity/cli/sync_dispatch_test.odin` | Injected `sync_direction` captures the options. T48:49 has two changed cases, see [Sync providers](#sync-providers) |
 | T05-T09 | `tests/parity/bws` | Unchanged, see [BWS adapter](#bws-adapter-and-its-tests-e09-f25-x06-g06-g11-t05-t09) |
 | T21:772, T37:55, T42:502, 519, T44:183, 211, T55:157 and the other cases that the matrix gives to `cli` | `tests/parity/cli/<suite>_test.odin` | Suites of other areas whose cases need the parser. They run `cli.run` with an unlocked temporary vault, and T21:772 with the fake folder backend |
+
+#### Split of a wiring test
+
+[Verification](design-odin-verification.md#requests-to-the-owners) asks for this in `tests/parity/cli/wiring_test.odin`. `admin_password_migration_and_doctor` keeps the name and everything up to `doctor`. It then removes the machine ID and applies the migration once with the new password. The new test `migration_and_damaged_metadata` starts from its own `setup(t, &f, true)` and contains the preview, the wrong password, the lock conflict, the four damaged files and the applied migration, with `PASSWORD_LINE`. T25:70, T25:97 and T25:110 then name the new test in the matrix, T15:266 and the subtests of T11 the old one.
 
 Further tests: `slap.check` is empty for every struct; tables for the Go text rules and `abs_path`; canonical argv with empty, `=`-leading and NUL values for `string`, `[dynamic]string`, `[dynamic]Csv_Item` and `overflow`; the flag error table; every row of the sync provider table; golden help and completion for every command; a failing allocator over parse and error paths; SIGPIPE and closed descriptors.
 
@@ -1148,17 +1258,35 @@ Not covered by the model: help and unknown options at group level, dash words wh
 | `timeout` | Positive integer seconds per setup command and measured command. The default is 60 seconds. Scenario timeouts stay at 60 seconds |
 | `program`, `labels`, `no_reference` | As the next row, for work [without a Go value](design-odin-verification.md#cases-without-a-go-value) |
 | `program`, `go_ns` | Instead of `setup` and `run`: a program of a check file for work inside one process. It prints `CASE<TAB>NANOSECONDS` per line. `go_ns` holds the times that the design recorded for Go |
+| `members`, `compare`, `peak_limit`, `limit`, setup steps `program` and `move` | Paired groups and verdicts, see the [case format](design-odin-folder-archive.md#case-format) of folder-archive |
 | `startup` | With value `fake_bws`, measures the release fixture's `--version` in a private directory and checks its response. Reports wall-clock startup independently of Go, including in reference-only mode |
 
-The binaries alternate. The report has median, 95th percentile, minimum, peak memory, the size of both binaries, and the ratio to Go. A slower case is marked, but only errors change the exit code. `--reference-only` measures only Go, so a case can be tested before kinko exists. `--quick` runs each case once.
+The binaries alternate. The report has median, 95th percentile, minimum, peak memory, the size of both binaries, and the ratio to Go. A slower case is marked, but only errors change the exit code, unless `--require-limits` is given. The [options](design-odin-folder-archive.md#report-and-samples) for repetitions and samples are in folder-archive. `--reference-only` measures only Go, so a case can be tested before kinko exists. `--quick` runs each case once.
 
 The cases of this area are `version` and `get --help`, 60 runs after 5 discarded ones. Goal: the median of each command is not above Go's. Run them before and after `registration`; the extra commands must not change that. The helper has its own cases in sync-iroh. The delivery check reports the sizes of both programs and of each archive. There is no size limit; the trial gave 3.6 to 5.2 MB for the helper and about 2 to 2.5 MB more per archive.
 
 ### Confirmed by probes
 
-Small programs outside the repository, Odin `dev-2026-12`, macOS arm64. They were deleted afterwards.
+Of iteration 3, on 2026-12-30 at a load of 37 to 52, on `ae1971b` with changes in documents only. Drafts and private copies were deleted. The rehearsal logs are in `.raven/tmp/design-cli-delivery.Sen32G`.
 
-Of this iteration, on 2026-12-29 at a load of 30 to 37. The helper was a stand-in: iroh 1.7.0, tokio and zeroize as in the iroh design, with the `hello` frame and an endpoint on loopback. The real crate does not exist yet.
+| Question | Result |
+|---|---|
+| Isolation and failure control | Reading the oracle in the sandbox failed with `Operation not permitted`. `tests/test_oracle.py`: 0 live, 1 denied in default mode with two errors, 0 denied in vector mode with two skips |
+| Vector mode without the oracle | **Partial rehearsal.** The registered scripts of the 14 packages `harness`, `process`, `session`, `shell-codec`, `vault`, `bws`, `cli-parser`, `archive`, `cli`, `secrets-shell`, `delivery`, `admin`, `peer-cli` and `folder`, and the scenario script of `sync-run`: exit 0 each, with one heavy command at a time |
+| Omissions | 96 lines, 51 labels and 25 four-role lines, the same labels and counts as in the full rehearsal I168. The two expressions read these logs: they refuse the four-role line and the two counts of the parser label. With both changes they find 77 labels, none with a quote. A draft of `scenarios` gives 25 role entries with 4 each, the same for all shards as for the whole directory, none for a skipped scenario and none with exit 1 for a broken file |
+| Path of the denied oracle | `resolve(strict=True)` on the configured path names the physical directory, whether the profile denies both spellings or only the physical one |
+| Sandbox in a sandbox | With the profile of the rehearsal outside and another inside, `sandbox-exec` ends with 71 and `sandbox_apply: Operation not permitted`. With the same profile twice it starts, so a try with one profile proves nothing |
+| Draft of the self-test | Seven cases for steps 1 to 4, each with and without `KINKO_CI_ORACLE_MODE=vectors` of the caller, and one scenario file: exit 0, both alone and inside the sandbox that denies the real oracle, and no omission line in the output. Without the capture `scenarios` leaves two such lines and an `[effective]` record there |
+| `TMPDIR` in `DIR/tmp` | `tests/build_paths.py`, which binds a Unix socket, passes its 43 tests with it |
+| Draft of `documentation.py` | It reports all four passages of the audit, `design-odin-session-admin.md:765` and `design-odin-sync-run.md:18`. With the corrections it reports nothing, also not for this document, whose table of rules it reports if code spans are kept. 13 bad and 15 good examples are decided correctly. With evidence IDs `[PI][0-9]+` it would report P0 to P4 in `notes.md`. Each of the twelve expressions and the removal of code spans is needed: without it at least one example is decided wrongly. The whole tree takes less than 1 s |
+| Draft of `read_facts` | With the plan of 2026-12-30 it finds A3, A4 and A8 to A11 open and the other five done. After ticking only the boxes of iteration 3 all eleven are done, although the log of the audit and the entries of iteration 2 keep empty boxes. An empty box below the heading of A1 opens it. It reads both delimiters, refuses the two other spellings, and finds 179 evidence IDs in the register |
+| Split of the wiring test | Both tests pass with memory tracking. Expecting exit 0 for the damaged files makes the new one fail. CPU time of the test program in three alternating runs: 8.9 to 9.6 s before, 6.9 to 7.2 s after |
+
+Not run in this step: the full suite in vector mode, Odin tests, models, proofs and replays, new archives, benchmarks and anything hosted. `tests/rehearse_ci.py` does not exist yet; its steps were run by hand.
+
+Of iterations 1 and 2: small programs outside the repository, Odin `dev-2026-12`, macOS arm64. They were deleted afterwards.
+
+Of iteration 2, on 2026-12-29 at a load of 30 to 37. The helper was a stand-in: iroh 1.7.0, tokio and zeroize as in the iroh design, with the `hello` frame and an endpoint on loopback. The real crate did not exist then.
 
 | Question | Result |
 |---|---|
@@ -1178,7 +1306,7 @@ Of this iteration, on 2026-12-29 at a load of 30 to 37. The helper was a stand-i
 | Names in `tests/cli_parse` | A copy with the public `provider_names` and a second row for `push` and `pull` compiles. Help shows `(bws\|iroh; default: ...)` for these two and only `bws` for `prune`, `status` and `doctor` |
 | Licences | 226 to 240 crates per target, 248 in the union, all with allowed expressions. 193 different texts, 582 KB. 13 crates have no text. `COPYRIGHT-library.html` has 1.5 MB, 42 KB compressed |
 
-Not run in this iteration: the build script itself, `[tools.rust]` in `mise.toml` and `RUSTUP_AUTO_INSTALL` (check both against the documentation of mise and rustup before use), any helper on Linux or Darwin amd64, a build on a Linux host at all, hosted CI, the installation with Homebrew, the behaviour of a downloaded archive under Gatekeeper, and the real `peer` handlers.
+Not run by these probes of iteration 2: the build script itself, `[tools.rust]` in `mise.toml` and `RUSTUP_AUTO_INSTALL` (check both against the documentation of mise and rustup before use), any helper on Linux or Darwin amd64, a build on a Linux host at all, hosted CI, the installation with Homebrew, the behaviour of a downloaded archive under Gatekeeper, and the real `peer` handlers.
 
 Of the earlier iterations:
 
@@ -1218,7 +1346,7 @@ Not probed: `BASH_COMP_DEBUG_FILE` and execution on Linux.
 
 | Topic | Decision |
 |---|---|
-| Windows amd64 and arm64 | The user dropped both targets on 2026-12-28. Release staging and CI support Darwin and Linux on amd64 and arm64. The first Odin release notes state the change. The code goes with [platform-cleanup](design-odin-platform-cleanup.md), and its rules are gone from this document. See the [closed decision](../user-qa/pending-windows-arm64.md). |
+| Windows amd64 and arm64 | The user dropped both targets on 2026-12-28. Release staging and CI support Darwin arm64 and Linux on amd64 and arm64. The first Odin release notes state the change. The code goes with [platform-cleanup](design-odin-platform-cleanup.md), and its rules are gone from this document. See the [closed decision](../user-qa/pending-windows-arm64.md). |
 | Help layout | Kept byte identical, except for the `--provider` usage, although the constraints allow a change; it makes the comparison simple |
 | slap messages | Never shown. Go's texts are kept |
 | Sync without `--provider` | Extension by user decision: `sync.provider`, then the only configured provider, else an error with the choices. Go always fails with `... requires --provider=bws.` The check now follows preflight and authentication, so a locked vault or a wrong password is reported first. This also holds for `sync status --online`, and it changes one case each in T48:49 and T55:161, see [Sync providers](#sync-providers). `--provider=bws` behaves as in Go |
@@ -1308,6 +1436,134 @@ The optional `backend: tlc` with a reason in the [contract](design-odin-migratio
 
 Dated review documents and completed plans stay as history. `tests/repository_policy.py` rejects `go build`, `go test`, `go run`, `go install` and `cmd/kinko` in the active files listed above. There are no exceptions: the one legitimate use, an example of a user command, is changed as above.
 
+#### Status statements (A11)
+
+The audit found four statements that no longer fit the evidence, and nothing noticed them. `tests/documentation.py` compares such statements with their sources. `tests/repository_policy.py` calls `documentation.findings(root)` in `findings` and the examples in `self_test`, so lint, `foundation` and `acceptance` run it without a new registration.
+
+```python
+class Facts(NamedTuple):      # all fields have an empty default
+    open: frozenset           # open findings of the plan, matrix rows P and I
+    done: frozenset           # closed findings of the plan, matrix rows V and D
+    linux: frozenset          # mise tasks of the job `linux`
+    keychain: bool
+    evidence: frozenset       # I-numbers of the evidence register
+
+def plan_findings(text): ...  # {ID: closed}
+def read_facts(root) -> Facts: ...
+def claims(text, facts): ...  # yields (line, problem)
+def findings(root): ...       # yields "path:line: problem"
+```
+
+**Findings of the plan.** The plan names a finding in two forms, and the same finding in several places:
+
+| Form | Boxes of the entry |
+|---|---|
+| Item: `- [ ] **A3 ·` or `- [x] **A3 ·`, as in iteration 3, or with a comma, `- [ ] **A3,`, as in the dated audit | Its own and the indented ones below it |
+| Heading: a line that starts with `**A1 ·` or `**A1,`, as in iteration 2 | All below it |
+
+The ID is `A` and a number from 1 to 99. After it comes ` ·` or `,`. An item or line that starts with `**A` and a digit but has another form, such as `**A3:` or `**A3 and A4**`, is a `ValueError`, so a new spelling cannot hide a finding.
+
+An entry ends at the next Markdown heading, the next line that starts with `**`, and the next item whose text starts with `**`. An item also ends at the next box that is not indented. So the boxes of `**Shared sync behavior` do not belong to A1, and that of `**X16 timing.**` not to A3.
+
+An entry belongs to iteration N below `## Iteration N scope`, up to the next heading of the second level. Everywhere else, also in the dated audits of `## Progress log`, it has N = 0. For each ID only the entries with the highest N count. The finding is closed if all their boxes are checked, otherwise it is open. An entry without a box is a `ValueError`. This has three effects:
+
+- A finding of iteration 3 closes with its box there. The audit log and the remaining box of iteration 2 stay as they were written.
+- A finding that a new audit has only written to the log is open until an iteration takes it up.
+- A finding that a later iteration opens again is open, whatever the earlier one says.
+
+**Other facts.** The Linux tasks are the `run: mise run TASK` lines of that job in `verify.yml`. `keychain` is true if the gate is registered in `tests/checks/cli.json` and a scenario with `"keychain": true` has an `unlock` by one role and a later `get` by the other. `evidence` has the IDs `I[1-9][0-9]*` of the first column below `## Evidence register`, `I1` to `I179` at the time of the draft. The planning entries `P1` to `P14` in the same column are left out. If plan, matrix, job or register gives nothing, `ValueError` ends the check. An unreadable source must not look like a clean result.
+
+**Text.** Checked are `README.md`, `packaging/homebrew/README.md`, `architecture.md`, `command.md`, `notes.md` and all `design-odin-*.md`. The unit is a sentence: wrapped lines are joined, a list item, heading or table row starts a new block, link targets are removed. A sentence ends at `.`, `!` or `?` before white space, but not inside a code span. Fenced blocks are skipped. Then every inline code span is replaced by an empty one, for all rules except that the Linux job rule reads the task names from the original sentence. So a document can quote an old statement in a fenced block or in a code span, and the table below does not report itself. Plans, the matrix and dated reviews are history and are not checked.
+
+| Rule | A sentence is wrong if |
+|---|---|
+| Closed | A closing verb, at most five lower-case words other than `and`, then a list of IDs; or a list of IDs, then `is` or `are` and `closed`, `complete`, `completed` or `resolved`. One of the IDs is open. Skipped with `not`, `cannot`, `before`, `after`, `until`, `when`, `once`, `if`, `must` or `will` |
+| Open | A list of IDs, then `stay`, `stays`, `remain`, `remains`, `is` or `are` and `open`. One of the IDs is done. Skipped with `if` |
+| Linux run | A waiting word, `Linux` and one of `native`, `runtime`, `run`, `runs`, `execution`, `store`. Skipped with `close`, `closed`, `excluded` or `dropped` |
+| Keychain | A waiting word and `keychain` or `cross-binary`, without `Linux`, and `keychain` is true |
+| Linux job | `Linux job` and a code span with a mise task that the job does not run. A task is a span `mise run TASK` or a name with a colon such as `test:parity` |
+| Hosted | `hosted` with `run`, `runs`, `job`, `jobs` or `CI`, later `passed`, `succeeded` or `verified`, and D06 among the open rows. Skipped with `local`, `rehears...`, `not` or `no` |
+| Evidence | It has an evidence ID, a whole word `I[1-9][0-9]*` with a capital `I`, that is not in `evidence` |
+
+Words match as whole words and without regard to case, except `Linux`, `Linux job`, the IDs and the five lower-case words. Only the listed forms count, so each inflected form is written out. Closing verbs are `close`, `closes`, `closed`, `resolve`, `resolves`, `resolved`, `complete`, `completes` and `completed`. A list of IDs is joined by commas, `and`, `to`, `through` or a dash, and a range names all its members. An ID is `A` with one or two digits or one of `C`, `D`, `E`, `F`, `G`, `T`, `X` with two. Waiting words are `still need`, `still needs`, `await`, `awaits`, `awaiting`, `until`, `unverified`, `pending`, `recorded under`, `remain open` and `remains open`.
+
+Evidence IDs are the I-numbers only. `P` with a number is no evidence ID in the checked documents: `notes.md:193-201` and `command.md:1233` call the priorities of the repairs of July 2026 `P0` to `P4`. No checked document cites a planning entry.
+
+**Examples** are files `tests/policy_cases/status/bad_*.txt` and `good_*.txt`. The first line is a JSON object with the `Facts` of the case, the rest is the document. The bad ones begin with the statements of the audit, in their old wording:
+
+```text
+closes the audit findings A1 to A7.                                       A3 and A4 open
+The Linux Secret Service adapter still needs native runtime verification.
+Native Linux runs are recorded under D03.
+Live Odin keychain operations and cross-binary session reuse await the command scenarios.
+| Cargo, also in the Linux job, which runs `test:parity` |                Linux job runs vet
+A3 and A4 are closed.                                                     A3 and A4 open
+D02, D03 and E09 stay open in the matrix until their native run.          all done
+Until that runs on Linux, the store is unverified.
+Unverified so far: execution on Linux.
+The first hosted run passed.                                              D06 open
+Passed (I999).                                                            I999 unknown
+A1 and A2 remain open.                                                    A1 and A2 done
+The first `mise run test` on a hosted run passed.                         D06 open
+```
+
+The good ones are the first, fourth, fifth and tenth statement with facts that make them true, the corrected wordings, and:
+
+```text
+completes D03 and rehearses D06 locally.
+D06 closes after the first hosted run.
+Local checks cannot close D06.
+A3 and A4 remain open.
+The decision closed the Linux run that was pending.
+The local rehearsal of the hosted run passed.
+If the measurement misses the target, A3 stays open.                      A3 done
+The old text `closes the audit findings A1 to A7` was wrong.              A3 and A4 open
+| Hosted | `hosted` with `run`, `job` or `CI`, later `passed` |           D06 open
+```
+
+Two more good examples have several lines. One is the sixth bad statement inside a fenced block. The other is the sentence of `notes.md:193` with priorities, and its register has `I1` and `I166` only:
+
+```text
+Completed remediation now covers P0 module/fish/backup CLI
+contracts, P1 folder-vault backup, and P2 crypto hardening.
+```
+
+For each listed form of a verb or waiting word a test builds one short sentence and requires a finding, for example `X23 stays open.` with X23 done. A test turns off one rule, skip list or the removal of code spans at a time and requires that an example then fails. Tests of `read_facts` use a small tree: the job `linux` gets `test:parity` and the fifth statement becomes good; the job is renamed and `ValueError` follows; the only keychain scenario loses its field and the fourth statement becomes good. Tests of `plan_findings` use short plans:
+
+| Plan | Result |
+|---|---|
+| `**A1 ·` in iteration 2 with only checked boxes | Closed, and `A1 and A2 remain open` is reported |
+| The same with one empty box | Open |
+| `- [x] **A3 ·` in iteration 3, an empty box for A3 below its heading in iteration 2 and another in a dated audit | Closed |
+| `- [ ] **A3 ·` in iteration 3, checked in the two other places | Open |
+| `- [x] **A3 ·`, then `- [ ] **X16 timing.**` | A3 closed |
+| `**A1 ·` with checked boxes, then `**Shared` with an empty one | A1 closed |
+| `- [ ] **A12,` only in a dated audit | Open |
+| `**A1,` with only checked boxes | Closed |
+| `- [ ] **A3:` or `**A3 and A4**` at the start of a line | `ValueError` |
+| `**A1 ·` without a box | `ValueError` |
+
+A register with `P1`, `I1` and `I166` gives the last two, and one with only `P1` is a `ValueError`.
+
+`findings(ROOT)` in lint covers this document as well and must stay empty.
+
+The check knows these forms only. It does not prove a document right. A new wrong statement of another form gets an example first and then a rule.
+
+#### Corrections in other documents
+
+Verification has corrected its own passage: the Linux job runs only `mise run vet`. The serial contract has made the others. Lines are those of `ae1971b`, for sync-run those of its draft for iteration 3.
+
+| Place | New text |
+|---|---|
+| `design-odin-migration.md:7`, end of the sentence on iteration 2 | "... removes the code for Windows and closes A1, A2, A5, A6 and A7 of the first audit. Iteration 3 works on A3, the timing part of A4 and A8 to A11. The [plan](../../impl-plans/active/odin-migration.md#iteration-3-acceptance-checks) has their state." |
+| `design-odin-session-admin.md:765`, last sentence. Not in the audit's list | "The project does not run it: by the 2026-12-29 decision D03 covers compiler and artifact checks only." |
+| `design-odin-session-admin.md:854`, end | "... passed compiler checks for its targets and is not run by the project (D03)." |
+| `design-odin-session-admin.md:855`, second sentence | "The four-role scenarios in `tests/scenarios/admin` check live keychain operations and session reuse between Go and Odin on Darwin arm64 (I166)." |
+| `design-odin-secrets-shell.md:684` | "Tests cover prompts on a pseudo-terminal. The oracle was run without a terminal, so prompts were not compared live. The project does not run kinko on Linux; D03 records the compiler and artifact checks." |
+| `design-odin-sync-run.md:18`, second sentence. New in iteration 3, unless its designer has changed it | "The third iteration works on rows X23 and X25." It said that the iteration closes them, and both are open in the matrix |
+
+When the contract or a later audit closes a finding, it changes the plan or the matrix first. The checker then names the sentences that must follow.
+
 ## Shared interfaces
 
 ### Offers
@@ -1320,7 +1576,10 @@ Dated review documents and completed plans stay as history. `tests/repository_po
 | bws, sync-plan, sync-run, sync-iroh | `Services.providers` with both rows, provider arguments with changed markers, and the rules for the choice |
 | sync-iroh | The [`peer`](#peer) group and its dispatch. `scripts/build-helper.py` with all calls, `--test` for its check file and the program for `kinko_iroh`. Archives with the helper beside `kinko` or in `libexec`. No option or variable for its path |
 | verification | `Program: PATH`, `--release` and the refusal of unknown arguments as in its contract. Rust in each hosted job that builds the programs. `scripts/check_run.py` in the cache key |
-| Audit | [Evidence per platform](#evidence-per-platform-d02-d03), `--compare` and the statements that [documentation](#documentation-d10) must contain |
+| All | `tests/documentation.py`: a wrong status statement in a design fails lint. `tests/vectors/ci-omissions.json`: add or change an entry together with a live comparison |
+| verification | The [split test](#split-of-a-wiring-test). The inventory does not depend on the number of lines, shards or covered runs |
+| sync-iroh | The old archive as OLD, see [Evidence checklist](#evidence-checklist). The final Darwin arm64 archive as NEW |
+| Audit | [Evidence checklist](#evidence-checklist), [Evidence per platform](#evidence-per-platform-d02-d03), `--compare` and the statements that [documentation](#documentation-d10) must contain |
 
 ### Needs
 
@@ -1337,13 +1596,23 @@ Dated review documents and completed plans stay as history. `tests/repository_po
 | sync-iroh | `iroh.DESCRIPTOR`, `peer.Host` and the four handlers. The crate with `Cargo.lock`, `rust-toolchain.toml` and the release profile. `process.helper_path`. New: the option `--install DIR` of `tests/iroh_loopback.py`, see [Archives](#archives). The helper writes `hello` before it reads, also with closed stdin, so the native check needs no conversation |
 | platform-cleanup | The removal lands before `registration`, because both edit `src/cli` |
 | `iroh-helper`, writer of `mise.toml` | The task `helper:prepare` with `depends = ["builds:prepare"]` and its dependents, see [Tasks and CI](#tasks-and-ci-d05-d06-d07); `src.exe` leaves `clean` |
+| verification | Shards of the archive exchange that report `malformed archive comparisons` once with 3,159, as its `--corpus all` does, the locked-vault directions as today and the one new label `fresh archive base comparisons` with 1. `omitted_live` itself does not change. `KINKO_CHECK_REPORT` as today |
+| folder-archive | The entries of `ci-omissions.json` for benchmark iterations, if its new case format changes their label or count |
+| sync-run, sync-iroh, folder-archive, verification | Their final measurements with tree digest, load and log, for the [checklist](#evidence-checklist) |
 | `platform-cleanup`, writer of `tests/repository_policy.py` | The guard for model commands and the comparison of the two Rust versions, each with a bad and a good case |
 
 ### Order and requests to the serial contract
 
 The [contract](design-odin-migration.md#work-packages-of-iteration-2) has the order. The crate and its build scripts need nothing else, so they start at once, beside the platform cleanup. `registration` is one change with the second row of `PROVIDERS`, because help, texts, the gate and T48 change together.
 
-The requests of this area to the serial contract are settled there: the import rows and grants, `peer_commands.odin`, both rows in `PROVIDERS`, Rust only below `helper/`, the corrections of [A6](#notesmd-a6) and [A7](#review-of-cleanup-and-model-instructions-a7), the two references. D02, D03, D05, D06, E09, F25 and X06 stay open in the matrix until their native or hosted run. `release-evidence` closes D11 with the [checks](#checks-of-a-release-build) and the comparison of the final archives and the packaged transfer on Darwin arm64, after the offline proof of `helper-delivery`. It also closes the local part of D06 with the rehearsal of the hosted `mise run test`, without access to the oracle.
+The requests of iteration 2 to the serial contract are settled there.
+
+Iteration 3 needs one package, `delivery-evidence`, on the first level. It writes `tests/documentation.py`, `tests/repository_policy.py`, `tests/policy_cases/status`, `tests/rehearse_ci.py`, `tests/vectors/ci-omissions.json`, `tests/cli_differential.py`, `tests/parity/cli/differential_gate.py`, `tests/parity/cli/wiring_test.odin`, `tests/release_scripts.py`, `tests/checks/delivery.json` and `.github/workflows/verify.yml`. From the contract it needs:
+
+1. The six [corrections](#corrections-in-other-documents), because the checker fails without them. Done.
+2. The new test name for T25:70, T25:97 and T25:110 in the matrix. Integration enters it when the test exists.
+3. An evidence row for the [rehearsal of today](#confirmed-by-probes), marked as partial: I180.
+4. D10 belongs to this package. For D06 it delivers the tools. `final-evidence` runs the full rehearsal, the archives and the checklist on the final tree, and D06 stays partial until the hosted run.
 
 ## Usage Examples
 

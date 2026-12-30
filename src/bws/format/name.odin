@@ -11,6 +11,12 @@ MACHINE_ID_LEN :: 16
 RESERVED_KEY :: "KINKO_BWS_ACCESS_TOKEN"
 
 scope_hash :: proc(format: int, profile, scope, path: string) -> [8]u8 {
+	hash, _ := checked_scope_hash(format, profile, scope, path)
+	return hash
+}
+
+@(private)
+checked_scope_hash :: proc(format: int, profile, scope, path: string) -> ([8]u8, mem.Allocator_Error) {
 	tag := "kinko.scope.v2" if format == 2 else "kinko.scope.v1"
 	if format == 1 && scope == model.SCOPE_PATH && profile != "" {
 		trimmed := gostd.trim_space(path)
@@ -19,11 +25,12 @@ scope_hash :: proc(format: int, profile, scope, path: string) -> [8]u8 {
 			cleaned, err := gostd.clean_path(trimmed, context.temp_allocator)
 			if err == nil {
 				defer delete(cleaned, context.temp_allocator)
-				return scope_hash_raw(tag, profile, scope, cleaned)
+				return scope_hash_raw(tag, profile, scope, cleaned), nil
 			}
+			return scope_hash_raw(tag, profile, scope, path), err
 		}
 	}
-	return scope_hash_raw(tag, profile, scope, path)
+	return scope_hash_raw(tag, profile, scope, path), nil
 }
 
 @(private)
@@ -65,38 +72,55 @@ parse_name :: proc(machine, name: string) -> (hash, key: string, ok: bool) {
 }
 
 check_scopes :: proc(scopes: []model.Scope, a: mem.Allocator) -> fault.Error {
-	return check_scopes_with_hash(scopes, a, scope_hash)
+	return check_scopes_with_hash(scopes, a, scope_hash, work_for(a).scratch)
 }
 
 Scope_Hasher :: proc(int, string, string, string) -> [8]u8
 
-check_scopes_with_hash :: proc(scopes: []model.Scope, a: mem.Allocator, hasher: Scope_Hasher) -> fault.Error {
-	sorted, alloc_err := slice.clone(scopes, a)
+check_scopes_with_hash :: proc(scopes: []model.Scope, a: mem.Allocator, hasher: Scope_Hasher, scratch: mem.Allocator) -> fault.Error {
+	sorted, alloc_err := slice.clone(scopes, scratch)
 	if alloc_err != nil do return fault.out_of_memory()
-	defer delete(sorted, a)
+	defer delete(sorted, scratch)
 	slice.sort_by(sorted, proc(l, r: model.Scope) -> bool {
 		if l.shared != r.shared do return !l.shared
 		if l.profile != r.profile do return l.profile < r.profile
 		return l.path < r.path
 	})
-	seen, map_err := make(map[[8]u8]model.Scope, len(scopes), a)
+	seen, map_err := make(map[[8]u8]model.Scope, len(scopes), scratch)
 	if map_err != nil do return fault.out_of_memory()
-	defer delete(seen)
+	defer {
+		for _, scope in seen do delete(scope.path, scratch)
+		delete(seen)
+	}
 	for raw in sorted {
 		scope_name := model.SCOPE_SHARED if raw.shared else model.SCOPE_PATH
-		scope, err := normalize_scope(raw, a)
+		scope, err := normalize_scope(raw, scratch)
 		if err.kind != .None {
 			if err.kind == .Out_Of_Memory do return err
 			out := fault.fail(fault.EXIT_POLICY, "Invalid sync scope.", err.text, allocator = a)
 			fault.destroy(&err)
 			return out
 		}
-		hash := hasher(1, scope.profile, scope_name, scope.path)
-		if prior, exists := seen[hash]; exists && prior != scope {
+		owned_by_map := false
+		defer if !owned_by_map do delete(scope.path, scratch)
+		hash: [8]u8
+		{
+			context.temp_allocator = scratch
+			if hasher == scope_hash {
+				hash_err: mem.Allocator_Error
+				hash, hash_err = checked_scope_hash(1, scope.profile, scope_name, scope.path)
+				if hash_err != nil do return fault.out_of_memory()
+			} else {
+				hash = hasher(1, scope.profile, scope_name, scope.path)
+			}
+		}
+		if prior, exists := seen[hash]; exists {
+			if prior == scope do continue
 			text := model.message(a, "Scope hash collision %s between %s and %s.", string(hash[:]), scope_ref(prior), scope_ref(scope))
 			return fault.recode(text, 11)
 		}
 		if _, insert_err := map_insert(&seen, hash, scope); insert_err != nil do return fault.out_of_memory()
+		owned_by_map = true
 	}
 	return {}
 }

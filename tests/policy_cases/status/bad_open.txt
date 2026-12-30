@@ -1,0 +1,2 @@
+{"done": ["A1", "A2"]}
+A1 and A2 remain open.

@@ -1,0 +1,2 @@
+{"done": ["A3"]}
+If the measurement misses the target, A3 stays open.

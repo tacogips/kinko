@@ -2,7 +2,8 @@
   "id": "harness",
   "scripts": [
     ["python", "-B", "tests/test_differential.py"],
-    ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/harness", "--reference-only"],
+    ["python", "-B", "tests/test_bench.py"],
+    {"argv": ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/harness", "--reference-only"], "covered_by": "cli"},
     {"argv": ["python", "-B", "scripts/bench.py", "--cases", "tests/bench/harness.json", "--reference-only", "--quick"], "needs": ["machine"]}
   ]
 }

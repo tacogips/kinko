@@ -1,0 +1,4 @@
+{"done": ["D03"], "open": ["D06"]}
+Completes D03 and rehearses D06 locally.
+
+The local rehearsal of the hosted run passed.

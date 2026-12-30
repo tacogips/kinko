@@ -1,5 +1,6 @@
 package parity_sync_plan
 
+import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
@@ -93,7 +94,7 @@ TestLoadBWSSyncStateRejectsScopeHashCollision :: proc(t: ^testing.T) {
 	state, valid := format.read_state(&s, nil, a)
 	testing.expect_value(t, valid.text, "")
 	testing.expect_value(t, len(state.baselines), 2)
-	_, err := format.read_state_with_scope_hash(&s, nil, a, fake_scope_hash)
+	_, err := format.read_state_with_scope_hash(&s, nil, a, fake_scope_hash, runtime.heap_allocator())
 	testing.expect_value(t, err.kind, fault.Kind.Sync_State_Invalid)
 	testing.expect(t, strings.has_prefix(err.text, "validate legacy BWS sync state: state scope collision: Scope hash collision"))
 }

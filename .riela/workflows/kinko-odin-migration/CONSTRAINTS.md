@@ -115,3 +115,8 @@ do not depend on the load. Never stop foreign processes.
 - The complete `mise run test` grew from about 15 to 34 minutes between waves 2
   and 4 on a busy host. Separate the share of new checks from the share of the
   load, and name what can run concurrently or need not run twice.
+
+### Open after the audit of iteration 2 (2026-12-30)
+
+- The audit's findings leave out the two one-shot `push-commit` ratios (10.743 at 10 entries, 1.492 at 1,000 entries, target 1.2), although the plan records them as missed. They exceed their ceilings by 0.923 ms and 1.662 ms while the vault lock is held. Iteration 3 must either reduce them or replace the target with a justified one (for example an absolute limit for small inputs) and record that decision; it must not drop them silently.
+- The full test limit of 900 seconds was measured on a host with a load of 35 to 50 and heavy swapping. Judge improvements by worker-seconds and serialized time as well as by the wall time.

@@ -19,6 +19,7 @@ Store questions, pending decisions, and items awaiting user approval.
 - [qa-kinko-mvp-decisions.md](./qa-kinko-mvp-decisions.md) - Kinko MVP design decisions
 - [qa-example.md](./qa-example.md) - Example: Database Selection (template example)
 - [pending-example.md](./pending-example.md) - Example: CLI Output Format (template example)
+- [pending-optimized-live-gate.md](./pending-optimized-live-gate.md) - May the live comparison with Go test the shipped optimized build?
 
 ## Resolved decisions
 

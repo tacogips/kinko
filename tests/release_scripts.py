@@ -380,7 +380,7 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
         config = workflow()
         self.assertEqual(config["permissions"], {"contents": "read"})
         macos, archives = (config["jobs"][name] for name in ("macos", "archives"))
-        self.assertEqual(macos["timeout-minutes"], 90)
+        self.assertEqual(macos["timeout-minutes"], 180)
         self.assertEqual(archives["timeout-minutes"], 60)
         self.assertEqual(archives["strategy"]["matrix"], {"kind": ["release", "homebrew"]})
         for name, job in config["jobs"].items():

@@ -33,18 +33,18 @@ decode_pin :: proc(v: gostd.Json_Value, path: string, strict: bool, a: mem.Alloc
 }
 
 @(private)
-make_pin :: proc(w: Wire_Pin, a: mem.Allocator) -> (model.Pin, fault.Error) {
-	out := model.Pin{machine = w.machine, id = w.record_id, name = w.name, revision = w.revision}
+make_pin :: proc(wire: Wire_Pin, source: string, boundary: ^model.Boundary, a: mem.Allocator) -> (model.Pin, fault.Error) {
+	w := wire
 	note, note_ok := model.digest_from_text(w.note_hash)
 	value, value_ok := model.digest_from_text(w.value_hash)
 	if (!note_ok && w.note_hash != "") || (!value_ok && w.value_hash != "") {
 		return {}, fault.fixed(1, "sync checkpoint contains an invalid digest")
 	}
-	out.metadata_sha256, out.value_sha256 = note, value
-	boundary, err := make_boundary(w.provider, w.endpoint, w.org, w.project, a)
-	if err.kind != .None do return {}, err
-	out.boundary = boundary
-	return out, {}
+	if err := keep(source, a, &w.provider, &w.endpoint, &w.org, &w.project, &w.machine,
+	               &w.record_id, &w.name, &w.revision); err.kind != .None do return {}, err
+	if err := share_boundary(boundary, w.provider, w.endpoint, w.org, w.project, a); err.kind != .None do return {}, err
+	return {boundary = boundary^, machine = w.machine, id = w.record_id, name = w.name, revision = w.revision,
+	        metadata_sha256 = note, value_sha256 = value}, {}
 }
 
 @(private)
@@ -89,7 +89,7 @@ decode_action :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (Wire_Action, fa
 }
 
 @(private)
-materialize_action :: proc(w: ^Wire_Action, a: mem.Allocator) -> (model.Action, fault.Error) {
+materialize_action :: proc(w: ^Wire_Action, source: string, boundary: ^model.Boundary, a: mem.Allocator) -> (model.Action, fault.Error) {
 	out := w.action
 	ok: bool
 	out.id, ok = model.digest_from_text(w.id)
@@ -123,8 +123,10 @@ materialize_action :: proc(w: ^Wire_Action, a: mem.Allocator) -> (model.Action, 
 		pin.result^, ok = model.digest_from_text(pin.raw)
 		if !ok do return {}, fault.fixed(1, "sync checkpoint contains an invalid digest")
 	}
+	if err := keep_identity(source, &out.identity, a); err.kind != .None do return {}, err
+	if err := keep(source, a, &out.reason, &out.intended_name); err.kind != .None do return {}, err
 	if out.pinned {
-		pin, err := make_pin(w.pin, a)
+		pin, err := make_pin(w.pin, source, boundary, a)
 		if err.kind != .None do return {}, err
 		out.pin = pin
 	}
@@ -135,7 +137,21 @@ materialize_action :: proc(w: ^Wire_Action, a: mem.Allocator) -> (model.Action, 
 Wire_Confirmed :: struct { id, record, revision: string }
 
 @(private)
-read_checkpoint :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (model.Checkpoint, fault.Error) {
+decode_confirmed :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (Wire_Confirmed, fault.Error) {
+	row: Wire_Confirmed
+	fields := [?]Field{
+		{name = "action_id", text = &row.id}, {name = "secret_id", text = &row.record}, {name = "revision", text = &row.revision},
+	}
+	if err := decode_fields(v, fields[:], "syncCheckpoint.confirmed", "kinko.syncCheckpointResult", true, a); err.kind != .None do return {}, err
+	return row, {}
+}
+
+@(private)
+read_checkpoint :: proc(v: gostd.Json_Value, source: string, w: Work) -> (model.Checkpoint, fault.Error) {
+	a, scratch := w.a, w.scratch
+	outline: gostd.Json_Document
+	if err := open_node(&outline, v, scratch, levels = 2); err.kind != .None do return {}, err
+	defer gostd.json_destroy(&outline)
 	c: model.Checkpoint
 	format: int
 	operation, selector, plan, phase: string
@@ -146,26 +162,21 @@ read_checkpoint :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (model.Checkpo
 		{name = "plan_digest", text = &plan}, {name = "phase", text = &phase},
 		{name = "actions", node = &actions}, {name = "confirmed", node = &confirmed},
 	}
-	if err := decode_fields(v, fields[:], "syncCheckpoint", "kinko.syncCheckpoint", true, a); err.kind != .None do return {}, err
+	if err := decode_fields(outline.root, fields[:], "syncCheckpoint", "kinko.syncCheckpoint", true, a); err.kind != .None do return {}, err
 	if actions.kind != .Array && actions.kind != .Null do return {}, type_error(actions, "syncCheckpoint.actions", "[]kinko.syncPlannedAction", a)
 	if confirmed.kind != .Array && confirmed.kind != .Null do return {}, type_error(confirmed, "syncCheckpoint.confirmed", "[]kinko.syncCheckpointResult", a)
-	wire_actions, action_err := make([]Wire_Action, len(actions.items), a)
-	if action_err != nil do return {}, fault.out_of_memory()
-	defer delete(wire_actions, a)
-	for node, i in actions.items {
-		wire, err := decode_action(node, a)
-		if err.kind != .None do return {}, err
-		wire_actions[i] = wire
+	// Decode every row's types before validating any checkpoint values.
+	for node in actions.items {
+		doc: gostd.Json_Document
+		if err := open_node(&doc, node, scratch, levels = 2); err.kind != .None do return {}, err
+		defer gostd.json_destroy(&doc)
+		if _, err := decode_action(doc.root, a); err.kind != .None do return {}, err
 	}
-	wire_confirmed, confirmed_err := make([]Wire_Confirmed, len(confirmed.items), a)
-	if confirmed_err != nil do return {}, fault.out_of_memory()
-	defer delete(wire_confirmed, a)
-	for node, i in confirmed.items {
-		row := &wire_confirmed[i]
-		result_fields := [?]Field{
-			{name = "action_id", text = &row.id}, {name = "secret_id", text = &row.record}, {name = "revision", text = &row.revision},
-		}
-		if err := decode_fields(node, result_fields[:], "syncCheckpoint.confirmed", "kinko.syncCheckpointResult", true, a); err.kind != .None do return {}, err
+	for node in confirmed.items {
+		doc: gostd.Json_Document
+		if err := open_node(&doc, node, scratch, levels = 1); err.kind != .None do return {}, err
+		defer gostd.json_destroy(&doc)
+		if _, err := decode_confirmed(doc.root, a); err.kind != .None do return {}, err
 	}
 	if format != 1 do return {}, fault.fixed(1, "sync checkpoint has an unsupported format")
 	found := false
@@ -188,26 +199,39 @@ read_checkpoint :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (model.Checkpo
 	case "complete": c.phase = .Complete
 	case: return {}, model.quoted_error("unsupported sync checkpoint phase %s", phase, a)
 	}
+	if err := keep(source, a, &c.provider_identity); err.kind != .None do return {}, err
 	alloc_err: mem.Allocator_Error
-	c.actions, alloc_err = make([]model.Action, len(wire_actions), a)
+	c.actions, alloc_err = make([]model.Action, len(actions.items), a)
 	if alloc_err != nil do return {}, fault.out_of_memory()
-	c.confirmed, alloc_err = make([]model.Confirmed, len(wire_confirmed), a)
+	c.confirmed, alloc_err = make([]model.Confirmed, len(confirmed.items), a)
 	if alloc_err != nil do return {}, fault.out_of_memory()
-	ids, ids_err := make(map[model.Digest]bool, len(wire_actions), a)
+	ids, ids_err := make(map[model.Digest]bool, len(actions.items), scratch)
 	if ids_err != nil do return {}, fault.out_of_memory()
 	defer delete(ids)
-	for &row, i in wire_actions {
-		action, err := materialize_action(&row, a)
+	boundary: model.Boundary
+	for node, i in actions.items {
+		doc: gostd.Json_Document
+		if err := open_node(&doc, node, scratch, levels = 2); err.kind != .None do return {}, err
+		defer gostd.json_destroy(&doc)
+		row, decode_err := decode_action(doc.root, a)
+		assert(decode_err.kind == .None)
+		action, err := materialize_action(&row, source, &boundary, a)
 		if err.kind != .None do return {}, err
 		if action.id in ids do return {}, fault.fixed(1, "sync checkpoint contains duplicate actions")
 		if _, insert_err := map_insert(&ids, action.id, true); insert_err != nil do return {}, fault.out_of_memory()
 		c.actions[i] = action
 	}
 	if len(c.confirmed) > len(c.actions) do return {}, fault.fixed(1, "sync checkpoint confirms more actions than it contains")
-	for row, i in wire_confirmed {
+	for node, i in confirmed.items {
+		doc: gostd.Json_Document
+		if err := open_node(&doc, node, scratch, levels = 1); err.kind != .None do return {}, err
+		defer gostd.json_destroy(&doc)
+		row, decode_err := decode_confirmed(doc.root, a)
+		assert(decode_err.kind == .None)
 		id, ok := model.digest_from_text(row.id)
 		if !ok || id not_in ids do return {}, fault.fixed(1, "sync checkpoint confirms an unknown action")
 		if id != c.actions[i].id do return {}, fault.fixed(1, "sync checkpoint confirmed actions are not an exact plan prefix")
+		if err := keep(source, a, &row.record, &row.revision); err.kind != .None do return {}, err
 		c.confirmed[i] = {id, row.record, row.revision}
 	}
 	if c.phase == .Prepared && len(c.confirmed) != 0 do return {}, fault.fixed(1, "prepared sync checkpoint cannot contain confirmed actions")
@@ -216,7 +240,11 @@ read_checkpoint :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (model.Checkpo
 }
 
 @(private)
-read_upgrade :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (model.Upgrade, fault.Error) {
+read_upgrade :: proc(v: gostd.Json_Value, source: string, w: Work) -> (model.Upgrade, fault.Error) {
+	a := w.a
+	doc: gostd.Json_Document
+	if err := open_node(&doc, v, w.scratch, levels = 2); err.kind != .None do return {}, err
+	defer gostd.json_destroy(&doc)
 	old, new: gostd.Json_Value
 	phase: string
 	const_decode :: "decode BWS metadata-upgrade checkpoint"
@@ -224,7 +252,7 @@ read_upgrade :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (model.Upgrade, f
 	fields := [?]Field{
 		{name = "old", node = &old}, {name = "new", node = &new}, {name = "phase", text = &phase},
 	}
-	if err := decode_fields(v, fields[:], "syncMetadataUpgradeCheckpoint", "kinko.syncMetadataUpgradeCheckpoint", false, a); err.kind != .None {
+	if err := decode_fields(doc.root, fields[:], "syncMetadataUpgradeCheckpoint", "kinko.syncMetadataUpgradeCheckpoint", false, a); err.kind != .None {
 		return {}, fault.wrap(err, const_decode, a)
 	}
 	left, err := decode_pin(old, "syncMetadataUpgradeCheckpoint.old", false, a)
@@ -251,9 +279,10 @@ read_upgrade :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (model.Upgrade, f
 	   left.machine != right.machine || left.value_hash != right.value_hash {
 		return {}, fault.fixed(1, "validate BWS metadata-upgrade checkpoint: metadata-upgrade checkpoint does not describe one exact old/new pair")
 	}
-	u.old, err = make_pin(left, a)
+	boundary: model.Boundary
+	u.old, err = make_pin(left, source, &boundary, a)
 	if err.kind != .None do return {}, err
-	u.new, err = make_pin(right, a)
+	u.new, err = make_pin(right, source, &boundary, a)
 	if err.kind != .None do return {}, err
 	return u, {}
 }

@@ -11,8 +11,10 @@ import "../../sync/model"
 Note :: struct { format: int, machine, profile, scope, path, key: string }
 
 encode_note :: proc(note: Note, a: mem.Allocator) -> (string, fault.Error) {
-	n, err := normalize_note(note, a)
+	w := work_for(a)
+	n, clean, err := normalize_note(note, w)
 	if err.kind != .None do return "", err
+	defer delete(clean, w.scratch)
 	return render(n, put_note, a)
 }
 
@@ -28,16 +30,52 @@ put_note :: proc(out: ^gostd.Json_Out, n: Note) {
 	gostd.json_append_raw(out, "}")
 }
 
+// The result borrows plain strings from text. Decoded and normalized strings
+// are owned by a.
 parse_note :: proc(text: string, a: mem.Allocator) -> (Note, fault.Error) {
-	if gostd.trim_space(text) == "" do return {}, fault.fixed(1, "BWS note is missing")
-	doc, err := parse_json(text, a)
-	if err.kind != .None do return {}, fault.wrap(err, "parse BWS note", a)
+	opened: Open_Note
+	if err := open_note(&opened, text, work_for(a)); err.kind != .None do return {}, err
+	defer close_note(&opened)
+	n := opened.note
+	if err := keep(text, a, &n.machine, &n.profile, &n.scope, &n.path, &n.key); err.kind != .None do return {}, err
+	return n, {}
+}
+
+@(private)
+Open_Note :: struct {
+	note: Note,
+	doc: gostd.Json_Document,
+	clean: string,
+	scratch: mem.Allocator,
+}
+
+@(private)
+open_note :: proc(opened: ^Open_Note, text: string, w: Work) -> fault.Error {
+	if gostd.trim_space(text) == "" do return fault.fixed(1, "BWS note is missing")
+	opened.scratch = w.scratch
+	doc, err := parse_json(text, w, levels = 1)
+	if err.kind != .None do return fault.wrap(err, "parse BWS note", w.a)
+	opened.doc = doc
+	published := false
+	defer if !published do close_note(opened)
 	tag := 0
 	fields := [?]Field{{name = "kinko_sync_format", number = &tag}}
-	if err = decode_fields(doc.root, fields[:], "", "struct { Format int `json:\"kinko_sync_format\"` }", false, a); err.kind != .None {
-		return {}, fault.wrap(err, "parse BWS note", a)
+	if err = decode_fields(opened.doc.root, fields[:], "", "struct { Format int `json:\"kinko_sync_format\"` }", false, w.a); err.kind != .None {
+		return fault.wrap(err, "parse BWS note", w.a)
 	}
-	return decode_note(doc.root, tag, a)
+	opened.note, err = decode_note(opened.doc.root, tag, w.a)
+	if err.kind != .None do return err
+	opened.note, opened.clean, err = normalize_note(opened.note, w)
+	if err.kind != .None do return err
+	published = true
+	return {}
+}
+
+@(private)
+close_note :: proc(opened: ^Open_Note) {
+	gostd.json_destroy(&opened.doc)
+	delete(opened.clean, opened.scratch)
+	opened^ = {}
 }
 
 @(private)
@@ -54,45 +92,44 @@ decode_note :: proc(root: gostd.Json_Value, tag: int, a: mem.Allocator) -> (Note
 	if err := decode_fields(root, fields[:], typ, "kinko.bwsNoteMetadata" if tag == 1 else "kinko.bwsNoteMetadataV2", true, a); err.kind != .None {
 		return {}, fault.wrap(err, "parse BWS note" if tag == 1 else "parse BWS format-2 note", a)
 	}
-	return normalize_note(n, a)
+	return n, {}
 }
 
 @(private)
-normalize_note :: proc(n: Note, a: mem.Allocator) -> (Note, fault.Error) {
-	if n.format != 1 && n.format != 2 do return {}, model.message(a, "unsupported kinko sync note format %d", n.format)
-	if !model.is_lower_hex(n.machine, MACHINE_ID_LEN) do return {}, fault.fixed(1, "BWS note machine_id is invalid")
-	if err := model.check_key(n.key, a); err.kind != .None do return {}, fault.wrap(err, "BWS note key is invalid", a)
+normalize_note :: proc(n: Note, w: Work) -> (Note, string, fault.Error) {
+	a := w.a
+	if n.format != 1 && n.format != 2 do return {}, "", model.message(a, "unsupported kinko sync note format %d", n.format)
+	if !model.is_lower_hex(n.machine, MACHINE_ID_LEN) do return {}, "", fault.fixed(1, "BWS note machine_id is invalid")
+	if err := model.check_key(n.key, a); err.kind != .None do return {}, "", fault.wrap(err, "BWS note key is invalid", a)
 	if n.format == 1 {
 		if n.scope != model.SCOPE_SHARED && n.scope != model.SCOPE_PATH {
 			err := model.quoted_error("unsupported scope kind %s", n.scope, a)
-			return {}, fault.wrap(err, "BWS note scope is invalid", a)
+			return {}, "", fault.wrap(err, "BWS note scope is invalid", a)
 		}
-		scope, err := normalize_scope({n.profile, n.path, n.scope == model.SCOPE_SHARED}, a)
-		if err.kind != .None do return {}, fault.wrap(err, "BWS note scope is invalid", a)
+		scope, err := normalize_scope({n.profile, n.path, n.scope == model.SCOPE_SHARED}, w.scratch)
+		if err.kind != .None do return {}, "", fault.wrap(err, "BWS note scope is invalid", a)
 		out := n
 		out.path = scope.path
-		return out, {}
+		return out, scope.path, {}
 	}
-	if n.key == RESERVED_KEY do return {}, fault.fixed(1, "reserved BWS access-token key must not appear in a sync note")
+	if n.key == RESERVED_KEY do return {}, "", fault.fixed(1, "reserved BWS access-token key must not appear in a sync note")
 	switch n.scope {
 	case model.SCOPE_SHARED:
-		if n.profile != "" || n.path != "" do return {}, fault.fixed(1, "shared BWS note must not include profile or logical_path")
+		if n.profile != "" || n.path != "" do return {}, "", fault.fixed(1, "shared BWS note must not include profile or logical_path")
 	case model.SCOPE_PATH:
-		if n.profile == "" do return {}, fault.fixed(1, "path BWS note profile is required")
-		if err := model.check_logical(n.path); err.kind != .None do return {}, fault.wrap(err, "BWS note logical_path is invalid", a)
+		if n.profile == "" do return {}, "", fault.fixed(1, "path BWS note profile is required")
+		if err := model.check_logical(n.path); err.kind != .None do return {}, "", fault.wrap(err, "BWS note logical_path is invalid", a)
 	case:
-		return {}, model.quoted_error("unsupported BWS note scope %s", n.scope, a)
+		return {}, "", model.quoted_error("unsupported BWS note scope %s", n.scope, a)
 	}
-	return n, {}
+	return n, "", {}
 }
 
 // Any allocated error text belongs to the caller and uses a.
 check_name :: proc(machine, name: string, n: Note, a := context.allocator) -> fault.Error {
-	normalized, err := normalize_note(n, a)
+	normalized, clean, err := normalize_note(n, Work{a, a})
 	if err.kind != .None do return err
-	defer if n.format == 1 && n.scope == model.SCOPE_PATH {
-		delete(normalized.path, a)
-	}
+	defer delete(clean, a)
 	return match_normalized_name(machine, name, normalized)
 }
 
@@ -128,17 +165,17 @@ scope_ref_text :: proc(profile, path: string) -> string {
 }
 
 @(private)
-parse_json :: proc(text: string, a: mem.Allocator) -> (gostd.Json_Document, fault.Error) {
+parse_json :: proc(text: string, w: Work, levels := max(int)) -> (gostd.Json_Document, fault.Error) {
 	doc: gostd.Json_Document
-	if err := gostd.json_parse(&doc, transmute([]byte)text, a, prefix = true); err.kind != .None {
-		return {}, parser_error(err, a)
+	if err := gostd.json_outline(&doc, transmute([]byte)text, w.scratch, levels, prefix = true); err.kind != .None {
+		return {}, parser_error(err, w.a)
 	}
 	rest := strings.trim_left(text[doc.used:], " \t\r\n")
 	if rest == "" do return doc, {}
 	gostd.json_destroy(&doc)
 	extra: gostd.Json_Document
-	if err := gostd.json_parse(&extra, transmute([]byte)rest, a, prefix = true); err.kind != .None {
-		return {}, parser_error(err, a)
+	if err := gostd.json_outline(&extra, transmute([]byte)rest, w.scratch, levels, prefix = true); err.kind != .None {
+		return {}, parser_error(err, w.a)
 	}
 	gostd.json_destroy(&extra)
 	return {}, fault.fixed(1, "multiple JSON values")

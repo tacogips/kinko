@@ -1,0 +1,4 @@
+{"open": ["D06"]}
+D06 closes after the first hosted run.
+
+Local checks cannot close D06.

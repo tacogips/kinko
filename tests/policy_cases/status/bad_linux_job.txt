@@ -1,0 +1,2 @@
+{"linux": ["vet"]}
+| cli-delivery | Cargo on every hosted job that builds the registered programs, also in the Linux job, which runs `test:parity` |

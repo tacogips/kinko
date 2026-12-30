@@ -26,6 +26,9 @@ timeout test still uses `tests/_port_base_common.py`.
 
 ## Odin platform verification
 
+The following results are from iteration 2. The parity matrix records the
+compiler checks, archive builds, and native runs for each verified tree.
+
 | Matrix row | Verification | Result |
 | --- | --- | --- |
 | D02 | macOS arm64 native execution | The CLI in each archive layout reported `0.1.11` and each helper sent the expected protocol greeting. The native peer gate, development smoke test, and packaged loopback transfers passed, including 100 revoke race rounds per layout. Live compatibility, private terminal, descriptor, and archive filesystem checks also passed. |
@@ -34,7 +37,7 @@ timeout test still uses `tests/_port_base_common.py`.
 | D03 | Linux amd64 and arm64 native execution | Excluded by the 2026-12-29 platform decision. |
 | D03 | Linux amd64 and arm64 type checking | Compiler vet passed for both targets. The packaged CLI and helper passed the static musl linkage and architecture checks on both targets. |
 
-The release and Homebrew scripts staged the final sources independently.
+The release and Homebrew scripts staged the iteration 2 sources independently.
 For each of the three targets, `--compare` found byte-identical `kinko`
 and `kinko-iroh` executables and matching license files across layouts.
 The verifiers checked archive members, permissions, architectures, linkage,

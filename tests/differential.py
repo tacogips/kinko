@@ -660,7 +660,7 @@ class Trial:
         path = guarded(self.path, parent + "data/vault/meta.v1.json")
         return path.read_bytes() if path.is_file() else None
 
-    def command(self, step, program, *, timeout=oracle.DEFAULT_TIMEOUT):
+    def command(self, step, program, *, timeout=oracle.DEFAULT_TIMEOUT, poll: float = 0.002):
         at = at_name(self.expand(step.get("at", "")))
         args = [self.expand(arg) for arg in step["args"]]
         parent = f"at/{at}/" if at else ""
@@ -669,7 +669,7 @@ class Trial:
         previous_metadata = self.read_metadata(parent) if check_metadata else None
         result = self.root.run(program, args, at=at,
                                stdin=as_bytes(self.expand(step.get("stdin", ""))),
-                               env=self.environment(step.get("env", {})), timeout=timeout)
+                               env=self.environment(step.get("env", {})), timeout=timeout, poll=poll)
         # Both lifecycle commands can abort successfully and leave the metadata intact.
         if check_metadata and self.read_metadata(parent) != previous_metadata:
             self.fixed_ids.discard(parent)

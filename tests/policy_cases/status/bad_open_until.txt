@@ -1,0 +1,2 @@
+{"done": ["D02", "D03", "E09"]}
+D02, D03 and E09 stay open in the matrix until their native run.

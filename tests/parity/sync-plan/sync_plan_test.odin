@@ -1,5 +1,6 @@
 package parity_sync_plan
 
+import "base:runtime"
 import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
@@ -88,7 +89,7 @@ TestBuildPlansRejectRemoteScopeHashCollision :: proc(t: ^testing.T) {
 	a := arena_for(t, &arena)
 	defer virtual.arena_destroy(&arena)
 	scopes := [?]model.Scope{{shared = true}, {profile = "path", path = "/fixture"}}
-	err := format.check_scopes_with_hash(scopes[:], a, fake_scope_hash)
+	err := format.check_scopes_with_hash(scopes[:], a, fake_scope_hash, runtime.heap_allocator())
 	testing.expect(t, err.code == 11 && strings.contains(err.text, "Scope hash collision"))
 }
 

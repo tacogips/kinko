@@ -28,7 +28,7 @@ from typing import NamedTuple
 from check_run import (
     ACTIVE_RUN, COMMAND_KIND, CURRENT, DECLARED_NEEDS, GROUP_FINISH, REPLAY_STOP,
     CheckError, CheckRun, Needs, ReplayStopped, append_report, command_needs, compare_reports,
-    digest, report_path, require, stable_json, tree_digest,
+    digest, report_path, require, stable_json, tree_digest, work_reports,
 )
 from odin_paths import _root
 
@@ -44,6 +44,7 @@ COMMAND_LOG = ContextVar("command_log", default=None)
 EXPLORED = ContextVar("explored_states", default=None)
 DEFINEDNESS = ContextVar("definedness", default=None)
 RESOURCES = frozenset({"keychain", "disk-image", "veil", "machine"})
+DIFFERENTIAL_GATE = "tests/parity/cli/differential_gate.py"
 TARGETS = ("darwin_arm64", "linux_amd64", "linux_arm64")
 OUTPUT_LOCK = Lock()
 QUINT_VERSION = "0.35.0"
@@ -160,6 +161,13 @@ def validate(data, path, root=ROOT):
                 validate_model(key, item, root)
             elif key == "scripts":
                 validate_script(item, root)
+    scripts = [script_object(item) for item in data.get("scripts", [])]
+    for script in scripts:
+        if script.get("shards"):
+            prefix = script["argv"]
+            require(not any(other is not script and other["argv"][:len(prefix)] == prefix
+                            for other in scripts),
+                    f"sharded script argv is a prefix of another script: {shlex.join(prefix)}")
     return data
 
 
@@ -197,11 +205,19 @@ def scenario_module():
 
 def validate_script(item, root):
     item = script_object(item)
-    fields(item, "argv", "needs heavy slots shards")
+    fields(item, "argv", "needs heavy slots shards covered_by")
     argv = arguments(item["argv"], root)
     needs = registration_needs(item).resources
     if "shards" in item:
-        require(item["shards"] is True and "needs" not in item, "shards must be true and requires per-shard needs")
+        require(item["shards"] is True and not {"needs", "heavy", "slots", "covered_by"} & item.keys(),
+                "shards must be true and requires per-shard needs")
+    if "covered_by" in item:
+        covering = nonempty(item["covered_by"])
+        require(NAME.fullmatch(covering), "invalid covered_by package")
+        covered_scenarios(argv, root)
+        check = read_json(root / "tests/checks" / f"{covering}.json")
+        require(check.get("id") == covering and any(is_differential_gate(script_object(entry))
+                for entry in check.get("scripts", [])), f"{covering} has no sharded differential gate")
     require("scripts/bench.py" not in argv or "machine" in needs, "scripts/bench.py requires machine")
     require(not any(arg.startswith("tests/hdiutil/") for arg in argv) or "disk-image" in needs,
             "tests/hdiutil requires disk-image")
@@ -227,6 +243,33 @@ def validate_script(item, root):
                 require(not missing, f"{scenario.name} also requires {', '.join(sorted(missing))}")
         except ValueError as exc:
             raise CheckError(str(exc)) from exc
+
+
+def is_differential_gate(config):
+    return config.get("shards") is True and config["argv"][-1:] == [DIFFERENTIAL_GATE]
+
+
+def covered_scenarios(argv, root):
+    if "tests/differential.py" in argv:
+        tail = argv[argv.index("tests/differential.py") + 1:]
+        require(len(tail) >= 3 and tail[0] == "--scenarios" and tail[-1] == "--reference-only",
+                "covered_by requires --scenarios PATH... --reference-only")
+        paths = tail[1:-1]
+    elif "tests/scenarios/folder/reference_check.py" in argv:
+        paths = argv[argv.index("tests/scenarios/folder/reference_check.py") + 1:]
+    else:
+        raise CheckError("covered_by requires a reference-only scenario script")
+    require(paths and all(path and not path.startswith("-") for path in paths),
+            "covered_by requires explicit scenario paths")
+    scenarios = root.resolve() / "tests/scenarios"
+    result = {}
+    for file in scenario_module().discover([root / path for path in paths], recursive=True):
+        file = file.resolve()
+        require(file.is_relative_to(scenarios) and file.suffix == ".json",
+                f"covered scenario is outside tests/scenarios: {file}")
+        relative = file.relative_to(scenarios)
+        result[relative.with_suffix("").as_posix()] = ["--scenario", relative.as_posix()]
+    return result
 
 
 def validate_shards(output):
@@ -262,7 +305,7 @@ def validate_program(item, root):
 
 def validate_model(key, item, root):
     if key == "quint":
-        fields(item, "spec invariant", "main step extracted tests witnesses mutants backend reason definedness")
+        fields(item, "spec invariant", "main step extracted tests witnesses mutants backend reason definedness holds")
         backend = item.get("backend", "veil")
         require(backend in ("veil", "tlc"), f"unknown exhaustive backend {backend!r}")
         if backend == "tlc":
@@ -273,7 +316,7 @@ def validate_model(key, item, root):
         if "definedness" in item:
             validate_definedness(item["definedness"])
     else:
-        fields(item, "spec invariant adapter traces steps", "main step samples seed fixed mutants coverage")
+        fields(item, "spec invariant adapter traces steps", "main step samples seed fixed mutants coverage shards")
     pathname(item["spec"], root)
     for name in ("main", "step", "invariant"):
         if name in item:
@@ -299,10 +342,17 @@ def validate_model(key, item, root):
                 if "kernel" in mutant:
                     require(mutant["kernel"] in kernels, f"mutant kernel is not extracted: {mutant['kernel']}")
             symbol(mutant["breaks"])
+        for hold in array(item["holds"]) if "holds" in item else []:
+            fields(hold, "find replace property")
+            replacement(hold)
+            symbol(hold["property"])
     else:
         pathname(item["adapter"], root, directory=True)
         if "coverage" in item:
             require(item["coverage"] == "sharded", "replay coverage must be 'sharded'")
+        if "shards" in item:
+            require(item.get("coverage") == "sharded" and type(item["shards"]) is int
+                    and 1 <= item["shards"] <= 64, "shards requires sharded coverage and an integer from 1 to 64")
         for name in ("traces", "steps", "samples", "seed"):
             if name in item:
                 number(item[name], 0 if name == "seed" else 1)
@@ -491,8 +541,13 @@ def build_program(entry, root=ROOT, release=False, env=None):
         return binary
     package = root / package_path(entry["package"], root)
     flags = program_flags(entry, root, release)
+    return build_odin(package, flags, root, env)
+
+
+def build_odin(package, flags, root, env):
     output = run([sys.executable, "-B", ROOT / "scripts/odin-build.py", "build", package,
                   *flags], cwd=root, env=env, capture=True)
+    package = root / package
     prefix = "Odin output directory: "
     locations = [line.removeprefix(prefix) for line in output.splitlines() if line.startswith(prefix)]
     require(len(locations) == 1, f"missing Odin output directory for {package}")
@@ -526,20 +581,27 @@ def test_count(output):
     return int(counts[0])
 
 
+def test_run_needs(entry, sanitizer):
+    return registration_needs(entry, machine=False)._replace(heavy=bool(sanitizer))
+
+
 def test_variant(entry, release, env, sanitizer, root=ROOT):
     flags = test_flags(entry, release, sanitizer, root)
     test_env = version_env(root, release, env)
+    binary = build_odin(entry["package"], ["-build-mode:test", *flags], root, test_env)
+    yield test_run_needs(entry, sanitizer)
     if sanitizer == "address":
-        test_env = dict(test_env, ASAN_OPTIONS="detect_stack_use_after_return=1")
-    output = run([sys.executable, "-B", ROOT / "scripts/odin-build.py", "test", entry["package"], *flags],
-                 cwd=root, env=test_env, capture=True)
+        test_env["ASAN_OPTIONS"] = "detect_stack_use_after_return=1"
+    with tempfile.TemporaryDirectory(dir=binary.parent, prefix="run-") as work:
+        test_env.update(TMPDIR=work + os.sep, TMP=work, TEMP=work)
+        output = run([binary], cwd=root, env=test_env, capture=True)
     if CURRENT.get() is not None:
         effective("tests", package=entry["package"], sanitizer=sanitizer, flags=flags, count=test_count(output))
 
 
 def test_package(entry, release, env, root=ROOT):
     for sanitizer in test_variants(entry, release):
-        test_variant(entry, release, env, sanitizer, root)
+        complete_phases(test_variant(entry, release, env, sanitizer, root))
 
 
 def effective(kind, **record):
@@ -749,6 +811,47 @@ def theorem_span(file, name):
     raise CheckError(f"unknown theorem {name} in {file}")
 
 
+LEAN_PREFIX = re.compile(r"(?:set_option|open|omit|include|attribute)\s+.+\s+in$")
+LEAN_COMMENT = re.compile(r"/-|-/")
+LEAN_ATTRIBUTE = re.compile(r"@\[.*\]$")
+
+
+def theorem_end(lines, first, last):
+    end = last - 1
+    while end > first:
+        line = lines[end - 1].strip()
+        if not line or line.startswith("--") or LEAN_PREFIX.fullmatch(line) or LEAN_ATTRIBUTE.fullmatch(line):
+            end -= 1
+        elif line.endswith("-/"):
+            depth = 0
+            opening = None
+            for index in range(end - 1, first - 2, -1):
+                for token in reversed(list(LEAN_COMMENT.finditer(lines[index]))):
+                    depth += 1 if token[0] == "-/" else -1
+                    if depth == 0:
+                        opening = (index, token.start())
+                        break
+                if opening is not None:
+                    break
+            if opening is None:
+                break
+            index, column = opening
+            if lines[index][:column].strip():
+                break
+            end = max(first, index)
+        else:
+            break
+    return end
+
+
+def cut_proof(file, theorem):
+    first, last = theorem_span(file, theorem)
+    lines = file.read_text(encoding="utf-8").splitlines()
+    end = theorem_end(lines, first, last)
+    file.write_text("\n".join(lines[:end]) + "\n", encoding="utf-8")
+    return first, end + 1
+
+
 def complete_phases(iterator):
     for _ in iterator:
         pass
@@ -761,7 +864,7 @@ def lean_work(entry, root, mutant=None):
         if mutant:
             change(cwd, sorted((cwd / kernel).glob("*.odin")), mutant)
             run([root / "bin/raven-ir", "extract-lean", kernel, "-o", extracted], cwd=cwd)
-            first, last = theorem_span(cwd / proof, mutant["theorem"])
+            first, last = cut_proof(cwd / proof, mutant["theorem"])
         else:
             run([root / "bin/raven-ir", "check-lean", kernel, extracted], cwd=cwd)
         yield Needs(heavy=True)
@@ -1138,7 +1241,7 @@ def property_phases(entry, module, invariant, cwd, root, *, witness=False, mutan
         else:
             write_block(f"No simulated counterexample for {module}.{invariant}. "
                         "Running the declared exhaustive backend.\n")
-            yield Needs(2)
+            yield Needs()
     if verdict != "violation":
         if scheduled:
             verdict = yield from exhaustive_phases(entry, invariant, module, cwd, root)
@@ -1172,7 +1275,7 @@ def model_freshness(entry, root):
         run([root / "bin/raven-ir", "check-quint", ext["kernel"], ext["file"]], cwd=root)
         effective("quint", spec=spec, kernel=ext["kernel"], extracted=ext["file"])
     if entry.get("tests"):
-        yield Needs(2)
+        yield Needs()
         with quint_workspace(root, need_veil=False) as (quint, _, env, temporary):
             for index, module in enumerate(entry["tests"]):
                 report = temporary / f"tests-{index}.json"
@@ -1196,7 +1299,7 @@ def model_property_work(entry, root, invariant, *, witness=False, mutant=None, s
                 run([root / "bin/raven-ir", "extract-quint", ext["kernel"], "-o", ext["file"]], cwd=private)
             else:
                 change(private, [private / spec], mutant)
-            yield Needs(2)
+            yield Needs()
         if scheduled:
             yield from property_phases(entry, main, invariant, private, root, witness=witness,
                                        mutant=mutant, scheduled=True)
@@ -1212,6 +1315,8 @@ def verify_model(entry, root=ROOT):
     for mutant in entry.get("mutants", []):
         complete_phases(model_property_work(entry, root, mutant["breaks"], witness=True,
                                             mutant=mutant, scheduled=False))
+    for hold in entry.get("holds", []):
+        complete_phases(model_property_work(entry, root, hold["property"], mutant=hold, scheduled=False))
 
 
 def shorten_trace(path):
@@ -1277,17 +1382,18 @@ class ReplayShard(NamedTuple):
     cancelled: bool
 
 
-def run_replay_shards(adapter, binary, traces, cwd, env, directory, jobs, *, coverage=None):
+def run_replay_shards(adapter, binary, traces, cwd, env, directory, jobs, *, count, coverage=None):
     # Standalone exercises use the same admission and judgement as suite groups.
     session = ACTIVE_RUN.get() or CheckRun(jobs)
     stop = Event() if coverage is None and len(traces) > 1 else None
-    count = min(6, len(traces)) if coverage != "1" else 1
     shards = []
     for index, part in enumerate(replay_partitions(traces, count)):
         def work(part=part):
             return replay_shard(adapter, binary, part, cwd, env, directory, coverage=coverage, stop=stop)
 
-        shards.append(session.submit((index,), ("standalone", "replay", adapter, str(index)), work, stop=stop))
+        after = (shards[0],) if stop is not None and shards else ()
+        shards.append(session.submit((index,), ("standalone", "replay", adapter, str(index)), work,
+                                     after=after, stop=stop))
     session.wait()
     results = []
     for shard in shards:
@@ -1302,11 +1408,16 @@ def run_replay_shards(adapter, binary, traces, cwd, env, directory, jobs, *, cov
 
 def replay_partitions(traces, count):
     require(traces and len(traces) == len(set(traces)), "expected distinct replay traces")
-    require(1 <= count <= min(6, len(traces)), "invalid replay shard count")
-    parts = [traces[index::6] if count > 1 else traces for index in range(count)]
+    require(type(count) is int and 1 <= count <= 64, "invalid replay shard count")
+    count = min(count, len(traces))
+    parts = [traces[index::count] for index in range(count)]
     require(Counter(path for part in parts for path in part) == Counter(traces),
             "replay shards must contain each trace exactly once")
     return parts
+
+
+def shard_count(entry):
+    return min(entry.get("shards", 6), entry["traces"] + len(entry.get("fixed", [])))
 
 
 def trace_digest(traces):
@@ -1366,7 +1477,7 @@ def prepare_replay(entry, root, directory):
         run([root / "bin/raven-quint", "check-codegen", codegen], cwd=root)
     else:
         codegen = None
-    yield Needs(2)
+    yield Needs()
     with quint_workspace(root, need_veil=False) as (quint, _, env, _temporary):
         run([quint, "run", spec, "--main", entry.get("main", Path(spec).stem),
              "--step", entry.get("step", "step"), "--invariant", entry["invariant"],
@@ -1378,7 +1489,7 @@ def prepare_replay(entry, root, directory):
     require(len(traces) == entry["traces"], f"expected {entry['traces']} traces, got {len(traces)}")
     for trace in traces:
         shorten_trace(trace)
-    traces.extend(root / path for path in entry.get("fixed", []))
+    traces = [*(root / path for path in entry.get("fixed", [])), *traces]
     return traces, codegen, trace_digest(traces)
 
 
@@ -1389,19 +1500,16 @@ def verify_replay(entry, env, root=ROOT, *, binary):
         traces, _, _ = finish_phases(prepare_replay(entry, root, directory))
         env = {key: value for key, value in env.items() if key != "KINKO_REPLAY_COVERAGE"}
         sharded = entry.get("coverage") == "sharded"
-        count = min(6, len(traces)) if sharded else 1
+        count = shard_count(entry)
         coverage = "report" if sharded else "1"
-        results = [replay_shard(entry["adapter"], binary, part, root, env, directory, coverage=coverage)
-                   for part in replay_partitions(traces, count)]
-        replay_results(results, coverage, binary)
+        run_replay_shards(entry["adapter"], binary, traces, root, env, directory, 1,
+                          count=count if sharded else 1, coverage=coverage)
         for mutant in entry.get("mutants", []):
             with private_tree(root) as private:
                 change(private, [private / mutant["file"]], mutant)
                 private_env = dict(env, ODIN_BUILD_ROOT=str(private / ".private-builds/odin"))
                 program = build_program({"package": entry["adapter"]}, private, env=private_env)
-                results = [replay_shard(entry["adapter"], program, part, private, env, directory)
-                           for part in replay_partitions(traces, min(6, len(traces)))]
-                replay_results(results, None, program)
+                run_replay_shards(entry["adapter"], program, traces, private, env, directory, 1, count=count)
 
 
 def check_odin(path, programs):
@@ -1481,7 +1589,7 @@ def schedule_replay(session, submit, entry, binary, helpers, env_for, workspace,
         return directory, data
 
     traces_job = submit((*order, 0), (*label, "prepare"), prepare, group=entry_group)
-    count = min(6, entry["traces"] + len(entry.get("fixed", [])))
+    count = shard_count(entry)
     sharded = entry.get("coverage") == "sharded"
 
     def add_variant(index, mutant=None):
@@ -1532,10 +1640,12 @@ def schedule_replay(session, submit, entry, binary, helpers, env_for, workspace,
             write_block(result.log)
             return result
 
-        shards = [submit((*order, index, number + 1), (*label, variant, f"shard {number + 1}"),
-                         shard, number, after=(traces_job, variant_binary, *helpers.values()),
-                         group=group, stop=stop)
-                  for number in range(count if sharded or mutant else 1)]
+        shards = []
+        dependencies = (traces_job, variant_binary, *helpers.values())
+        for number in range(count if sharded or mutant else 1):
+            after = (*dependencies, shards[0]) if mutant and shards else dependencies
+            shards.append(submit((*order, index, number + 1), (*label, variant, f"shard {number + 1}"),
+                                 shard, number, after=after, group=group, stop=stop))
 
     add_variant(1)
     for index, mutant in enumerate(entry.get("mutants", []), 2):
@@ -1608,6 +1718,9 @@ def schedule_checks(session, checked, programs, kinds, release, check_all, env, 
     selected_programs = any(kind in kinds for kind in ("programs", "tests", "scripts"))
     requested = set(kinds)
 
+    gate_listings = {}
+    covered_scripts = []
+
     def add_script(identifier, root_order, entry, helpers):
         config = script_object(entry)
         argv = config["argv"]
@@ -1615,6 +1728,9 @@ def schedule_checks(session, checked, programs, kinds, release, check_all, env, 
         after = tuple(helpers.values())
         needs = registration_needs(config)
         fallback = workspace / ("script-" + "-".join(map(str, root_order)))
+        if config.get("covered_by") in checked:
+            covered_scripts.append((root_order, label, argv, config["covered_by"]))
+            return
         if not config.get("shards"):
             submit(root_order, label, lambda: script_work(argv, None, env_for(helpers, fallback), needs),
                    needs=needs, after=after)
@@ -1626,15 +1742,20 @@ def schedule_checks(session, checked, programs, kinds, release, check_all, env, 
                 listing = run([*argv, "--list-shards"], ROOT, env_for(helpers, fallback), capture=True)
             finally:
                 DECLARED_NEEDS.reset(token)
-            for number, shard in enumerate(validate_shards(listing), 1):
+            shards = validate_shards(listing)
+            for number, shard in enumerate(shards, 1):
                 shard_needs = registration_needs(shard, machine=False)
                 command = [*argv, *shard["args"]]
                 shard_root = fallback / str(number)
                 submit((*root_order, number), (*label, shard["id"]), script_work,
                        command, shard["id"], env_for(helpers, shard_root), shard_needs,
                        needs=shard_needs, after=(listing_job,))
+            return {shard["id"]: shard["args"] for shard in shards}
 
         listing_job = submit(root_order, (*label, "list"), list_work, needs=needs, after=after)
+        if is_differential_gate(config):
+            require(identifier not in gate_listings, f"{identifier} lists multiple differential gates")
+            gate_listings[identifier] = listing_job
 
     for package_number, (identifier, data) in enumerate(checked.items(), 1):
         adapters = {entry["adapter"] for entry in data.get("replay", [])} if "replay" in requested else set()
@@ -1658,10 +1779,11 @@ def schedule_checks(session, checked, programs, kinds, release, check_all, env, 
                     for index, sanitizer in enumerate(test_variants(entry, release)):
                         test_root = workspace / ("test-" + "-".join(map(str, (*order, index))))
                         def test(item, sanitizer, test_root, helpers):
-                            test_variant(item, release, dict(env_for(helpers), ODIN_BUILD_ROOT=str(test_root)), sanitizer)
+                            return test_variant(item, release,
+                                                dict(env_for(helpers), ODIN_BUILD_ROOT=str(test_root)), sanitizer)
 
                         label = (identifier, kind, entry["package"], sanitizer or "normal")
-                        needs = registration_needs(entry, machine=False)._replace(heavy=bool(sanitizer or release))
+                        needs = Needs(heavy=release)
                         submit((*order, index), label, test, entry, sanitizer, test_root, helpers,
                                needs=needs, after=tuple(helpers.values()))
                 elif kind == "lean":
@@ -1680,10 +1802,10 @@ def schedule_checks(session, checked, programs, kinds, release, check_all, env, 
                     properties = [(entry["invariant"], False, None)]
                     properties += [(witness, True, None) for witness in entry.get("witnesses", [])]
                     properties += [(mutant["breaks"], True, mutant) for mutant in entry.get("mutants", [])]
+                    properties += [(hold["property"], False, hold) for hold in entry.get("holds", [])]
                     for index, (invariant, witness, mutant) in enumerate(properties, 1):
-                        extract = mutant is not None and "main" not in mutant
                         submit((*order, index), (*label, f"{index} {invariant}"),
-                               property_work, entry, invariant, witness, mutant, needs=Needs(1 if extract else 2))
+                               property_work, entry, invariant, witness, mutant)
                 elif kind == "replay":
                     adapter = entry["adapter"]
                     binary = next((job for name, job in helpers.items()
@@ -1693,6 +1815,18 @@ def schedule_checks(session, checked, programs, kinds, release, check_all, env, 
                     schedule_replay(session, submit, entry, binary, helpers, env_for, workspace, (*order, 1), identifier)
                 elif kind == "scripts":
                     add_script(identifier, order, entry, helpers)
+
+    def verify_covered(argv, covering, listing):
+        offered = listing.result()
+        expected = covered_scenarios(argv, ROOT)
+        missing = [name for name, args in expected.items() if offered.get(name) != args]
+        require(not missing, f"{covering} differential gate is missing scenario shards: {', '.join(missing)}")
+        effective("scripts", argv=argv, covered_by=covering)
+
+    for order, label, argv, covering in covered_scripts:
+        require(covering in gate_listings, f"{covering} has no scheduled differential gate")
+        listing = gate_listings[covering]
+        submit(order, label, verify_covered, argv, covering, listing, after=(listing,))
 
 
 def report_normalizer(root, workspace):
@@ -1762,7 +1896,8 @@ def describe_run(session, outcomes, elapsed, workspace):
         total = sum(command["run"] for command in item.commands)
         lock = sum(command["lock"] for command in item.commands) + item.lock
         values = Counter(run=total, dependency=item.dependency, lock=lock,
-                         admission=sum(item.admission.values()), commands=len(item.commands))
+                         admission=sum(item.admission.values()), commands=len(item.commands),
+                         cpu=sum(command["cpu"] for command in item.commands))
         packages[package].update(values)
         kinds[kind].update(values)
         resources.update(item.admission)
@@ -1789,7 +1924,9 @@ def describe_run(session, outcomes, elapsed, workspace):
             "  " + name + ": " + ", ".join(f"{key} {value:.2f}s" if key != "commands" else f"{value} commands"
                                            for key, value in row.items()) + "\n"
             for name, row in sorted(rows.items())))
-    write_block(f"Slots {utilization:.1f}%, reused {session.reused}, nested builds {session.nested}, "
+    cpu = sum(row["cpu"] for row in kinds.values())
+    cpu_share = cpu / session.slot_seconds if session.slot_seconds else 0
+    write_block(f"Slots {utilization:.1f}%, CPU {cpu:.2f}s ({cpu_share:.1%} of slot time), reused {session.reused}, nested builds {session.nested}, "
                 f"shards cancelled before start {cancelled}\nLongest jobs:\n" +
                 "".join(f"  {duration:.2f}s {label}\n" for duration, label in top) +
                 f"Longest dependency chain: {critical[0]:.2f}s {' -> '.join(critical[1])}\n"
@@ -1800,6 +1937,7 @@ def describe_run(session, outcomes, elapsed, workspace):
     return dict(commands=normalize(commands), outcomes=normalize(job_results),
                 effective=sorted(normalize(records), key=stable_json),
                 packages=packages, kinds=kinds, resources=resource_times, utilization=utilization,
+                cpu=cpu, cpu_share=cpu_share, slot_seconds=session.slot_seconds,
                 reused=session.reused, nested_builds=session.nested, cancelled_before_start=cancelled,
                 longest=normalize(top), critical_path=normalize(critical), failures=normalize(failures))
 
@@ -1849,6 +1987,9 @@ def main():
     compare = sub.add_parser("compare")
     compare.add_argument("left")
     compare.add_argument("right")
+    work = sub.add_parser("work", help="compare the work in two check reports")
+    work.add_argument("left")
+    work.add_argument("right")
     sub.add_parser("veil-path", help="print the physical Quint cache path for CI")
     sub.add_parser("prepare-veil", help="install the pinned Quint/Veil dependencies")
     program = sub.add_parser("program")
@@ -1858,6 +1999,8 @@ def main():
     try:
         if args.action == "compare":
             return compare_reports(args.left, args.right)
+        if args.action == "work":
+            return work_reports(args.left, args.right)
         if args.action == "veil-path":
             print(quint_cache())
             return 0

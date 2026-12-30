@@ -40,7 +40,7 @@ Large features are split into multiple related plans with cross-references.
 
 | Plan | Status | Design Reference | Last Updated |
 |------|--------|------------------|--------------|
-| [Go to Odin migration](active/odin-migration.md) · [Parity matrix](active/odin-migration-parity.md) | [Iteration 2 planned](active/odin-migration.md#iteration-2-scope) · six parallel design areas · [18 prior packages accepted](active/odin-migration.md#implementation-packages) | [Migration contract](../design-docs/specs/design-odin-migration.md) · [Audit resolutions and acceptance checks](active/odin-migration.md#audit-resolutions-and-acceptance-checks) | 2026-12-29 |
+| [Go to Odin migration](active/odin-migration.md) · [Parity matrix](active/odin-migration-parity.md) | [Final integration recorded](active/odin-migration.md#2026-12-30--iteration-3-final-integration) · [40 packages accepted](active/odin-migration-packages.json) · audit and hosted CI pending | [Migration contract](../design-docs/specs/design-odin-migration.md) · [Iteration 3 acceptance checks](active/odin-migration.md#iteration-3-acceptance-checks) | 2026-12-30 |
 
 ## Completed Plans
 

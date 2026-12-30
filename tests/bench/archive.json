@@ -1,238 +1,383 @@
 [
   {
-    "name": "archive-backup-small",
+    "name": "archive-minimal-kdf",
     "secrets": [
-      "archive-benchmark-fixture"
+      "archive-benchmark-fixture",
+      "wrong-password-fixture"
     ],
     "env": {
       "KINKO_KEYCHAIN_PREFLIGHT": "off"
     },
+    "warmup": 1,
+    "runs": 20,
+    "peak_limit": 1.0,
     "setup": [
       {
+        "at": "small",
         "args": [
-          "init"
+          "fixture",
+          "0",
+          "8192",
+          "1",
+          "8"
         ],
-        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
-        "exit": 0
-      }
-    ],
-    "run": {
-      "args": [
-        "backup",
-        "--current-stdin",
-        "{root}/backups"
-      ],
-      "stdin": "archive-benchmark-fixture\n",
-      "exit": 0
-    },
-    "reset": [
-      "backups"
-    ]
-  },
-  {
-    "name": "archive-restore-small",
-    "secrets": [
-      "archive-benchmark-fixture"
-    ],
-    "env": {
-      "KINKO_KEYCHAIN_PREFLIGHT": "off"
-    },
-    "setup": [
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0,
+        "program": "bench_archive"
+      },
       {
+        "at": "small",
         "args": [
-          "init"
+          "backup",
+          "--current-stdin",
+          "{root}/made/small"
         ],
-        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
+        "stdin": "archive-benchmark-fixture\n",
         "exit": 0
       },
       {
+        "move": {
+          "made/small/kinko-backup-*.zip": "archives/small.zip"
+        }
+      },
+      {
+        "at": "large",
+        "args": [
+          "fixture",
+          "2000",
+          "8192",
+          "1",
+          "8"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0,
+        "program": "bench_archive"
+      },
+      {
+        "at": "large",
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/made/large"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "move": {
+          "made/large/kinko-backup-*.zip": "archives/large.zip"
+        }
+      }
+    ],
+    "reset": [
+      "backups",
+      "at/copy"
+    ],
+    "members": {
+      "control": {
+        "at": "small",
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/backups"
+        ],
+        "stdin": "wrong-password-fixture\n",
+        "exit": 10,
+        "stderr": "current password is invalid\n"
+      },
+      "backup-small": {
+        "at": "small",
         "args": [
           "backup",
           "--current-stdin",
           "{root}/backups"
         ],
         "stdin": "archive-benchmark-fixture\n",
-        "exit": 0,
-        "save": {
-          "backup": {
-            "path": "backups/kinko-backup-*.zip"
-          }
-        }
-      }
-    ],
-    "run": {
-      "args": [
-        "restore",
-        "--current-stdin",
-        "{root}/backups/{backup}"
-      ],
-      "at": "copy",
-      "stdin": "archive-benchmark-fixture\n",
-      "exit": 0
-    },
-    "reset": [
-      "at/copy"
-    ]
-  },
-  {
-    "name": "archive-backup-large",
-    "secrets": [
-      "archive-benchmark-fixture"
-    ],
-    "env": {
-      "KINKO_KEYCHAIN_PREFLIGHT": "off"
-    },
-    "keychain": true,
-    "files": {
-      "work/in.env": [
-        {
-          "count": 2000,
-          "as": "i",
-          "parts": [
-            "ARCHIVE_KEY_{i}='",
-            {
-              "count": 512,
-              "as": "block",
-              "parts": [
-                "0123456789abcdef"
-              ]
-            },
-            "'\n"
-          ]
-        }
-      ]
-    },
-    "setup": [
-      {
-        "args": [
-          "init"
-        ],
-        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
         "exit": 0
       },
-      {
+      "restore-small": {
+        "at": "copy",
         "args": [
-          "unlock",
-          "--permanent"
+          "restore",
+          "--current-stdin",
+          "{root}/archives/small.zip"
         ],
         "stdin": "archive-benchmark-fixture\n",
         "exit": 0
       },
-      {
-        "args": [
-          "import",
-          "--yes",
-          "--file",
-          "{root}/work/in.env"
-        ],
-        "exit": 0
-      },
-      {
-        "args": [
-          "lock"
-        ],
-        "exit": 0
-      }
-    ],
-    "run": {
-      "args": [
-        "backup",
-        "--current-stdin",
-        "{root}/backups"
-      ],
-      "stdin": "archive-benchmark-fixture\n",
-      "exit": 0
-    },
-    "reset": [
-      "backups"
-    ]
-  },
-  {
-    "name": "archive-restore-large",
-    "secrets": [
-      "archive-benchmark-fixture"
-    ],
-    "env": {
-      "KINKO_KEYCHAIN_PREFLIGHT": "off"
-    },
-    "keychain": true,
-    "files": {
-      "work/in.env": [
-        {
-          "count": 2000,
-          "as": "i",
-          "parts": [
-            "ARCHIVE_KEY_{i}='",
-            {
-              "count": 512,
-              "as": "block",
-              "parts": [
-                "0123456789abcdef"
-              ]
-            },
-            "'\n"
-          ]
-        }
-      ]
-    },
-    "setup": [
-      {
-        "args": [
-          "init"
-        ],
-        "stdin": "archive-benchmark-fixture\narchive-benchmark-fixture\n",
-        "exit": 0
-      },
-      {
-        "args": [
-          "unlock",
-          "--permanent"
-        ],
-        "stdin": "archive-benchmark-fixture\n",
-        "exit": 0
-      },
-      {
-        "args": [
-          "import",
-          "--yes",
-          "--file",
-          "{root}/work/in.env"
-        ],
-        "exit": 0
-      },
-      {
-        "args": [
-          "lock"
-        ],
-        "exit": 0
-      },
-      {
+      "backup-large": {
+        "at": "large",
         "args": [
           "backup",
           "--current-stdin",
           "{root}/backups"
         ],
         "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      "restore-large": {
+        "at": "copy",
+        "args": [
+          "restore",
+          "--current-stdin",
+          "{root}/archives/large.zip"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      }
+    },
+    "compare": [
+      {
+        "name": "backup-small",
+        "of": "backup-small",
+        "limit": 1.2
+      },
+      {
+        "name": "restore-small",
+        "of": "restore-small",
+        "limit": 1.2
+      },
+      {
+        "name": "backup-large",
+        "of": "backup-large",
+        "limit": 1.2
+      },
+      {
+        "name": "restore-large",
+        "of": "restore-large",
+        "limit": 1.2
+      },
+      {
+        "name": "backup-large-size",
+        "of": "backup-large",
+        "minus": "backup-small",
+        "limit": 1.2,
+        "bytes": 21902552
+      },
+      {
+        "name": "backup-large-adjusted",
+        "of": "backup-large",
+        "minus": "control",
+        "limit": 1.2
+      },
+      {
+        "name": "backup-small-adjusted",
+        "of": "backup-small",
+        "minus": "control",
+        "no_limit": "Backup flushes the archive to make it durable."
+      },
+      {
+        "name": "restore-large-size",
+        "of": "restore-large",
+        "minus": "restore-small",
+        "limit": 1.2,
+        "bytes": 21902552
+      },
+      {
+        "name": "restore-large-adjusted",
+        "of": "restore-large",
+        "minus": "control",
+        "limit": 1.2
+      },
+      {
+        "name": "restore-small-adjusted",
+        "of": "restore-small",
+        "minus": "control",
+        "no_limit": "Restore syncs the directory to make the vault durable."
+      }
+    ]
+  },
+  {
+    "name": "archive-default-kdf",
+    "secrets": [
+      "archive-benchmark-fixture",
+      "wrong-password-fixture"
+    ],
+    "env": {
+      "KINKO_KEYCHAIN_PREFLIGHT": "off"
+    },
+    "warmup": 1,
+    "runs": 20,
+    "peak_limit": 1.0,
+    "setup": [
+      {
+        "at": "small",
+        "args": [
+          "fixture",
+          "0",
+          "8192",
+          "3",
+          "65536"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
         "exit": 0,
-        "save": {
-          "backup": {
-            "path": "backups/kinko-backup-*.zip"
-          }
+        "program": "bench_archive"
+      },
+      {
+        "at": "small",
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/made/small"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "move": {
+          "made/small/kinko-backup-*.zip": "archives/small.zip"
+        }
+      },
+      {
+        "at": "large",
+        "args": [
+          "fixture",
+          "2000",
+          "8192",
+          "3",
+          "65536"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0,
+        "program": "bench_archive"
+      },
+      {
+        "at": "large",
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/made/large"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      {
+        "move": {
+          "made/large/kinko-backup-*.zip": "archives/large.zip"
         }
       }
     ],
-    "run": {
-      "args": [
-        "restore",
-        "--current-stdin",
-        "{root}/backups/{backup}"
-      ],
-      "at": "copy",
-      "stdin": "archive-benchmark-fixture\n",
-      "exit": 0
-    },
     "reset": [
+      "backups",
       "at/copy"
+    ],
+    "members": {
+      "control": {
+        "at": "small",
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/backups"
+        ],
+        "stdin": "wrong-password-fixture\n",
+        "exit": 10,
+        "stderr": "current password is invalid\n",
+        "min_peak": 67108864
+      },
+      "backup-small": {
+        "at": "small",
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/backups"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      "restore-small": {
+        "at": "copy",
+        "args": [
+          "restore",
+          "--current-stdin",
+          "{root}/archives/small.zip"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      "backup-large": {
+        "at": "large",
+        "args": [
+          "backup",
+          "--current-stdin",
+          "{root}/backups"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      },
+      "restore-large": {
+        "at": "copy",
+        "args": [
+          "restore",
+          "--current-stdin",
+          "{root}/archives/large.zip"
+        ],
+        "stdin": "archive-benchmark-fixture\n",
+        "exit": 0
+      }
+    },
+    "compare": [
+      {
+        "name": "backup-small",
+        "of": "backup-small",
+        "limit": 1.2
+      },
+      {
+        "name": "restore-small",
+        "of": "restore-small",
+        "limit": 1.2
+      },
+      {
+        "name": "backup-large",
+        "of": "backup-large",
+        "limit": 1.2
+      },
+      {
+        "name": "restore-large",
+        "of": "restore-large",
+        "limit": 1.2
+      },
+      {
+        "name": "backup-large-size",
+        "of": "backup-large",
+        "minus": "backup-small",
+        "limit": 1.2,
+        "bytes": 21902552,
+        "advisory": true
+      },
+      {
+        "name": "backup-large-adjusted",
+        "of": "backup-large",
+        "minus": "control",
+        "limit": 1.2,
+        "advisory": true
+      },
+      {
+        "name": "backup-small-adjusted",
+        "of": "backup-small",
+        "minus": "control",
+        "no_limit": "Backup flushes the archive to make it durable."
+      },
+      {
+        "name": "restore-large-size",
+        "of": "restore-large",
+        "minus": "restore-small",
+        "limit": 1.2,
+        "bytes": 21902552,
+        "advisory": true
+      },
+      {
+        "name": "restore-large-adjusted",
+        "of": "restore-large",
+        "minus": "control",
+        "limit": 1.2,
+        "advisory": true
+      },
+      {
+        "name": "restore-small-adjusted",
+        "of": "restore-small",
+        "minus": "control",
+        "no_limit": "Restore syncs the directory to make the vault durable."
+      }
     ]
   },
   {

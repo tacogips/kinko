@@ -5,6 +5,7 @@ import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
 import "../../../src/bws/format"
+import "../../../src/gostd"
 import "../../../src/sync"
 import "../../../src/sync/model"
 
@@ -66,7 +67,12 @@ TestMergeSelectedBWSSyncStatePreservesRawUnselectedDataAndOwnership :: proc(t: ^
 	testing.expect_value(t, model.json_get(owners, key).raw, ownership_raw)
 	testing.expect_value(t, model.json_get(after.doc.root, "checkpoint").raw, checkpoint_raw)
 	testing.expect_value(t, model.json_get(after.doc.root, "future").raw, future)
-	testing.expect_value(t, model.json_get(model.json_get(entries, key), "old").raw, "true")
+	entry: gostd.Json_Document
+	raw_entry := model.json_get(entries, key).raw
+	err := gostd.json_parse(&entry, transmute([]byte)raw_entry, a)
+	defer gostd.json_destroy(&entry)
+	testing.expect_value(t, err.kind, .None)
+	testing.expect_value(t, model.json_get(entry.root, "old").raw, "true")
 }
 
 @(test)
@@ -105,9 +111,13 @@ TestSyncStateEntryV2UnknownFieldRoundTrip :: proc(t: ^testing.T) {
 	base.local_path = ""
 	text := saved(t, &stored, &model.Edit{changes = {record_change(base)}}, a)
 	out := opened(t, text, a)
-	entry := model.json_get(model.json_get(out.doc.root, "entries"), key)
-	testing.expect_value(t, model.json_get(entry, "future").raw, `{ "spacing": [ 1, 2 ] }`)
-	testing.expect_value(t, model.json_get(entry, "local_path").text, "/fixture/old")
+	entry: gostd.Json_Document
+	raw_entry := model.json_get(model.json_get(out.doc.root, "entries"), key).raw
+	parse_err := gostd.json_parse(&entry, transmute([]byte)raw_entry, a)
+	defer gostd.json_destroy(&entry)
+	testing.expect_value(t, parse_err.kind, .None)
+	testing.expect_value(t, model.json_get(entry.root, "future").raw, `{ "spacing": [ 1, 2 ] }`)
+	testing.expect_value(t, model.json_get(entry.root, "local_path").text, "/fixture/old")
 	state, err := format.read_state(&out, nil, a)
 	testing.expect_value(t, err.text, "")
 	if testing.expect_value(t, len(state.baselines), 1) do testing.expect_value(t, state.baselines[0].identity.path, base.identity.path)

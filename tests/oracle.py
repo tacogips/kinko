@@ -1,6 +1,8 @@
 """Launch parity commands in a private tree and track their temporary credentials."""
 
+import ctypes
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -36,6 +38,14 @@ class Result(NamedTuple):
     ended: datetime
     seconds: float
     peak_bytes: int
+    cpu_seconds: float = 0.0
+    footprint_bytes: int = 0
+
+
+class Usage(NamedTuple):
+    peak_bytes: int
+    cpu_seconds: float
+    footprint_bytes: int
 
 
 def vector_mode() -> bool:
@@ -75,6 +85,15 @@ def _program(program: Path) -> Path:
             or resolved.is_relative_to(output_root())):
         return resolved
     raise ValueError("program must be the oracle or a binary below the Odin build output")
+
+
+@lru_cache(maxsize=1)
+def unguarded_oracle() -> Path:
+    with Root() as root:
+        result = root.run(ORACLE, ["version"])
+    if result.code != 0:
+        raise RuntimeError(f"oracle guard version exited with {result.code}")
+    return _program(ORACLE_BIN)
 
 
 def _child_env(tmp: Path, data: Path, config: Path, extra: dict[str, str]) -> dict[str, str]:
@@ -121,17 +140,51 @@ def _safe_args(args: list[str]) -> None:
             raise ValueError("data and config paths are managed by the oracle root")
 
 
-def _reap(process: subprocess.Popen, deadline: float) -> int:
+class _RUsageInfoV4(ctypes.Structure):
+    # Darwin sys/resource.h: UUID, 28 counters, lifetime footprint, six counters.
+    _fields_ = [
+        ("uuid", ctypes.c_uint8 * 16),
+        ("earlier_fields", ctypes.c_uint64 * 28),
+        ("lifetime_footprint", ctypes.c_uint64),
+        ("later_fields", ctypes.c_uint64 * 6),
+    ]
+
+
+@lru_cache(maxsize=1)
+def _proc_pid_rusage():
+    try:
+        read_usage = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage
+    except (OSError, AttributeError):
+        return None
+    read_usage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(_RUsageInfoV4)]
+    read_usage.restype = ctypes.c_int
+    return read_usage
+
+
+def _collect(process: subprocess.Popen, deadline: float, poll: float = 0.002) -> Usage:
+    read_usage = _proc_pid_rusage() if sys.platform == "darwin" else None
     try:
         while True:
-            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            footprint = 0
+            if read_usage is None:
+                pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            else:
+                # Inspect the zombie before wait4 releases the PID.
+                exited = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                pid = 0
+                if exited is not None:
+                    info = _RUsageInfoV4()
+                    if read_usage(process.pid, 4, ctypes.byref(info)) == 0:
+                        footprint = info.lifetime_footprint
+                    pid, status, usage = os.wait4(process.pid, 0)
             if pid:
                 process.returncode = os.waitstatus_to_exitcode(status)
-                return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+                peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+                return Usage(peak, usage.ru_utime + usage.ru_stime, footprint)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(process.args[0], 0)
-            time.sleep(min(remaining, 0.002))
+            time.sleep(min(remaining, poll))
     finally:
         if process.returncode is None:
             # Avoid Popen.poll here, which would reap the child before wait4.
@@ -141,6 +194,10 @@ def _reap(process: subprocess.Popen, deadline: float) -> int:
                 pass
             _, status, _ = os.wait4(process.pid, 0)
             process.returncode = os.waitstatus_to_exitcode(status)
+
+
+def _reap(process: subprocess.Popen, deadline: float) -> int:
+    return _collect(process, deadline).peak_bytes
 
 
 def _accounts(path: Path) -> set[str]:
@@ -287,7 +344,8 @@ class Root:
                 self._signal = None
 
     def run(self, program: Path, args: list[str], *, at: str = "", stdin: bytes = b"",
-            env: dict[str, str] | None = None, timeout: float = DEFAULT_TIMEOUT) -> Result:
+            env: dict[str, str] | None = None, timeout: float = DEFAULT_TIMEOUT,
+            poll: float = 0.002) -> Result:
         if self._closed:
             raise ValueError("oracle root is closed")
         binary = _program(program)
@@ -317,7 +375,7 @@ class Root:
                 with subprocess.Popen(command, cwd=work, env=child_env, stdout=stdout, stderr=stderr,
                                       stdin=supplied if stdin else subprocess.DEVNULL) as child:
                     try:
-                        peak = _reap(child, initial + timeout)
+                        usage = _collect(child, initial + timeout, poll)
                     except subprocess.TimeoutExpired as exc:
                         raise subprocess.TimeoutExpired(str(binary), timeout) from exc
                     ended = datetime.now(timezone.utc)
@@ -326,7 +384,7 @@ class Root:
                 _record_accounts(self.path)
             stdout.seek(0)
             stderr.seek(0)
-            return Result(child.returncode, stdout.read(), stderr.read(), started, ended, seconds, peak)
+            return Result(child.returncode, stdout.read(), stderr.read(), started, ended, seconds, *usage)
 
     def close(self, keep: Path | None = None) -> None:
         if self._closed:

@@ -1,0 +1,4 @@
+{"open": ["A3", "A4"]}
+```text
+A3 and A4 are closed.
+```

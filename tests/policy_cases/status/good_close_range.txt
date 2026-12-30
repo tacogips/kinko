@@ -1,0 +1,2 @@
+{"done": ["A1", "A2", "A3", "A4", "A5", "A6", "A7"]}
+Iteration 2 adds the sync provider `iroh`, removes the code for Windows and closes the audit findings A1 to A7.

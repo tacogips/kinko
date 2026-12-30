@@ -151,6 +151,7 @@
       "python",
       "-B",
       "tests/parity/vault/test_oracle_exchange.py"
-    ]
+    ],
+    ["python", "-B", "tests/parity/vault/test_memory_mutants.py"]
   ]
 }

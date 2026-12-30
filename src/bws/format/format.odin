@@ -37,6 +37,18 @@ make_boundary :: proc(provider, url, org, project: string, a: mem.Allocator) -> 
 	return {provider, project, attrs}, {}
 }
 
+@(private)
+share_boundary :: proc(b: ^model.Boundary, provider, url, org, project: string, a: mem.Allocator) -> fault.Error {
+	if b.attributes != nil && b.identity == provider && b.realm == project &&
+	   endpoint(b^) == url && organization(b^) == org {
+		return {}
+	}
+	next, err := make_boundary(provider, url, org, project, a)
+	if err.kind != .None do return err
+	b^ = next
+	return {}
+}
+
 in_boundary :: proc(c: ^model.Context, r: ^model.Record) -> bool {
 	org := organization(c.boundary)
 	return model.attribute(r.attributes, PROJECT) == c.boundary.realm &&
@@ -59,9 +71,12 @@ intended :: proc(id: model.Identity, a: mem.Allocator) -> (string, string, fault
 }
 
 @(private)
-identity_for_record :: proc(c: ^model.Context, r: ^model.Record, a: mem.Allocator) -> (model.Identity, fault.Error) {
-	n, err := parse_note(r.metadata, a)
-	if err.kind != .None do return {}, err
+identity_for_record :: proc(c: ^model.Context, r: ^model.Record, w: Work) -> (model.Identity, fault.Error) {
+	opened: Open_Note
+	if err := open_note(&opened, r.metadata, w); err.kind != .None do return {}, err
+	defer close_note(&opened)
+	n := opened.note
+	a := w.a
 	if invalid := match_normalized_name(c.machine, r.name, n); invalid.kind != .None do return {}, invalid
 	id := model.Identity{provider = c.boundary.identity, realm = c.boundary.realm, machine = c.machine}
 	alloc_err: mem.Allocator_Error
@@ -80,16 +95,20 @@ identity_for_record :: proc(c: ^model.Context, r: ^model.Record, a: mem.Allocato
 }
 
 @(private)
-pin_for_record :: proc(c: ^model.Context, r: ^model.Record, a: mem.Allocator) -> (model.Pin, fault.Error) {
+pin_for_record :: proc(c: ^model.Context, r: ^model.Record, boundary: ^model.Boundary, a: mem.Allocator) -> (model.Pin, fault.Error) {
 	org := organization(c.boundary)
 	alloc_err: mem.Allocator_Error
 	if org == "" {
-		org, alloc_err = strings.clone(model.attribute(r.attributes, ORGANIZATION), a)
-		if alloc_err != nil do return {}, fault.out_of_memory()
+		org = model.attribute(r.attributes, ORGANIZATION)
+		if org == organization(boundary^) {
+			org = organization(boundary^)
+		} else {
+			org, alloc_err = strings.clone(org, a)
+			if alloc_err != nil do return {}, fault.out_of_memory()
+		}
 	}
-	boundary, err := make_boundary(c.boundary.identity, endpoint(c.boundary), org, c.boundary.realm, a)
-	if err.kind != .None do return {}, err
-	pin := model.Pin{boundary = boundary, machine = c.machine}
+	if err := share_boundary(boundary, c.boundary.identity, endpoint(c.boundary), org, c.boundary.realm, a); err.kind != .None do return {}, err
+	pin := model.Pin{boundary = boundary^, machine = c.machine}
 	pin.id, alloc_err = strings.clone(r.id, a)
 	if alloc_err != nil do return {}, fault.out_of_memory()
 	pin.name, alloc_err = strings.clone(r.name, a)
@@ -101,12 +120,12 @@ pin_for_record :: proc(c: ^model.Context, r: ^model.Record, a: mem.Allocator) ->
 }
 
 @(private)
-duplicate_record_ids :: proc(records: []model.Record, a: mem.Allocator) -> fault.Error {
-	seen, map_err := make(map[string]bool, len(records), a)
+duplicate_record_ids :: proc(records: []model.Record, w: Work) -> fault.Error {
+	seen, map_err := make(map[string]bool, len(records), w.scratch)
 	if map_err != nil do return fault.out_of_memory()
 	defer delete(seen)
 	duplicates: [dynamic]string
-	duplicates.allocator = a
+	duplicates.allocator = w.scratch
 	defer delete(duplicates)
 	for &r in records {
 		if duplicated, exists := seen[r.id]; exists && !duplicated {
@@ -117,31 +136,37 @@ duplicate_record_ids :: proc(records: []model.Record, a: mem.Allocator) -> fault
 	}
 	if len(duplicates) == 0 do return {}
 	slice.sort(duplicates[:])
-	joined, err := strings.join(duplicates[:], ", ", a)
+	joined, err := strings.join(duplicates[:], ", ", w.scratch)
 	if err != nil do return fault.out_of_memory()
-	defer delete(joined, a)
-	out := model.message(a, "Duplicate BWS secret ids: %s.", joined)
+	defer delete(joined, w.scratch)
+	out := model.message(w.a, "Duplicate BWS secret ids: %s.", joined)
 	return fault.recode(out, 11)
 }
 
 observe :: proc(c: ^model.Context, records: []model.Record, a: mem.Allocator) -> ([]model.Observed, fault.Error) {
-	if err := duplicate_record_ids(records, a); err.kind != .None do return nil, err
+	return observe_with(c, records, a, work_for(a).scratch)
+}
+
+observe_with :: proc(c: ^model.Context, records: []model.Record, a, scratch: mem.Allocator) -> ([]model.Observed, fault.Error) {
+	w := Work{scratch, a}
+	if err := duplicate_record_ids(records, w); err.kind != .None do return nil, err
 	out, alloc_err := make([]model.Observed, len(records), a)
 	if alloc_err != nil do return nil, fault.out_of_memory()
-	names, name_err := make(map[string]string, len(records), a)
+	names, name_err := make(map[string]string, len(records), scratch)
 	if name_err != nil do return nil, fault.out_of_memory()
 	defer delete(names)
-	ids, id_err := make(map[model.Digest]string, len(records), a)
+	ids, id_err := make(map[model.Digest]string, len(records), scratch)
 	if id_err != nil do return nil, fault.out_of_memory()
 	defer delete(ids)
 	malformed: [dynamic]string
-	malformed.allocator = a
+	malformed.allocator = scratch
 	defer delete(malformed)
 	count := 0
+	boundary: model.Boundary
 	for &r in records {
 		if !in_boundary(c, &r) do return nil, model.quoted_error("remote secret %s is outside the pinned organization/project", r.id, a)
 		if !machine_name(c.machine, r.name) do continue
-		id, err := identity_for_record(c, &r, a)
+		id, err := identity_for_record(c, &r, w)
 		if err.kind == .Out_Of_Memory do return nil, err
 		if err.kind != .None {
 			fault.destroy(&err)
@@ -157,39 +182,45 @@ observe :: proc(c: ^model.Context, records: []model.Record, a: mem.Allocator) ->
 		}
 		if _, insert_err := map_insert(&names, r.name, r.id); insert_err != nil do return nil, fault.out_of_memory()
 		if _, insert_err := map_insert(&ids, entry, r.id); insert_err != nil do return nil, fault.out_of_memory()
-		pin, pin_err := pin_for_record(c, &r, a)
+		pin, pin_err := pin_for_record(c, &r, &boundary, a)
 		if pin_err.kind != .None do return nil, pin_err
 		out[count] = {entry, id, &r, pin}
 		count += 1
 	}
 	if len(malformed) > 0 {
 		slice.sort(malformed[:])
-		joined, err := strings.join(malformed[:], ", ", a)
+		joined, err := strings.join(malformed[:], ", ", scratch)
 		if err != nil do return nil, fault.out_of_memory()
-		defer delete(joined, a)
+		defer delete(joined, scratch)
 		return nil, model.message(a, "malformed metadata on machine-owned BWS secret ids: %s", joined)
 	}
 	return out[:count], {}
 }
 
 survey :: proc(c: ^model.Context, records: []model.Record, a: mem.Allocator) -> ([]model.Surveyed, fault.Error) {
+	return survey_with(c, records, a, work_for(a).scratch)
+}
+
+survey_with :: proc(c: ^model.Context, records: []model.Record, a, scratch: mem.Allocator) -> ([]model.Surveyed, fault.Error) {
+	w := Work{scratch, a}
 	out, alloc_err := make([]model.Surveyed, len(records), a)
 	if alloc_err != nil do return nil, fault.out_of_memory()
-	names, name_err := make(map[string]int, len(records), a)
+	names, name_err := make(map[string]int, len(records), scratch)
 	if name_err != nil do return nil, fault.out_of_memory()
 	defer delete(names)
-	seen, seen_err := make(map[string]bool, len(records), a)
+	seen, seen_err := make(map[string]bool, len(records), scratch)
 	if seen_err != nil do return nil, fault.out_of_memory()
 	defer delete(seen)
 	count := 0
+	boundary: model.Boundary
 	for &r in records {
 		if !in_boundary(c, &r) || !machine_name(c.machine, r.name) do continue
 		if r.id in seen do return nil, model.quoted_error("duplicate remote secret id %s", r.id, a)
 		if _, insert_err := map_insert(&seen, r.id, true); insert_err != nil do return nil, fault.out_of_memory()
-		pin, pin_err := pin_for_record(c, &r, a)
+		pin, pin_err := pin_for_record(c, &r, &boundary, a)
 		if pin_err.kind != .None do return nil, pin_err
 		row := model.Surveyed{record = &r, pin = pin}
-		id, err := identity_for_record(c, &r, a)
+		id, err := identity_for_record(c, &r, w)
 		if err.kind == .Out_Of_Memory do return nil, err
 		if err.kind != .None {
 			fault.destroy(&err)
@@ -220,7 +251,7 @@ check_pin :: proc(pin: ^model.Pin, record: ^model.Record, a: mem.Allocator) -> f
 	if pin == nil do return fault.fixed(1, "secret precondition is nil")
 	if record == nil || !matches_pin(pin, record) do return model.quoted_error("pinned precondition changed for secret %s", pin.id, a)
 	c := model.Context{boundary = pin.boundary, machine = pin.machine}
-	if _, err := identity_for_record(&c, record, a); err.kind != .None {
+	if _, err := identity_for_record(&c, record, work_for(a)); err.kind != .None {
 		return model.quoted_wrap(err, "validate pinned secret metadata %s", pin.id, a)
 	}
 	return {}

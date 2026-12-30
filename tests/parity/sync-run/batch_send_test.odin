@@ -43,6 +43,7 @@ Batch_Run :: struct {
 	rotate_before_lock: bool,
 	output_failure, event_failure: Output_Failure,
 	private_text: string,
+	send_values: [3]string,
 	injected: bool,
 }
 
@@ -284,6 +285,58 @@ verify_path_items :: proc(data: rawptr, items: []provider.Mutation) -> fault.Err
 			testing.expect_value(b.t, item, engine.exchange_record(0, 1))
 		}
 		testing.expect(b.t, item.name == "" && item.metadata == "" && item.id == "")
+	}
+	return {}
+}
+
+@(test)
+TestBatchSendBorrowsExactValuesFromFreshPlan :: proc(t: ^testing.T) {
+	for changed in ([?]bool{false, true}) {
+		b: Batch_Run
+		defer teardown(&b.s)
+		if !batch_begin(t, &b, {}) do return
+		large, ae := strings.repeat("Mix01234", 128 * 1024, b.s.a)
+		if !testing.expect(t, ae == nil) do return
+		b.send_values = {"", "x", large}
+		s: run.Snapshot
+		defer run.close_snapshot(&s)
+		if !no_error(t, engine.load_disk(&b.other, batch_dir(&b), &s, b.s.host.backing)) do return
+		for key, i in engine.KEYS {
+			if !testing.expect(t, vault.put_secret(&s.data, {shared = true}, key, b.send_values[i]) == nil) do return
+		}
+		_, err := vault.save_vault(&b.other, batch_dir(&b), &s.dek, &s.data, b.s.host.backing)
+		if !no_error(t, err) do return
+		run.close_snapshot(&s)
+		b.x.checking, b.x.released = verify_exact_values, verify_exact_values
+		if changed do b.edit = .Changed
+		err = batch_call(&b, batch_options(&b, .Push))
+		if changed {
+			batch_status(t, err, 11, "The selected secrets changed while waiting. Nothing was sent.")
+			testing.expect_value(t, b.x.last_check, provider.Vault_Check.Changed)
+		} else {
+			batch_status(t, err, 0)
+			testing.expect_value(t, b.x.last_check, provider.Vault_Check.Same)
+		}
+		testing.expect_value(t, b.x.check_calls, 1)
+		testing.expect_value(t, b.x.commit_calls, 1)
+		testing.expect_value(t, b.writes, 0)
+	}
+}
+
+verify_exact_values :: proc(data: rawptr, items: []provider.Mutation) -> fault.Error {
+	b := cast(^Batch_Run)data
+	if !testing.expect_value(b.t, len(items), len(engine.KEYS)) do return fault.fixed(1, "unexpected send count")
+	for key, index in engine.KEYS {
+		found := 0
+		for item in items {
+			if item.identity.key != key do continue
+			found += 1
+			expected := engine.exchange_record(index, 0)
+			expected.value = b.send_values[index]
+			// Avoid printing value bytes on a failed expectation.
+			testing.expectf(b.t, item == expected, "incorrect mutation for %s", key)
+		}
+		testing.expect_value(b.t, found, 1)
 	}
 	return {}
 }

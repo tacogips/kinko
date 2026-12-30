@@ -1,0 +1,2 @@
+{"open": ["D06"]}
+The first hosted run passed.

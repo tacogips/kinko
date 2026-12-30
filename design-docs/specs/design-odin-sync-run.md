@@ -15,6 +15,14 @@ This area turns a plan into changes. It owns the handlers of `sync push`, `pull`
 
 The Go files on `main` (`git show main:internal/kinko/FILE`) stay the reference for all behaviour that this document does not mention.
 
+The engine and the one-shot transfers exist and passed their checks. The third iteration works on rows X23 and X25. It changes no byte on disk, message, exit code, provider call or decision:
+
+| Row | Change | Section |
+|---|---|---|
+| X23, A8 | The BWS state is decoded entry by entry in memory that is released at once | [Memory of the state decoder](#memory-of-the-state-decoder-x23) |
+| X23, A10 | A check counts the config publications of all 13 store fixtures | [Config publications](#config-publications) |
+| X25 | A one-shot push does not hash every value a second time. The benchmark measures the durable lock apart from the work | [Time under the lock](#time-under-the-lock-x25) |
+
 ### Terms
 
 | Term | Meaning |
@@ -163,7 +171,123 @@ parse_progress :: proc(s: string, a: mem.Allocator) -> (Progress_Mode, fault.Err
 - `close_snapshot` works on a zero value and twice. Handlers write `defer close_snapshot(&s)` before `open_snapshot`.
 - A failed allocation returns the static `Out_Of_Memory` error. Inside the executor it counts as any other failure: nothing that was not saved is reported as saved.
 
+The memory in which the BWS format decodes state and notes is described in the [next section](#memory-of-the-state-decoder-x23).
+
 There are no threads and no callbacks from foreign code here. A signal ends the process. The [checkpoint](#durable-execution) makes that safe, so no signal handler is needed. The lock file stays behind and is taken over as the vault design describes.
+
+## Memory of the state decoder (X23)
+
+`cli.run` sets one growing arena as `context.allocator` and `context.temp_allocator`. A `delete` there does nothing. With 10,000 entries the parsed state took about 66 MB of it, the typed decode 35 MB and the notes 18 MB, all until the command ended. Now only what the engine needs stays there. The `Format` table, `model.Stored`, `model.State` and all signatures that the engine uses stay as they are.
+
+### Outline of a JSON text
+
+```odin
+package gostd // json_parse.odin
+// Like json_parse_borrowed, but only the outer levels of containers keep their children.
+// Deeper ones are checked completely and keep kind and raw.
+json_outline :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, levels: int, prefix := false) -> Json_Error
+```
+
+- The root container is level 1. `levels` below 1 is a programming error and asserts.
+- It is the same parser, with `levels` and `depth` in `Json_Parser`. `depth` is the number of open frames. `json_parse` and `json_parse_borrowed` pass `max(int)`, so nothing changes for them.
+- A container keeps its children only if `depth <= levels` while it is open. Below that, `parse_document` **appends nothing** to `items` or `members`, and `close_frame` allocates no slice and sets only kind and raw text. Cutting the stacks back on close is not enough: they live in `doc.allocator`, and an arena never gets their old blocks back.
+- Below the kept levels `json_string` runs `decode_string` once with a counting `Json_Out` and returns `""`. So keys and strings there are checked and not decoded.
+- What still grows with the input is one stack entry per child of a kept container, and `frames` with the depth.
+- The whole text is still checked, in the same order. Errors, offsets and the depth limit are those of `json_parse`.
+
+### Two kinds of memory
+
+```odin
+package format // src/bws/format/scratch.odin, all private
+Work      :: struct { scratch, a: mem.Allocator }
+work_for  :: proc(a: mem.Allocator) -> Work // {runtime.heap_allocator(), a}
+open_node :: proc(doc: ^gostd.Json_Document, node: gostd.Json_Value, scratch: mem.Allocator, levels := max(int)) -> fault.Error
+keep      :: proc(source: string, a: mem.Allocator, texts: ..^string) -> fault.Error
+```
+
+- `open_node` parses the raw text of an `.Array` or `.Object` node into `scratch`, with `json_outline` and so with borrowed strings. Any other node becomes the root as it is. The text was checked before, so only lack of memory can fail; anything else asserts.
+- So the kind of a node must be true. `set_raw(fields, key, value, kind: gostd.Json_Kind)` gets the kind as a parameter without a default and stores `{kind = kind, raw = value}`: `.Object` for entries, owners, context, checkpoint, upgrade and the two maps, `.String` for the members of an entry, `.Number` for `format`. Until now it left `.Null`, and only a special case in `set_baseline` knew that. That case goes away. Without the kind, a second `.Record` for one entry in the same `write_state` would lose the unknown members and the `local_path` of a logical entry.
+- `source` of `keep` is always `Stored.text`, or the note text. Raw text of an outline is a part of it, so strings of an opened node lie in it as well.
+- `keep` promotes strings. One that lies inside `source` (compare the addresses) stays borrowed. Every other one was decoded from an escape or from invalid UTF-8 and is cloned into `a`. An empty one becomes `""`.
+- `json_destroy` wipes a document with `zero_explicit` and frees it. Each document gets its `defer` before the next one is opened.
+
+| Data | Lives in | Until |
+|---|---|---|
+| State text | `Snapshot.config` | `close_snapshot` |
+| `Stored.doc`: outline with `levels = 2`, so the members of the root and those of `entries` and `ownership`, with raw text | `a` | End of the command |
+| Strings of `State` without an escape | Borrowed from the state text | `close_snapshot` |
+| Strings of `State` with an escape, arrays of baselines, owners and actions, digests | `a` | End of the command |
+| Attributes of a `Boundary` | `a`, one array for consecutive entries with equal values | End of the command |
+| Document of one entry, owner, action, confirmed row or note; paths for messages | `scratch` | Before the next one, and on every error path |
+| Sorted keys, field maps, maps and lists that only find duplicates, the outline of a checkpoint, texts that are only a part of the written state | `scratch` | End of the procedure that made them |
+| Error text | Always its own copy in `a` | The caller |
+| Text that `write_state` returns | `a` of the caller: the arena in `save_edit` | After the save |
+
+So `State` borrows from `Stored` and `Stored` from the config text. Neither may outlive the snapshot. That already holds for every caller: `direction.odin`, `reconcile.odin`, `prune.odin`, `reset.odin` and `plan.odin` read the state of an open snapshot, and `save_entry` never changes `Snapshot.config.values`. A one-shot transfer has no state.
+
+### Procedures
+
+| Procedure | Change |
+|---|---|
+| `parse_json` | `parse_json(text: string, w: Work, levels := max(int))`: `json_outline` on `w.scratch`, error text in `w.a`. The search for a second value stays |
+| `open_state` | `parse_json` with `Work{a, a}` and `levels = 2`, because `Stored.doc` stays. Its checks and the text it keeps are the same |
+| `read_baselines`, `read_owners`, `read_legacy` | One scratch document per entry. Sorted keys and the field map on `scratch`. `keep` before the document is destroyed. The path for a message is a concatenation on `scratch` and not `fmt.tprintf`, which ran for every valid entry |
+| Context, `read_upgrade` | One scratch document, then `keep` for each string of context, `old` and `new` |
+| `read_checkpoint` | See [Reading a checkpoint](#reading-a-checkpoint) |
+| `make_boundary` callers | `share_boundary(b: ^model.Boundary, provider, url, org, project: string, a)` keeps `b` if all four are equal and calls `make_boundary` otherwise. The four strings have gone through `keep` before |
+| `set_baseline`, `encode_baseline` | `open_node` opens the old entry on `scratch`, also one that `set_raw` stored earlier in the same call. Rendered fields, map and keys are on `scratch`; only the finished entry text is in `a`. Unknown members and their raw spelling pass through as before |
+| `write_state`, `forget` | Maps and keys on `scratch`. The texts of `entries`, `ownership`, `context`, `checkpoint` and `metadata_upgrade` too; they are freed after the root text is finished. Only that one, and each finished entry or owner text, is in `a`. The conversion from format 1 calls `read_state_with_scope_hash(s, e.ctx, a, scope_hash, scratch)` and not `read_state`, so it uses the scratch allocator it was given |
+| `read_legacy` | Also on `scratch`: `scopes` and `seen_ids`. Profile and path of a scope go through `keep`, because the second loop reads them. `validate_legacy_entry` gets `Work`; the cleaned path of `normalize_scope` and the expected name are on `scratch` and freed there |
+| `check_scopes_with_hash` | New last parameter `scratch: mem.Allocator`; `check_scopes` passes `runtime.heap_allocator()`. `sorted`, `seen` and the cleaned paths are on `scratch`. A cleaned path is freed at once if its hash is there already, else with the map at the end. The call of `hasher` stands in its own block with `context.temp_allocator = scratch`, because `scope_hash` cleans a path there and frees it. Message texts stay outside this block and in `a` |
+| `duplicate_record_ids`, `observe`, `survey` | On `scratch`: `seen`, `duplicates`, `names`, `ids`, `malformed` and the joined lists. In `a`: the result array, identities, pins and error texts |
+| `parse_note` | Same signature and result: scratch document, then `keep` against the note text |
+| `identity_for_record` | `open_note`, compare, clone the identity into `a`, `close_note`. `Open_Note :: struct { note: Note, doc: gostd.Json_Document, clean: string, scratch: mem.Allocator }`; `clean` is the normalized path of a format 1 note |
+| `normalize_note` | Returns the cleaned path as second result, which the caller frees |
+| `check_name` | Uses `Work{a, a}`, so its test for lack of memory keeps its meaning |
+
+Tests need a scratch allocator of their own. `read_state_with_scope_hash` gets a last parameter `scratch: mem.Allocator`; `read_state` passes `runtime.heap_allocator()`. `observe_with`, `survey_with`, `write_state_with` and `forget_with` are the same for `observe`, `survey`, `write_state` and `forget`. Production uses only the forms in the `Format` table.
+
+`scratch` must release single blocks. An arena is not allowed there. A helper that needs both kinds gets `Work`: `raw_object`, for example, puts its map on `scratch` and its error text in `a`.
+
+One small temporary stays in `a`: `model.check_local` cleans a path there to compare it, one copy per entry with a local path. It belongs to `src/sync/model`, which does not change.
+
+### Reading a checkpoint
+
+```odin
+read_checkpoint  :: proc(v: gostd.Json_Value, source: string, w: Work) -> (model.Checkpoint, fault.Error)
+decode_confirmed :: proc(v: gostd.Json_Value, a: mem.Allocator) -> (Wire_Confirmed, fault.Error)
+```
+
+`Stored.doc` has the checkpoint object on level 2. It keeps the direct members, but `actions` and `confirmed` on level 3 have no children there. `actions` and `confirmed` can hold 10,000 items each. Go decodes the whole checkpoint, with types and unknown members, before it looks at any meaning (`main:internal/kinko/sync_checkpoint.go:83-96`). Two passes keep that order without an array of decoded items:
+
+1. `open_node(&outline, v, w.scratch, levels = 2)`. This gives the members of the checkpoint and one node with raw text for each item of **both** arrays. It lives until the procedure returns.
+2. Decode the members of the checkpoint. Check that `actions` is an array or `null`, then `confirmed`.
+3. **Pass 1, types.** For each item of `actions`, then for each item of `confirmed`: open it on `scratch`, run `decode_action` or `decode_confirmed`, destroy the document. Nothing is kept.
+4. Check the header: format, operation, digests, phase. Then `keep` for `provider_identity`.
+5. **Pass 2, `actions`.** Open and decode the item again, `keep` its strings, `materialize_action` with `share_boundary` for the pin, then look for a duplicate. The map of IDs is on `scratch`.
+6. Compare the two lengths.
+7. **Pass 2, `confirmed`.** Open and decode the item again. Check that the ID is known and is that of the action with the same index. Then `keep` for `record_id` and `revision`.
+8. Check phase against length.
+
+Texts and their order are those of today's code. `decode_action` and `decode_confirmed` cannot fail in pass 2, because pass 1 accepted the same text; a failure there asserts. With 10,000 items in each array the highest use of `scratch` was 2.7 MB: 72 bytes per node, the stack that collects them, and the map of IDs.
+
+### What else the peak needs
+
+The decoder alone is not enough for `sync status --online`. Peak memory with 10,000 entries, in MB (10^6 bytes), all prototypes with equal output, call count and config size:
+
+| Build | Status | Pull | Push |
+|---|---:|---:|---:|
+| Go | 199 to 234 | 480 (I171) | 507 (earlier run) |
+| Odin at `ae1971b` | 338 to 340 | 539 to 540 | 554 |
+| With the decoder above and the derivation on the heap | 245 to 248 | 337 to 409 | 345 to 364 |
+| Also with the sized read and the borrowed envelope of sync-iroh | 212 to 215 | 403 to 404 | 421 to 422 |
+| Also with the derivation memory **returned to the system** | 145 to 147 | 336 | 354 |
+
+Pull and push of the third row come from an earlier batch, in which the current build also showed less, 442 to 534. Probably macOS had compressed pages. Compare the last two rows with each other.
+
+These runs are from before the review of this section. The outline of `actions` and `confirmed`, the maps on `scratch` and the skipped stacks were then checked with the [programs](#what-was-confirmed) for the decoder alone, not with whole commands. The acceptance run of X23 measures the final form.
+
+**The 64 MiB of the key derivation must go back to the system, not only to the heap.** macOS keeps a large freed heap block resident and does not use it for smaller ones: after `free` of 64 MB the process still had 65 MB, and 21 MB more after the next allocation of 21 MB. A `virtual.Arena` that is destroyed gives the pages back at once. So `verify_password` must pass a growing `virtual.Arena` of its own to `verify_password_in` and destroy it before it returns. `argon2id.derive` and `unwrap_dek` have wiped their blocks by then. [Sync-iroh](design-odin-sync-iroh.md#password-check) does this. Without it status stays at Go's level and X23 cannot close.
 
 ## Locked snapshot
 
@@ -824,7 +948,7 @@ RECEIVE_TRIES :: 300 // about 30 seconds
 | 4 | Vault and config can be loaded | `Failed`, 13 or 14 by the rule of [the snapshot](#locked-snapshot), `The vault could not be read again. Nothing was sent.` |
 | 5 | `approve.run` with a `Private` over the new config | Error: `Failed` with this error, unchanged, for example 14 for an unreadable peer list. `allowed` false: `Revoked`, no error. The provider has the text, 11 |
 | 6 | Plan again as in step 3 of the push. The digest equals the kept one | `Changed`, 11 `The selected secrets changed while waiting. Nothing was sent.` |
-| 7 | Build `items` | `Failed`, error unchanged |
+| 7 | Build `items`, [without a second hash of the values](#time-under-the-lock-x25) | `Failed`, error unchanged |
 
 The digest covers provider, selector, path maps, every identity and the hash of every value. An empty selection counts as changed. Changes outside the selection do not matter. All of steps 1 to 6 go into `one_shot.answer`. If a step ends with an error, as in 4, 5 and 7 or without memory, `commit` returns `Failed` with this error. The remaining fields of `Fresh` stay false then, so `answer` cannot release, and its reason is not used. Only after `Release` and step 7 `spent` becomes true, still inside `commit`, and the snapshot stays open until `done`. Every other end of `commit` closes the reopened snapshot, except step 1, which leaves the open one and its `items` alone.
 
@@ -841,6 +965,45 @@ The digest covers provider, selector, path maps, every identity and the hash of 
 `reported` is `Delivered` without a fault, `Unclear` for `outcome_unknown`, else `Not_Started`.
 
 After an unclear result the user simply runs the command again. Equal values are adopted by the receiver, so a second delivery changes nothing.
+
+### Time under the lock (X25)
+
+`commit` blocks other commands. The first target was 1.2 times one load plus one plan. I171 missed it at 10 entries (10.743) and at 1,000 (1.492). Medians from batches of 16 to 20 processes each at load averages from 34 to 50. A range is the spread of these medians:
+
+| Phase, in ms | 10 entries | 1,000 | 10,000 | Avoidable |
+|---|---:|---:|---:|---|
+| Take the lock | 0.8 to 0.9 | 0.8 to 1.1 | 0.9 to 1.8 | No. Create, write, `F_FULLFSYNC` |
+| Compare machine and wrapped key | 0.05 | 0.06 | 0.08 | No |
+| Load vault and config | 0.09 | 3.5 to 3.8 | 43 to 146 | No, the second look is required |
+| `approve.run` with the fixture | 0 | 0 | 0 | No |
+| Plan and digest | 0.05 | 3.6 to 4.8 | 50 to 155 | No |
+| Build the items, before | 0.007 | 1.1 to 1.2 | 6 to 14 | **Yes** |
+| Build the items, after | 0.002 | 0.1 to 0.2 | 1.1 to 1.2 | |
+
+**What is removed.** `make_mutation` hashes each value again and compares it with `intended_value_sha256`. In `commit_batch` the plan has just hashed the same borrowed strings, in the same open snapshot, under the same lock, and nothing runs in between. So:
+
+```odin
+make_mutation :: proc(w: ^Work, action: ^model.Action, same: bool, a: mem.Allocator, just_planned := false) -> (provider.Mutation, fault.Error)
+```
+
+Only `send_items` sets `just_planned`. It is right for its other call too, before the preview, where the plan was also just built. `executor.odin` and `preflight.odin` keep the default: there time, network calls and saves lie between plan and change, and a continued checkpoint can come from another process. The checks for a missing value and for the metadata stay in both forms.
+
+**What stays.** Both loads, the durable lock, the comparison of the access, `approve.run`, the new plan and the comparison of the digest, all in this order.
+
+**The lock itself has nothing to remove.** Creating, writing and flushing a plain file of the same size in the same directory took 0.699 ms (median of 40, 95th percentile 1.051), `acquire_mutation_lock` 0.712 (0.918). Without the flush it is 0.039 ms. Without the flush a power failure could leave the lock without its metadata, so the flush stays.
+
+**Replaced bound.** For 10 and 1,000 entries a ratio to 0.15 or 8 ms of work cannot hold a fixed cost of one hardware flush. These bounds replace it and are enforced by the [benchmark](#one-shot-commit):
+
+| Bound | Entries | Meaning |
+|---|---|---|
+| Commit without lock and access check: at most 1.2 times the load plus plan inside it | 10, 1,000, 10,000 | No avoidable work. Measured 1.02, 1.03, 1.01. Stricter than the first target |
+| Lock: at most 1.5 times a plain durable file | 10 | Exactly one flush. Measured 1.01; with a second flush 2.03 |
+| Commit: at most 1.2 times load plus plan, plus 2 ms | 10, 1,000 | The delay for the user. 2 ms is about twice the 95th percentile of one flush |
+| The first target, unchanged | 10,000 | Large inputs |
+
+A delay of 2 ms is not noticeable. A command that starts in this time and needs the lock ends with 12 at once, as it does during any other command. The one place that waits for the lock, `reopen_snapshot`, waits in steps of 100 ms. The lock is held longer anyway while the first content is sent.
+
+The ratio of the first target is still measured and printed for all sizes.
 
 ### Pull
 
@@ -1246,6 +1409,10 @@ The defects D1 to D5 of the [sync-plan design](design-odin-sync-plan.md#go-defec
 | 20 | An unknown provider in `push` and `pull` gets a text with both names | Go's text names only `bws`. Code 11 stays |
 | 21 | [One-shot transfers](#one-shot-transfers-x21) release the lock while they wait and check password, permission and selection again | Extension by user decision of 2026-12-27. None for `bws` |
 
+| 22 | The state is decoded entry by entry. A type error in one entry is found when this entry is read, as before, and the syntax of the whole text first | None. Memory only |
+| 23 | A one-shot push does not hash values again that were hashed in the same locked snapshot | None, Go has no one-shot transfer |
+| 24 | [Other bounds](#time-under-the-lock-x25) for the time under the lock at 10 and 1,000 entries | None. Operator requirement X25 |
+
 Rows 2, 7, 9, 10, 14, 16, 17, 20, 21 and R1 to R9 need entries in the parity matrix. Matrix targets G44-G46, G49-G53, G57 and G59-G63 move from `src/sync/` to `src/sync/run/`.
 
 ## Security
@@ -1256,6 +1423,7 @@ Rows 2, 7, 9, 10, 14, 16, 17, 20, 21 and R1 to R9 need entries in the parity mat
 - A one-shot push hands out values only after the second look has found the same password, a device that is still allowed and the content of the preview. A refused device never causes a look at the vault.
 - A received batch is input from outside. The provider checks its form and sender, the plan checks each identity and destination, and the user's policy decides. It can add and update, never delete.
 - The executor deletes one record per call and never deletes in bulk.
+- Notes and state hold names, paths and hashes, no values. Their scratch documents are wiped before they are freed all the same, because `json_destroy` does it for every document.
 - Hashes protect against mistakes, not against an attacker with write access to the project. Such an attacker can change values anyway.
 
 ## Platform notes
@@ -1315,7 +1483,29 @@ For one-shot transfers, on Darwin arm64 with the drafts in the [appendix](#one-s
 | New types and fields of [the interface](#neutral-interface), `Access`, `Reopened` and `Given` in a copy of `src`, procedures without a body's logic | `odin check src/cli -vet` exit 0. No existing `Descriptor`, `Provider` or `Settings` literal in `src` needs a change |
 | [Order of the choice](#order-of-the-choice) in a copy of `src`, with `refused_options`, `given` from the CLI and a one-shot row as the only configured provider | Four refused calls end with 11 and only the password prompt on stderr. An accepted one prints the notice. The two existing dispatch tests that cover choice and help pass unchanged |
 
-**Not run:** the one-shot engine and its replay adapters, which do not exist yet; anything on Linux; Go's R6 to R8.
+**Not run then:** the one-shot engine and its replay adapters, which did not exist yet; anything on Linux; Go's R6 to R8.
+
+For the third iteration, on 2026-12-30 with prototypes in a directory outside the repository, on Darwin arm64 at load averages from 28 to 50:
+
+| Question | Result |
+|---|---|
+| Does the decoder keep the behaviour? | `tests/parity/sync-run`: 160 of 160 tests passed. `tests/parity/sync-plan`: 74 of 76. The other two read a member **inside** an entry from `Stored.doc`, see [Tests](#tests-of-the-third-iteration). The bytes of the written state were right |
+| Output and calls with 10,000 entries | Same hash of stdout and 10,004 calls (setup and command together) for Go and all prototypes in status, and for all prototypes in push and pull. With 10 entries push also had the output of Go |
+| Peak memory | See the [table](#what-else-the-peak-needs). At least three runs per value; nine for Go's status |
+| Time | Odin 1 to 2.5 s in all three cases. Status in the same rounds: Go 1.6 and 2.3 s, prototypes 1.3 and 1.9 s (medians) |
+| Freed heap memory | A program that allocates, touches and frees blocks and reads `task_info`: resident size and footprint both keep the 64 MB of the heap, and lose those of a destroyed `virtual.Arena` |
+| Work inside `commit` | One open each of metadata, vault and config, and 2n calls of `put_identity`, both in `commit` and in a separate load plus plan |
+| Is the new order of `read_checkpoint` that of today? | Yes. A program with old and new code read 11,700 checkpoints: 10 forms of `actions` and 13 of `confirmed`, with wrong types, unknown members, duplicates, unknown and misplaced IDs, combined with good and bad format, operation, digest and phase. No difference in text, code or kind, nor in the bytes that `write_state` makes from the accepted ones. `format` 2 together with a number as `action_id` in `confirmed` gives the type error |
+| Memory of `read_checkpoint` | Highest `scratch` 2.0 MB with 10,000 actions, 2.7 MB with 10,000 confirmed rows as well, 0.44 MB with 1,000 of each. No live block afterwards |
+| Do containers below the kept levels cost arena memory? | Not if nothing is appended: 320 bytes for an array of 10,000 objects on the third level with `levels` 1 or 2. If the stacks are only cut back on close, 1,770,608 bytes |
+| Two `.Record` changes for one entry with an unknown member and a logical path | Both are kept if `set_raw` stores `.Object`. With `.Null` and without the special case both are lost, and all existing tests still give the same result. So the new case is needed |
+| `context.temp_allocator` set in a block | The old value is back after the block |
+| Is a separate control reliable? | No. Load plus plan before the commit took up to twice as long as after it in the same process, and this changed from run to run. The load plus plan **inside** the commit is stable |
+| Do the bounds tell good from bad? | With the verdict rule of [folder-archive](design-odin-folder-archive.md#statistics): the new build is `within` each new bound with 20 blocks. With the plan time added once more the first bound is `above` at every size, with a second flush the second one is |
+| First target at 10,000 | Wall time 1.129, `inconclusive` even with 64 blocks. CPU time 1.090 [1.029, 1.131], `within` with 20 blocks; 1.5 times as much CPU time is `above` |
+| Counting publications without a changed source | Yes, see [Config publications](#config-publications). 1, 1, 0 for unchanged push, pull and status with 10 and 1,000 entries, 0 for status with 10,000, 1 for new pulls with 10 and 1,000, 12 and 102 for new pushes. The build with a duplicate save gave exactly one more in each case |
+
+**Not run:** Go's push and pull with 10,000 entries, which take 105 to 114 s per command; the publication count of unchanged push and pull with 10,000 entries; the final form of the check, the benchmark cases and the memory tests; address and thread checks of the prototype; Linux.
 
 ## Tests
 
@@ -1507,6 +1697,49 @@ In `tests/parity/sync-run/extra_test.odin` unless noted:
 - `retry_after_s` of 61, -1, and the `i64` minimum and maximum.
 - Oracle scenarios in `tests/scenarios/sync-run/`: each command with text and JSON output, state written by one program and read by the other. Expected differences are the rows of [Decisions](#decisions-and-deviations), written into the scenarios as [`differs`](design-odin-cli-delivery.md#documented-deviations) with their number. A `machine_id` step after `init` makes IDs, order and digests equal in all runs.
 
+### Tests of the third iteration
+
+All existing cases stay, T05 to T09, T47, T53, T55, T57, T58, T72 and T73 among them. Two tests in `tests/parity/sync-plan/sync_state_v2_test.odin` read inside an entry: `TestMergeSelectedBWSSyncStatePreservesRawUnselectedDataAndOwnership` and `TestSyncStateEntryV2UnknownFieldRoundTrip`. They parse the raw text of the entry with `gostd.json_parse` first. Their expected values do not change.
+
+| File | Cases |
+|---|---|
+| `tests/parity/foundation/json_outline_test.odin` | For levels 1, 2, 3 and `max(int)`: the kept nodes have kind, raw text and names of `json_parse`, deeper ones have no children. For every malformed text of the existing parser tests, at the top and four levels down: the same kind, text and offset. Escapes, invalid UTF-8, repeated names, the depth limit, `prefix`. Failure of each allocation leaves nothing. **Below the levels:** an array and an object with 10,000 children on level 3, with escaped names and strings, `levels = 2`: the document asks its allocator for less than 4 KiB in total |
+| `tests/parity/sync-plan/state_memory_test.odin` | See below |
+| `tests/parity/sync-run/batch_send_test.odin` | A push with values of 0 bytes, 1 byte and 1 MiB hands out exactly the vault's values. An edit between preview and `commit` still gives `Changed` |
+| `tests/parity/sync-run/sync_executor_resume_test.odin` | The existing case for `local value changed after planning` stays. It edits the vault before `execute`, so it ends in `preflight.odin`. New: an edit after the preflight, in `hook.before` of `.Send`, which only the check in `executor.odin` can see, and a `same` run with `local value changed since the checkpoint was created` |
+
+`state_memory_test.odin` uses a tracking allocator as `scratch` and a growing arena as `a`:
+
+- States of format 1 and 2, with and without a context, checkpoint with confirmed actions, metadata upgrade, unknown members at each level. Every string once plain, once with `\u0061`, `\/` and a surrogate pair, once with invalid UTF-8.
+- After each call `scratch` has no live block, and each freed document block is all zero.
+- **Lifetime.** `scratch` overwrites a block with `#` when it is freed. After `read_state`, `observe` and `write_state` every string of the result is compared with the expected one. Then a round trip: `write_state` with an empty edit gives the bytes of before.
+- **Errors.** Each malformed entry, owner, action, note and context has the text and code of before, also if a later entry has a syntax error (syntax first) or a later action has a wrong type (type first). The text is compared after `scratch` is gone.
+- **Order in a checkpoint.** A wrong type and an unknown member in the last `confirmed` row, each together with a bad format, operation, digest or phase, a duplicate action, an invalid action ID and an unknown capability: the text is always that of `confirmed`. With a wrong type in an action too, that one comes first. A confirmed prefix of two in three actions, and a `complete` checkpoint with all of them, come back with ID, record and revision.
+- **Two updates of one entry** in one `write_state`: an entry with an unknown member and a logical path gets two `.Record` changes without `local_path`. Unknown member, its spelling and `local_path` stay, and the second revision wins. The same after the conversion from format 1, with a change of a converted entry.
+- **Lack of memory.** Failure of each allocation in `scratch`, and separately in `a`, gives `Out_Of_Memory` and leaves no live scratch block.
+- **Size.** `open_state` and `read_state` of 1,000 entries use at most 2,500 bytes of the arena per entry; the old code used about 10,000. The highest use of `scratch` with 1,000 entries is at most 1 MiB, for the keys, the field map and one document. If the documents of all entries stayed, it would be over 5 MiB. A checkpoint with 1,000 actions and 1,000 confirmed rows also stays below 1 MiB of `scratch`.
+- **Nothing temporary in `a`.** On success no block of `a` is freed, seen by an allocator that counts: `observe_with` and `survey_with` with 1,000 records of shared and logical scope, `read_state` of format 1 with 1,000 path entries, `write_state_with` and `forget_with` with 1,000 shared entries. A map, a key list or a cleaned path in `a` would be freed there.
+- **Conversion uses the given scratch.** The sizes that `read_state_with_scope_hash` alone asks `scratch` for on a format 1 state also appear, in the same order and without a gap, when `write_state_with` converts this state.
+- Two entries of one project share the attribute array, two of different organizations do not.
+
+`tests/parity/sync-plan/test_memory_mutants.py`, built like `tests/parity/archive/test_read_mutants.py`, requires the named test to fail for each change:
+
+| Mutant | Failing test |
+|---|---|
+| `keep` returns without cloning | Lifetime |
+| `open_state` with `levels = max(int)` | Size |
+| `read_baselines` opens its documents in `a` | Size |
+| `read_checkpoint` without the first pass over `actions` | Errors, wrong type in a later action |
+| `read_checkpoint` without the first pass over `confirmed` | Order in a checkpoint |
+| `set_raw` stores `.Null` | Two updates of one entry |
+| `write_state_with` converts format 1 with `read_state` | Conversion uses the given scratch |
+| `observe_with` keeps `ids` in `a` | Nothing temporary in `a` |
+| `parse_document` appends below the levels and cuts back on close | Below the levels |
+| `share_boundary` ignores the organization | Different organizations |
+| `open_node` reports lack of memory as success | Lack of memory |
+
+`sync-plan` and `sync-run` run normally and with `address` and `thread`, `foundation` normally and with `address`, as registered.
+
 ## Quint model
 
 `specs/sync_run.qnt` ([draft](#quint-draft)) follows three entries through up to three runs with crashes and up to two edits on either side. Every run is a push. A conflict of entry 2 is resolved with `remote`, so its record goes into the vault, or the vault entry is deleted if the record is gone. A conflict of entry 0 or 1 blocks the start. The first start pushes two creates from a vault that was never synchronized, or an update and a delete from a synchronized one.
@@ -1655,7 +1888,9 @@ The next trace step after an action that the adapter cannot take is an error, no
 | `pull_batch` applies in a dry run | receive |
 | `pull_batch` keeps actions without a received record | receive, `Empty` ends with 0 |
 
-These adapters and mutants are a design. They were not run.
+These adapters exist now and run with the mutants of `tests/checks/sync-run.json`.
+
+The third iteration changes no model, kernel, adapter or theorem. The decoder gives the same `State`, the skipped hash compares a value with itself, and the benchmark and the count only observe. Memory, allocators and time are not part of the models; the tests above cover them. The replays `sync_plan`, `sync_run`, `sync_send` and `sync_receive` run the changed production code, so all four run again with their mutants, as do the proofs of `durable` and `one_shot` through the registered checks.
 
 ## Lean theorems
 
@@ -1727,19 +1962,146 @@ Against `kinko-go.bin`, both with `-o:speed` or Go's release build, the same fak
 | `sync push`, all entries new | 10, 100 |
 | `sync status --online --json` | 10, 1,000, 10,000 |
 
-Measure the start of the fake alone and report it, because it dominates every case with many calls. Count calls and config writes too; they must not be higher than in Go. Target: not slower than Go in any row, and less peak memory.
+Measure the start of the fake alone and report it, because it dominates every case with many calls. Target: not slower than Go in any row, and less peak memory.
 
 The fixture startup row measures the same release fake executable with `--version`. The 10,000-entry rows allow up to 1,800 seconds per command because the reference invokes the fake sequentially for setup and unchanged runs.
 
-A push of n new entries saves the whole config n + 2 times, so its own work grows with the square of n. Go has the same growth. Each save costs an fsync of about 3 ms on macOS, which is far less than one `bws` call. Do not batch saves, because promise 3 depends on them.
+A push of n new entries saves the whole config n + 2 times, so its own work grows with the square of n. Go has the same growth. Each save costs a flush, which is far less than one `bws` call. Do not batch saves, because promise 3 depends on them.
 
-One-shot transfers have no Go value to compare with. The program `tests/bench/sync-run` (`bench_sync_run`) measures them inside one process with the fake one-shot provider, so without network and password derivation. Its cases in `tests/bench/sync-run.json` use [`labels` and `no_reference`](design-odin-verification.md#cases-without-a-go-value). Record the first values:
+### Limits of the store cases
 
-| Case | Entries of 1 KiB | Report |
+In the [case format](design-odin-folder-archive.md#case-format) of folder-archive all 13 store cases get `peak_limit` 1.0. The three with 10,000 entries also get `limit` 1.0. The others keep their report without a limit. `lines` keeps counting calls and mutations.
+
+```bash
+mise run bench -- --cases tests/bench/sync-run.json --only sync-status-online-10000 --samples "$TMPDIR/status.json" --require-limits
+mise run bench -- --cases tests/bench/sync-run.json --only sync-pull-unchanged-10000 --runs 10 --samples "$TMPDIR/pull.json" --require-limits
+mise run bench -- --cases tests/bench/sync-run.json --only sync-push-unchanged-10000 --runs 10 --samples "$TMPDIR/push.json" --require-limits
+```
+
+One after the other. Push and pull take about 20 minutes each, nearly all of it in Go; ten rounds are the least that gives a verdict. Status takes one to two minutes. Run the remaining cases once with their 20 rounds. An `inconclusive` time is repeated once by name with `--runs 60`, or 20 for push and pull. If it stays so, X23 stays open.
+
+### Config publications
+
+A publication is a successful rename onto `config.v1.bin`. This check is separate and has no times. The release program contains nothing of it.
+
+**Counting program.** `tests/fixture/counted_kinko/main.odin` wires the program like `src/main.odin`, with one difference: `sys.data` and `sys.fault` are an observer.
+
+```odin
+Seen :: struct { pending, refuse: bool, config: int } // refuse: only for the control below
+
+observe :: proc(data: rawptr, step: storage.Step, path: string) -> storage.Os_Code {
+	s := cast(^Seen)data
+	if s.pending && step == .Open_Dir do s.config += 1
+	s.pending = step == .Rename && strings.has_suffix(path, "/" + storage.CONFIG_FILE)
+	return 5 if s.pending && s.refuse else 0 // EIO
+}
+```
+
+`Rename` alone would count attempts, because the hook runs before the call. `replace_step` opens the directory only after the rename has succeeded; after a failure the next step is another one. At the end the program prints `config publications N` as the last line on stderr, also after an error, and exits with the code of the command.
+
+**Check.** `tests/parity/sync-run/check_publications.py --group small|large` takes the cases from `tests/bench/sync-run.json`, does their setup, restores `reset`, runs the command with the counting program and compares. The setup is not counted, because each process has its own counter. A vault write renames another file. `large` has the three cases with 10,000 entries, `small` the other ten. The three unchanged cases of one size have equal files and setup and share one root. The script fails if a store case has no row here, or a row no case:
+
+| Cases | Odin, exact | Go, from the source |
+|---|---:|---:|
+| `sync-push-unchanged-{10,1000,10000}` | 1 | 1 |
+| `sync-pull-unchanged-{10,1000,10000}` | 1 | 1 |
+| `sync-pull-new-{10,1000}` | 1 | 1 |
+| `sync-status-online-{10,1000,10000}` | 0 | 0 |
+| `sync-push-new-10` | 12 | 13 |
+| `sync-push-new-100` | 102 | 103 |
+
+Both columns are in the script and in its output. The Go column is labelled `source-derived`: `executeSyncPlanV2` (`sync_executor_v2.go`, lines 84 to 134) saves before the first remote change, after each one and at the end, and `persistFullSyncState` (`sync_direction_v2_run.go`, line 185) once more. Nobody has measured it. The count must equal the first column and must not exceed the second.
+
+**Negative control.** The script makes a `private_tree`, changes two places with `change`, builds the counting program there and requires that **every** case then fails with exactly one publication more:
+
+| File | Change |
+|---|---|
+| `src/sync/run/executor.odin`, `case .Finish` | `if err.kind == .None do err = write_run_state(w, x.changes[:x.at], .Complete, x.confirmed[:x.at])` after the same call |
+| `src/sync/run/handlers.odin`, `sync_status` | `if err = save_entry(h, &s, s.state_key, s.stored.text, a); err.kind != .None do return err` after the check of `status_err` |
+
+**Building the mutant.** The two groups may run at the same time, and the runner gives both the same `ODIN_BUILD_ROOT`. `oracle.Root.run` accepts only programs below `oracle.output_root()`, and the private tree is not there. So each process makes its own directory below the output root and passes it to the build alone:
+
+```python
+signal.signal(signal.SIGTERM, terminated)  # SystemExit, so that both directories are removed
+top = oracle.output_root()
+top.mkdir(parents=True, exist_ok=True)
+with private_tree(ROOT) as private, \
+        tempfile.TemporaryDirectory(dir=top, prefix="counted-kinko-mutant-") as out:
+    for mutant in MUTANTS:
+        change(private, [private / mutant["file"]], mutant)
+    program = build_program({"package": "tests/fixture/counted_kinko"}, private,
+                            env=dict(os.environ, ODIN_BUILD_ROOT=out))
+    run_cases(program)
+```
+
+`os.environ` keeps its `ODIN_BUILD_ROOT`; otherwise `output_root()` would move and `fake_bws` would be refused. `private_tree` copies `src` and `tests/fixture`, so the relative imports of the counting program reach the changed `src`. The unchanged program comes from `oracle.build("counted_kinko")`. The roots of the cases are temporary directories too.
+
+This was tried with `src/main.odin` in the place of the fixture and one change in `executor.odin`: two processes at once built in about 3 s each into different directories, `_program` accepted both and both ran. After SIGTERM during a third one nothing was left.
+
+The script starts no Go program, prints no omission line and does the same in vector mode.
+
+New pushes then have 13 and 103, equal to Go. They must fail all the same, so a check of the ceiling alone is not enough.
+
+A second control sets `KINKO_TEST_FAIL_RENAME=1` for the command of `sync-push-unchanged-10`. The counting program then sets `refuse`. Required: exit code not 0 and count 0, although the rename was attempted. The number and place of saves before a change, after each action and at the end are checked by the existing crash and fault tests, which stay.
+
+### One-shot commit
+
+One-shot transfers have no Go value to compare with. The program `tests/bench/sync-run` (`bench_sync_run`) measures them inside one process with the fake one-shot provider, so without network and password derivation. Values have 1 KiB:
+
+| Case | Entries | Report |
 |---|---|---|
 | Push: login done until `send` is called | 10, 1,000, 10,000 | median, peak memory |
-| Push: start of `commit` until it returns | 10, 1,000, 10,000 | median. This time blocks other commands. Target: at most 1.2 times one load plus one plan |
+| Push: start of `commit` until it returns | 10, 1,000, 10,000 | the phases and [bounds](#time-under-the-lock-x25) below |
 | Pull: end of `receive` until exit, all new | 10, 1,000, 10,000 | median, peak memory, vault writes (1) |
+
+`push-commit` finds the phases without a change in `src`:
+
+| Phase ends | Seen by |
+|---|---|
+| Lock taken | First `Open` of `meta.v1.json` in `sys.fault` |
+| Access compared | First `Open` of `vault.v1.bin` |
+| Loaded, approved | Entry and return of the `approve` callback |
+| Plan and digest done | Last call of `put_identity`, through a copy of the `Format` table that notes the time and calls the original |
+| Items built | Return of `commit` |
+
+Labels, each for N = 10, 1,000 and 10,000, in nanoseconds and at least 1:
+
+| Label | Value |
+|---|---|
+| `push-commit-N`, `load-plan-N` | As before. `load-plan-N` stays the separate load plus plan after the commit |
+| `commit-lock-N`, `commit-access-N`, `commit-load-N`, `commit-approve-N`, `commit-plan-N`, `commit-items-N` | The phases |
+| `commit-fixed-N` | Lock and access |
+| `commit-work-N` | Load and plan inside the commit |
+| `lock-held-N` | From `Create` of the lock file until `done` has returned |
+| `durable-file-N` | A plain file with the bytes of the lock file: create exclusively in the same directory, write, `F_FULLFSYNC` (Linux `fsync`), before close and removal |
+| `commit-cpu-N`, `load-plan-cpu-N` | `posix.clock_gettime(.THREAD_CPUTIME_ID)` around the first two |
+
+The program also counts, and exits 1 on a difference: `commit` and the separate load plus plan each open metadata, vault and config exactly once and call `put_identity` equally often. So work that is done twice inside load or plan cannot hide in `commit-work-N`.
+
+```json
+{"name": "sync-one-shot-push-commit", "program": "bench_sync_run",
+ "compare": [
+  {"name": "work-10", "of": "push-commit-10", "minus": "commit-fixed-10", "to": "commit-work-10", "limit": 1.2},
+  {"name": "delay-10", "of": "push-commit-10", "to": "commit-work-10", "limit": 1.2,
+   "allowance_ns": 2000000, "allowance_reason": "One durable lock and the access check; about two hardware flushes"},
+  {"name": "lock-10", "of": "commit-lock-10", "to": "durable-file-10", "limit": 1.5},
+  {"name": "first-10", "of": "push-commit-10", "to": "load-plan-10",
+   "no_limit": "First target. One hardware flush is longer than this load and plan"},
+  {"name": "first-10000", "of": "push-commit-10000", "to": "load-plan-10000", "limit": 1.2, "advisory": true},
+  {"name": "first-cpu-10000", "of": "commit-cpu-10000", "to": "load-plan-cpu-10000", "limit": 1.2}]}
+```
+
+Shortened: `labels`, `no_reference` and the other fields of a program case stay. 1,000 entries have `work`, `delay` and `first` like 10. 10,000 have `work` and the two shown. `lock` has a limit only at 10; at 1,000 and 10,000 it is `no_limit`, because writeback of other data makes single flushes long.
+
+**The gate for large inputs.** The first target stays for 10,000 entries with its old definition. In wall time it fails if it is `above`. On a host that swaps, wall time alone is often `inconclusive` for any number of blocks, so the same comparison in CPU time must be `within`. CPU time does not see waiting, but after the lock `commit` waits only for reads of cached files, and `work-10000` measures those in wall time.
+
+Run 20 processes, about 30 s:
+
+```bash
+mise run bench -- --cases tests/bench/sync-run.json --only sync-one-shot-push-commit --samples "$TMPDIR/commit.json" --require-limits
+```
+
+An `inconclusive` one is repeated once with `--runs 60`. X25 closes when the command exits 0. Record load, medians, intervals, `lock-held-N` and the first ratios for all three sizes in the matrix, next to 10.743 and 1.492 of I171.
 
 ## Shared interfaces
 
@@ -1751,6 +2113,9 @@ One-shot transfers have no Go value to compare with. The program `tests/bench/sy
 | bws | `doctor_host` with `Doctor_Host`; `random` and `random_data` are those of `env.sys`. `run_legacy_engine` is not needed |
 | sync-iroh | `Exchange`, `Offer`, `Approve`, `Private`, `Vault_Check` with [their rules](#neutral-interface), the [errors of `commit`](#push), refusal of [options](#options), all [output](#output) except the provider's own notes on stderr. sync-iroh calls neither `build_plan` nor `execute`. The engine's `Offer` is private to `src/sync/run`; there is no constructor for it. [`replay/iroh_send`](design-odin-sync-iroh.md#replay) gets the real one by a call of `sync_direction` with its own provider table, and finds its trace through `Host.runner.data`, which `settings_of` copies into `Settings.runner` |
 | cli-delivery | `Given`, `Descriptor.exchange` |
+| sync-plan | [Lifetimes](#two-kinds-of-memory) of `Stored` and `State`; the `_with` forms for tests. This section replaces what the sync-plan design says about the memory of `open_state` and `read_state` |
+| foundation, all areas | `gostd.json_outline` |
+| verification | Consent to replace `tests/parity/sync-run/check_witnesses.py` by `holds` entries, as its document proposes. The three properties and their guards must stay, each still checked exhaustively |
 | all sync tests | In-memory provider with scripted answers in `tests/fixture/sync_engine`, crash hook, `tests/vectors/sync-run/` |
 
 ### Needed
@@ -1759,6 +2124,10 @@ One-shot transfers have no Go value to compare with. The program `tests/bench/sy
 |---|---|
 | sync-plan | `Format` as in the [contract](design-odin-migration.md#sync-planning-and-execution): `State.notice`, `in_boundary`, `survey`, `check_prune_pin`, `infer_context` with a context, `Edit.disown`, `observe` for one record, `intended_*` for every `Write_Remote`. All of these are now in that design |
 | sync-plan | `tests/fixture/sync_plan/peer_format.odin` with `peer_record(id: model.Identity, value: string, a: mem.Allocator) -> model.Record`. `observe` finds the identity in such a record. Where it is stored is private to the format and its providers. The fake provider with `Write` uses it in `create` and `update` |
+| sync-iroh | **`verify_password` passes a growing `virtual.Arena` of its own to `verify_password_in` and destroys it before it returns.** Settled, its [document](design-odin-sync-iroh.md#password-check) now says so. Reason and numbers under [What else the peak needs](#what-else-the-peak-needs). A failed `arena_init_growing` is `Unreadable` with `fault.out_of_memory()`. Its tests of `verify_password_in` stay as they are. The `peak_limit` of `sync-status-online-10000` guards the return to the system: with the heap Odin's peak is about that of Go |
+| sync-iroh | The sized read and the borrowed envelope, before X23 and X25 are measured. The two loads and the order in `prepare_send`, `push_batch`, `commit_batch` and `done_batch` stay as its document asks |
+| folder-archive | In the case format: `minus` is subtracted from `of` only, not from `to`. `no_limit` is allowed together with `to`. `allowance_ns`, `advisory`, `peak_limit`, `limit`, `--only`, `--runs`, `--samples`, `--require-limits` as designed there. Without them the bounds here cannot be enforced |
+| verification | The registrations under [Work packages](#work-packages-of-the-third-iteration). The two groups of `check_publications.py` are light scripts that need `counted_kinko` and `fake_bws` and may run side by side, each with its [own directory](#config-publications) for the mutant. `build_program`, `change` and `private_tree` stay importable from `package_checks` |
 | sync-iroh | A row with `exchange`, `Format` without state, stable `boundary.identity`, an `approve` that returns the error of `Private.read` and of its decoder, fault classes and the use of `done` as in [the rules](#neutral-interface), and the [differences](#differences-from-the-proposal-of-sync-iroh). `vault.open_value(dek, key, sealed, out)` in `src/vault/sealed.odin`, which `Private.read` calls only for a value that is not empty |
 | cli-delivery | `Direction_Options.given`, filled with `flag_changed`. `PROVIDERS` with both rows. T48 and the dispatch tests expect the text of deviation 20 |
 | verification | Import row for `src/sync/run/one_shot` and `one_shot` for `src/sync/run`; both one-shot models, proofs and adapters in `tests/checks/sync-run.json`; the vendor term `iroh` for `src/sync` in `tests/repository_policy.py` |
@@ -1767,6 +2136,20 @@ One-shot transfers have no Go value to compare with. The program `tests/bench/sy
 | vault | Lock, load and save with `Replace_Outcome`, `put_secret`, `remove_secret`, `find_scope`, `remove_scope`, `remove_profile`, `System` with faults. From foundation: `fault.is_path_error`, `gostd`. `save_config` only reads its `Config`, so a value that borrows its strings is allowed |
 | session-admin | `verify_password`, `input.Line_Reader`, `secret.Secret`, the in-memory store |
 | cli-delivery | Option structs filled as in its forwarding table; `app.write`; `gostd.format_duration` |
+
+### Work packages of the third iteration
+
+| Package | Writes | After |
+|---|---|---|
+| `state-memory` (A8) | `src/gostd/json_parse.odin`, `src/bws/format/{scratch,state_v1,state_v2,checkpoint,note,name,format}.odin`, `tests/parity/foundation/json_outline_test.odin`, `tests/parity/sync-plan/{state_memory_test.odin,sync_state_v2_test.odin,sync_state_test.odin,sync_scope_test.odin,sync_plan_test.odin,test_memory_mutants.py}`, `tests/checks/sync-plan.json` | contract |
+| `sync-evidence-3` (A10, X25) | `src/sync/run/{remote,batch_send}.odin`, `tests/fixture/counted_kinko/main.odin`, `tests/parity/sync-run/{check_publications.py,batch_send_test.odin,sync_executor_resume_test.odin}`, `tests/bench/sync-run/main.odin`, `tests/bench/sync-run.json`, `tests/checks/sync-run.json` | `archive-timing`, which writes `scripts/bench.py`, and `state-memory` |
+| `final-evidence` | The measurements of X23 and X25 on the final tree, see the [contract](design-odin-migration.md#work-packages-of-iteration-3) | both, and `vault-memory` of sync-iroh |
+
+- The test for the [order of the reads](design-odin-sync-iroh.md#order-of-the-reads) belongs to `peer-memory` of sync-iroh, in `tests/parity/iroh-transfer/read_order_test.odin`. No package here writes it.
+- `tests/checks/sync-run.json` gets the program `counted_kinko` with package `tests/fixture/counted_kinko`, the same package under `check` and in the arguments of `.agents/odin-safety/check.py`, and the script once for each group. `tests/checks/sync-plan.json` gets `test_memory_mutants.py`.
+- `sync_scope_test.odin` and `sync_plan_test.odin` only pass the new `scratch` argument of `check_scopes_with_hash`. Their cases stay as they are.
+- No import between packages under `src` changes. `tests/import_rules.json` has no rows for fixtures and stays as it is.
+- Changing an existing signature or a file outside this list goes through the contract step.
 
 ## Usage Examples
 

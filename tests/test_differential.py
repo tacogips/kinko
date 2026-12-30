@@ -600,8 +600,10 @@ class FakeTests(unittest.TestCase):
         self.assertEqual(measured["Odin"].timing, {"load-10": [15], "load-1000": [31]})
         lines = []
         bench.report(case, measured, sizes, lines.append)
-        self.assertTrue(any("1.500x Go (slower)" in line for line in lines))
-        self.assertTrue(any("recorded 38 ns" in line for line in lines))
+        self.assertTrue(any("1.500x Go" in line for line in lines))
+        self.assertFalse(any("(slower)" in line for line in lines))
+        self.assertTrue(any("recorded 38 ns, historical Go value, not measured in this run"
+                            in line for line in lines))
         self.assertEqual(bench.benchmark(case, self.programs, reference_only=True), ({}, {}))
         for data in (b"load-10 12\n", b"load-10\t12\n", b"load-10\t0\n",
                      b"load-10\t12\nload-10\t34\n"):

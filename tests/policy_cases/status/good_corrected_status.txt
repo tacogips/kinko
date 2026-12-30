@@ -1,0 +1,4 @@
+{"open": ["A3", "A4", "A8", "A9", "A10", "A11", "D06"], "done": ["A1", "A2", "A5", "A6", "A7"]}
+Iteration 2 removes the code for Windows and closes A1, A2, A5, A6 and A7 of the first audit. Iteration 3 works on A3, the timing part of A4 and A8 to A11.
+
+The third iteration works on rows X23 and X25.

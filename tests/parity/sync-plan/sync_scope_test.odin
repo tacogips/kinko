@@ -1,5 +1,6 @@
 package parity_sync_plan
 
+import "base:runtime"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
@@ -50,7 +51,7 @@ TestDetectScopeHashCollisions :: proc(t: ^testing.T) {
 	left, right := "/x", "/y"
 	scopes := [?]model.Scope{{profile = "p", path = left}, {profile = "p", path = right}}
 	testing.expect_value(t, format.check_scopes(scopes[:], a).text, "")
-	err := format.check_scopes_with_hash(scopes[:], a, fake_scope_hash)
+	err := format.check_scopes_with_hash(scopes[:], a, fake_scope_hash, runtime.heap_allocator())
 	testing.expect_value(t, err.code, 11)
 	testing.expect(t, strings.has_prefix(err.text, "Scope hash collision 00000000 between"))
 	testing.expect_value(t, err.text, `Scope hash collision 00000000 between profile="p" path="/x" and profile="p" path="/y".`)

@@ -1,0 +1,3 @@
+{"evidence": ["I1", "I166"]}
+Completed remediation now covers P0 module/fish/backup CLI
+contracts, P1 folder-vault backup, and P2 crypto hardening.

@@ -286,6 +286,7 @@ is_initialized  :: proc(data_dir: string) -> bool // all three data files
 any_artifact    :: proc(data_dir: string) -> bool // any data file or the marker
 file_exists     :: proc(path: string) -> bool     // follows links, false for directories
 read_file       :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> ([]byte, Error)
+read_envelope   :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> ([]byte, Error) // same bytes and errors, one buffer of the file size
 write_private   :: proc(sys: ^System, path: string, data: []byte, allocator: mem.Allocator) -> Error
 validate_purge_layout :: proc(sys: ^System, data_dir: string, allocator: mem.Allocator) -> Error
 purge_data_files      :: proc(sys: ^System, data_dir: string, allocator: mem.Allocator) -> Error
@@ -492,6 +493,8 @@ verify_signature    :: proc(public_key: ^[32]byte, message, signature: []byte) -
 It returns the normalized copy. `floor_kdf` calls `validate_kdf` and then raises time, memory and threads to the minimum, so its result never has an empty algorithm or a zero key length. A spelling such as `ARGON2ID` is kept, as Go. `Meta` itself is not changed. `unwrap_dek` and `floor_kdf` both start with `validate_kdf`; no caller runs the kernel on stored values directly.
 
 The `algorithm` of the result is the literal `argon2id` or borrows from the argument. Never free it. Store it in a `Meta` with `set_meta_text`.
+
+`load_vault` and `load_config` read their file with `read_envelope`. While a blob is open, its plain ASCII text is borrowed from `blob` and not copied. Nothing that borrows leaves the procedure. See [Vault snapshot memory](design-odin-sync-iroh.md#vault-snapshot-memory-x24).
 
 `open_blob` checks in this order, so that the first error is Go's: empty key, JSON, nonce base64, ciphertext base64, context base64, context mismatch, key length, nonce length, authentication. If the blob has no context, the caller's context is ignored and authentication uses none (legacy blobs). If the blob has a context and the caller passes none, authentication uses the stored one.
 

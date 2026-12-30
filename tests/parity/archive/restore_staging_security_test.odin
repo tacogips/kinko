@@ -87,13 +87,28 @@ TestRestoreStagingFailurePreservesPreexistingStagingPath :: proc(t: ^testing.T) 
 
 Fault_Sweep :: struct {
 	n, at, marker_rename, first_remove, first_final_remove: int,
+	last_data_rename, data_sync, marker_sync: int,
 	crash, marker_first: bool,
 }
 
 sweep_hook :: proc(data: rawptr, step: storage.Step, path: string) -> storage.Os_Code {
 	s := (^Fault_Sweep)(data)
 	s.n += 1
-	if step == .Rename && strings.has_suffix(path, storage.VAULT_MARKER) do s.marker_rename = s.n
+	if step == .Rename {
+		if strings.has_suffix(path, storage.VAULT_MARKER) {
+			s.marker_rename = s.n
+		} else {
+			s.last_data_rename = s.n
+			s.data_sync = 0
+		}
+	}
+	if step == .Sync_Dir {
+		if s.marker_rename > 0 && s.marker_sync == 0 {
+			s.marker_sync = s.n
+		} else if s.marker_rename == 0 && s.last_data_rename > 0 && s.data_sync == 0 {
+			s.data_sync = s.n
+		}
+	}
 	if step == .Remove && s.first_remove == 0 do s.first_remove = s.n
 	if step == .Remove && !strings.has_suffix(path, ".restore-tmp") && s.first_final_remove == 0 {
 		s.first_final_remove = s.n
@@ -107,9 +122,17 @@ sweep_hook :: proc(data: rawptr, step: storage.Step, path: string) -> storage.Os
 restore_commit_fault_sweep :: proc(t: ^testing.T) {
 	baseline := sweep_commit(t, 0, false)
 	testing.expect(t, baseline.n > 20)
+	testing.expect(t, 0 < baseline.last_data_rename &&
+		baseline.last_data_rename < baseline.data_sync && baseline.data_sync < baseline.marker_rename,
+		"the data files must be synced before the marker is renamed")
+	testing.expect(t, baseline.marker_rename < baseline.marker_sync, "the marker must be synced")
 	for i in 1..=baseline.n {
 		one := sweep_commit(t, i, false)
-		_ = sweep_commit(t, i, true)
+		crashed := sweep_commit(t, i, true)
+		if i < baseline.marker_rename {
+			testing.expect(t, one.marker_rename == 0 && crashed.marker_rename == 0,
+				"a failure before the marker must stop the commit")
+		}
 		// A failed directory operation after marker rename must undo the
 		// marker first, even when all rollback operations succeed.
 		if i > baseline.marker_rename {

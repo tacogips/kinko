@@ -278,6 +278,30 @@ read_file :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> ([]by
 	return data, {}
 }
 
+// The caller owns the returned envelope bytes. Links are resolved by open.
+read_envelope :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> ([]byte, Error) {
+	file, err := open_file(sys, path, .Read, allocator)
+	if err.kind != .None do return nil, err
+	info, stat_err := file_stat(sys, &file, allocator)
+	sized := stat_err.kind == .None && info.kind == .Regular && info.size >= 0 && info.size <= i64(max(int))
+	fault.destroy(&stat_err)
+
+	data: []byte
+	if sized {
+		end: Read_End
+		data, end, err = file_read_sized(sys, &file, int(info.size), allocator)
+		if err.kind == .None && end != .Exact do data, err = file_read(sys, &file, allocator)
+	} else {
+		data, err = read_contents(sys, &file, allocator)
+	}
+	err = merge_close(sys, &file, err, allocator)
+	if err.kind != .None {
+		delete(data, allocator)
+		return nil, err
+	}
+	return data, {}
+}
+
 write_private :: proc(sys: ^System, path: string, data: []byte, allocator: mem.Allocator) -> Error {
 	file, err := open_file(sys, path, .Write, allocator)
 	if err.kind != .None do return err

@@ -11,10 +11,4 @@ Read `.riela/workflows/kinko-odin-migration/CONSTRAINTS.md`, `AGENTS.md`, the de
 
 If the input holds integration review findings, fix every high and mid finding, or set the package that owns a large one back to `pending` with the finding in its `brief`. Do not commit. Report real exit codes, and what was not run.
 
-## Operator note: continue after the time limit (2026-12-30)
-
-The previous integration attempt of this wave ran into the six-hour step limit while it waited for the sync benchmark. Its evidence is in `.raven/tmp/integrate-final.JS22LBsX` (one log per command, with start time, load and exit code); the benchmark went on and wrote `bench-sync-run.log` there. The input may lack the joined branch results; use the manifest, the plan and these logs instead.
-
-- Read the logs first. Repeat a check only if its log is missing, incomplete or failed without a later pass, or if a file it covers changed after it (compare modification times). Do not start the full test, the optimized gate, the archives or the sync benchmark again without such a reason, and name the reason.
-- Judge the benchmark by the ratios of its interleaved Go and Odin samples. The host was heavily loaded and swapping, so absolute times are not comparable with earlier runs; say so in the plan's record. If the log is incomplete, record that as not run.
-- Then finish steps 3 to 5, including the last pending package if it meets the conditions, and return the result.
+A step has a limit of six hours. Start the long checks early, run the sync benchmark (about two hours) last and only if its inputs changed, and write every log below `.raven/tmp`, so that a later attempt can reuse it.

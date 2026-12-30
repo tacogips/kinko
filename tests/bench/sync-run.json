@@ -85,7 +85,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-push-unchanged-1000",
@@ -173,7 +174,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-push-unchanged-10000",
@@ -262,7 +264,9 @@
     ],
     "warmup": 1,
     "runs": 20,
-    "timeout": 1800
+    "timeout": 1800,
+    "peak_limit": 1.0,
+    "limit": 1.0
   },
   {
     "name": "sync-pull-unchanged-10",
@@ -350,7 +354,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-pull-unchanged-1000",
@@ -438,7 +443,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-pull-unchanged-10000",
@@ -527,7 +533,9 @@
     ],
     "warmup": 1,
     "runs": 20,
-    "timeout": 1800
+    "timeout": 1800,
+    "peak_limit": 1.0,
+    "limit": 1.0
   },
   {
     "name": "sync-status-online-10",
@@ -614,7 +622,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-status-online-1000",
@@ -701,7 +710,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-status-online-10000",
@@ -789,7 +799,9 @@
     ],
     "warmup": 1,
     "runs": 20,
-    "timeout": 1800
+    "timeout": 1800,
+    "peak_limit": 1.0,
+    "limit": 1.0
   },
   {
     "name": "sync-pull-new-10",
@@ -865,7 +877,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-pull-new-1000",
@@ -941,7 +954,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-push-new-10",
@@ -1035,7 +1049,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "sync-push-new-100",
@@ -1129,7 +1144,8 @@
       "bin/mutations.log"
     ],
     "warmup": 1,
-    "runs": 20
+    "runs": 20,
+    "peak_limit": 1.0
   },
   {
     "name": "fake-bws-startup",
@@ -1167,10 +1183,128 @@
       "push-commit-10000",
       "load-plan-10",
       "load-plan-1000",
-      "load-plan-10000"
+      "load-plan-10000",
+      "commit-lock-10",
+      "commit-lock-1000",
+      "commit-lock-10000",
+      "commit-access-10",
+      "commit-access-1000",
+      "commit-access-10000",
+      "commit-load-10",
+      "commit-load-1000",
+      "commit-load-10000",
+      "commit-approve-10",
+      "commit-approve-1000",
+      "commit-approve-10000",
+      "commit-plan-10",
+      "commit-plan-1000",
+      "commit-plan-10000",
+      "commit-items-10",
+      "commit-items-1000",
+      "commit-items-10000",
+      "commit-fixed-10",
+      "commit-fixed-1000",
+      "commit-fixed-10000",
+      "commit-work-10",
+      "commit-work-1000",
+      "commit-work-10000",
+      "lock-held-10",
+      "lock-held-1000",
+      "lock-held-10000",
+      "durable-file-10",
+      "durable-file-1000",
+      "durable-file-10000",
+      "commit-cpu-10",
+      "commit-cpu-1000",
+      "commit-cpu-10000",
+      "load-plan-cpu-10",
+      "load-plan-cpu-1000",
+      "load-plan-cpu-10000"
     ],
     "no_reference": "One-shot transfer has no Go equivalent.",
-    "timeout": 1800
+    "timeout": 1800,
+    "compare": [
+      {
+        "name": "work-10",
+        "of": "push-commit-10",
+        "minus": "commit-fixed-10",
+        "to": "commit-work-10",
+        "limit": 1.2
+      },
+      {
+        "name": "delay-10",
+        "of": "push-commit-10",
+        "to": "commit-work-10",
+        "limit": 1.2,
+        "allowance_ns": 2000000,
+        "allowance_reason": "One durable lock and the access check; about two hardware flushes"
+      },
+      {
+        "name": "lock-10",
+        "of": "commit-lock-10",
+        "to": "durable-file-10",
+        "limit": 1.5
+      },
+      {
+        "name": "first-10",
+        "of": "push-commit-10",
+        "to": "load-plan-10",
+        "no_limit": "First target. One hardware flush is longer than this load and plan"
+      },
+      {
+        "name": "work-1000",
+        "of": "push-commit-1000",
+        "minus": "commit-fixed-1000",
+        "to": "commit-work-1000",
+        "limit": 1.2
+      },
+      {
+        "name": "delay-1000",
+        "of": "push-commit-1000",
+        "to": "commit-work-1000",
+        "limit": 1.2,
+        "allowance_ns": 2000000,
+        "allowance_reason": "One durable lock and the access check; about two hardware flushes"
+      },
+      {
+        "name": "lock-1000",
+        "of": "commit-lock-1000",
+        "to": "durable-file-1000",
+        "no_limit": "Writeback can lengthen an individual hardware flush"
+      },
+      {
+        "name": "first-1000",
+        "of": "push-commit-1000",
+        "to": "load-plan-1000",
+        "no_limit": "First target. A fixed hardware flush is covered by the 2 ms allowance"
+      },
+      {
+        "name": "work-10000",
+        "of": "push-commit-10000",
+        "minus": "commit-fixed-10000",
+        "to": "commit-work-10000",
+        "limit": 1.2
+      },
+      {
+        "name": "lock-10000",
+        "of": "commit-lock-10000",
+        "to": "durable-file-10000",
+        "no_limit": "Writeback can lengthen an individual hardware flush"
+      },
+      {
+        "name": "first-10000",
+        "of": "push-commit-10000",
+        "to": "load-plan-10000",
+        "limit": 1.2,
+        "advisory": true
+      },
+      {
+        "name": "first-cpu-10000",
+        "of": "commit-cpu-10000",
+        "to": "load-plan-cpu-10000",
+        "limit": 1.2
+      }
+    ]
   },
   {
     "name": "sync-one-shot-pull-apply",

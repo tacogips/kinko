@@ -4,7 +4,7 @@ One package layout, one owner per type and exact signatures for everything that 
 
 ## Overview
 
-The port replaces Go `main@0e4fdef`, version 0.1.11. The 2026-12-29 platform decision keeps macOS arm64 and Linux amd64 and arm64, with native verification on macOS arm64. The [2026-12-28 Windows decision](../user-qa/pending-windows-arm64.md) still applies. Iteration 1 delivered the port. Iteration 2 adds the sync provider `iroh`, removes the code for Windows and closes the audit findings A1 to A7. Eleven area designs describe behaviour, formats, tests, models and proofs:
+The port replaces Go `main@0e4fdef`, version 0.1.11. The 2026-12-29 platform decision keeps macOS arm64 and Linux amd64 and arm64, with native verification on macOS arm64. The [2026-12-28 Windows decision](../user-qa/pending-windows-arm64.md) still applies. Iteration 1 delivered the port. Iteration 2 adds the sync provider `iroh`, removes the code for Windows and closes A1, A2, A5, A6 and A7 of the first audit. Iteration 3 works on A3, the timing part of A4 and A8 to A11. The [plan](../../impl-plans/active/odin-migration.md#iteration-3-acceptance-checks) has their state. Eleven area designs describe behaviour, formats, tests, models and proofs:
 
 | Area | Design |
 |---|---|
@@ -26,13 +26,13 @@ The packages for parallel work are in [`odin-migration-packages.json`](../../imp
 
 There are two providers. `bws` is a store. `iroh` hands one batch to another device and lacks a realm, record IDs, state, `Reread`, `Write` and `Delete`. The engine knows both only through `src/provider`.
 
-The sections up to [Shared files](#shared-files) describe the finished tree. [Work packages of iteration 2](#work-packages-of-iteration-2) says who builds what is still missing.
+The sections up to [Shared files](#shared-files) describe the finished tree, with the additions of iteration 3. [Work packages of iteration 3](#work-packages-of-iteration-3) says who writes them. [Iteration 2](#work-packages-of-iteration-2) is delivered and its rules stay as the record.
 
 ## Technical Details
 
 ### Packages
 
-An Odin package is a directory. "Package" below means this; a unit of work in the manifest is called a **work package**. The last column names the one that created a directory. Who may write it in iteration 2 stands in the manifest.
+An Odin package is a directory. "Package" below means this; a unit of work in the manifest is called a **work package**. The last column names the one that created a directory. Who may write it now stands in the manifest.
 
 | Directory | Content | Work package |
 |---|---|---|
@@ -180,6 +180,8 @@ exit_status   :: proc(err: Error) -> int
 3. No secret enters that arena, `context.temp_allocator`, an error text or a `fmt` buffer. Secrets live in `vault.Dek`, `secret.Secret` or a `secret.Arena` on a backing allocator that is not the run arena.
 4. `Vault_Data` and `Config` use the allocator they were loaded with and are wiped by `vault.destroy_vault` and `vault.destroy_config`.
 5. Write the `defer` for cleanup right after each acquisition, in the order lock, DEK, data. It then runs in reverse, so the lock is released last.
+6. A release in the run arena has no effect. Memory that is large or repeated per entry and ends inside a procedure therefore goes to a parameter `scratch: mem.Allocator`, never to `context.allocator`. The callee frees every block itself, also after an error, and wipes what it had to wipe before. Nothing returned points into `scratch`: a surviving string or error is cloned into the result allocator first.
+7. The caller of a `scratch` parameter chooses where it lives. For many small blocks it is `runtime.heap_allocator()`, as in `src/bws/format`. For the one key derivation of 64 MiB it is a growing `virtual.Arena` that `session.verify_password` makes and destroys in the same call, because macOS keeps a freed heap block of this size resident. No arena that outlives the call is allowed as `scratch`.
 
 ```odin
 package secret
@@ -239,11 +241,14 @@ Json_Error_Kind :: enum u8 { None, Syntax, Type, Out_Of_Memory }
 Json_Error      :: struct { kind: Json_Error_Kind, text: string, allocator: mem.Allocator }
 json_parse   :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix := false) -> Json_Error
 json_parse_borrowed :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix := false) -> Json_Error
+json_outline :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, levels: int, prefix := false) -> Json_Error
 json_destroy :: proc(doc: ^Json_Document)
 json_error_destroy :: proc(e: ^Json_Error)
 ```
 
 `json_parse` owns decoded text. `json_parse_borrowed` may return unescaped ASCII names and values that alias the input. Both entry points own their nodes and borrow raw slices. A caller of the borrowing entry point keeps the input alive and unchanged throughout document and decoded-value use. The input owner wipes the buffer when finished, and `json_destroy` wipes the document blocks.
+
+`json_outline` (iteration 3) borrows in the same way. It checks the whole text like the other two and reports the same errors, but only containers on the outer `levels` keep their children. The root is level 1. A deeper container has `kind` and `raw` and allocates nothing for its content. The [rules](design-odin-sync-run.md#outline-of-a-json-text) are in sync-run.
 
 `Json_Out` has three modes: with `sink` it passes every piece on, for example to SHA-256; with `buffer` it writes there; with neither it only counts `used`. A buffer that is too short is an assertion failure, because the caller counted first.
 
@@ -404,6 +409,7 @@ Types and procedures are those of the [vault design](design-odin-vault.md), with
 
 - `src/storage/tree.odin` has `list_dir`, `remove_tree`, `Stat`, `lstat`, `stat`, `make_dir`, `make_dirs`, `contains`, `File` and the `file_*` procedures with the signatures of [folder-archive](design-odin-folder-archive.md#needed). `lstat_kind` is gone; use `lstat(...).kind`. The kinds are `File_Kind :: enum u8 { Other, Regular, Directory, Symlink }`. The zero value is `Other`, so an unset `Stat` never passes as a file or directory; devices, FIFOs and sockets are `Other` too. `stat` never returns `Symlink`. `Step` also has `Stat`, `List_Dir` and `Truncate`.
 - `backup` reads each source once into a buffer of its exact size, with the [sized read](design-odin-folder-archive.md#sized-read). No other procedure of `tree.odin` changes for it.
+- `vault.v1.bin` and `config.v1.bin` are read with `read_envelope`: the bytes and errors of `read_file` with one buffer of the file size. It follows a link, as Go does, and a changed size leads to a second read and not to an error. `vault.load_encrypted` is its only caller. Every other caller keeps `read_file`. See [reading the envelope](design-odin-sync-iroh.md#reading-the-envelope).
 - `storage.FOLDER_ROOT :: "folders"` is the directory that the purge accepts and `folder` uses.
 - `storage.remove_empty_dir(sys, path, expected, a)` is the directory-only cleanup operation. It checks the identity recorded in `expected: storage.Stat`.
 - `System.now_unix_ns` is the only wall clock and `System.pause` the only wait outside `process`.
@@ -418,6 +424,7 @@ READ_CHUNK :: 1024 * 1024
 Read_End   :: enum u8 { Exact, Short, Grown }
 open_regular    :: proc(sys: ^System, path: string, file: ^File, allocator: mem.Allocator) -> fault.Error // no link, no wait for a FIFO
 file_read_sized :: proc(sys: ^System, file: ^File, size: int, allocator: mem.Allocator) -> (data: []byte, end: Read_End, err: fault.Error)
+read_envelope   :: proc(sys: ^System, path: string, allocator: mem.Allocator) -> ([]byte, fault.Error) // iteration 3
 
 package vault // sealed.odin
 seal_value :: proc(sys: ^storage.System, dek: ^Dek, key: string, plain: []byte, allocator: mem.Allocator) -> (string, fault.Error)
@@ -427,6 +434,7 @@ open_value :: proc(dek: ^Dek, key, sealed: string, out: ^secret.Secret) -> fault
 open_bound :: proc(key: []byte, blob, aad: string, need_aad: bool, allocator: mem.Allocator) -> ([]byte, fault.Error)
 ```
 
+- `open_bound` borrows plain ASCII text of the envelope from `blob` with `json_parse_borrowed` instead of copying it. The caller keeps `blob` unchanged during the call. The plaintext and every error text are copies, so nothing that borrows `blob` is returned. The signatures of `load_vault`, `load_config`, `open_blob`, `open_value` and `unwrap_dek` do not change.
 - `data` of `file_read_sized` belongs to the caller only after `Exact`. Every other result has wiped and released the buffer.
 - A [sealed config value](design-odin-sync-iroh.md#sealed-config-value) is encrypted with the DEK inside the encrypted configuration and bound to its key name. `open_value` refuses a blob without additional data. `open_blob` keeps its behaviour for old vaults.
 
@@ -441,8 +449,11 @@ status          :: proc(env: ^Env, dir: string) -> (unlocked: bool, state: State
 lock            :: proc(env: ^Env, dir: string, warnings: ^app.Output) -> fault.Error
 acquire_session_lock :: proc(env: ^Env, dir: string, held: ^storage.Lock, a: mem.Allocator) -> fault.Error
 Password_Result :: enum u8 { Ok, Unreadable, Wrong, Invalid_Metadata }
-verify_password :: proc(env: ^Env, dir, password: string, dek: ^vault.Dek) -> (result: Password_Result, err: fault.Error)
+verify_password    :: proc(env: ^Env, dir, password: string, dek: ^vault.Dek) -> (result: Password_Result, err: fault.Error)
+verify_password_in :: proc(env: ^Env, dir, password: string, dek: ^vault.Dek, scratch: mem.Allocator) -> (result: Password_Result, err: fault.Error)
 ```
+
+`verify_password` is the only form for production. It follows memory rule 7. Its metadata and its error are in `context.allocator`. Tests call `verify_password_in` with an allocator that tracks and fails. Lack of memory, also while the arena is made, gives `Unreadable` with `fault.out_of_memory()` and a zero `dek`; the callers in `src/secrets` and `src/sync/run` are not edited for it.
 
 `Store`, `OS_Store` and the other procedures are those of [session-admin](design-odin-session-admin.md#session), with `fault.Error`. Its sentinels are the kinds `Not_Found`, `Credential` and `Locked`. `src/main.odin` owns the one `OS_Store`.
 
@@ -695,6 +706,7 @@ Format :: struct {
 | `intended` | a format without `has_metadata` |
 | `check_scopes` | a format without scope hashes |
 
+- `Stored` borrows from the config text of the open `Snapshot`, and `State` borrows from `Stored`. Neither outlives `close_snapshot`. In the BWS format `Stored.doc` is an outline of two levels: whoever needs a member inside an entry parses the raw text of the entry. The signatures of `Format` do not change. See [memory of the state decoder](design-odin-sync-run.md#memory-of-the-state-decoder-x23).
 - `State.notice: string` is a line for the user. `read_state` sets it and returns no baselines if format 1 state names another machine or realm than the context. With a nil context nothing is foreign. `write_state` drops the foreign entries.
 - `Edit.disown: []Digest` names owners to remove, and nothing else changes.
 - `observe` accepts a slice of one record. `"confirmed":null` decodes as an empty list.
@@ -732,7 +744,11 @@ given: bit_set[Given; u8]
 | `tests/bench/<work-package>/` | Program `bench_<work-package>` for benchmarks inside one process (vault, session, archive, bws, sync-plan, sync-run). Its name has `_` in place of `-` |
 | `tests/import_rules.json` | The tables under [Import rules](#import-rules) and [Package names](#package-names) (foundation) |
 | `replay/<model>/main.odin`, `specs/<model>.qnt` | Replay adapter and model |
-| `tests/iroh_loopback.py` | Two vaults with the real kinko and the real helper, on loopback (peer-cli) |
+| `tests/iroh_loopback.py` | Two vaults with the real kinko and the real helper, on loopback (peer-cli). `--memory` compares two release archives (peer-memory) |
+| `tests/fixture/counted_kinko` | Program `counted_kinko`: `src/main.odin` with an observer that counts config publications (sync-evidence-3) |
+| `tests/test_bench.py`, `tests/test_iroh_memory.py` | Self-tests of the benchmark driver (archive-timing) and of the memory verdict (peer-memory), without kinko |
+| `tests/documentation.py`, `tests/policy_cases/status` | Status statements of the documents against plan, matrix and CI (delivery-evidence) |
+| `tests/rehearse_ci.py`, `tests/vectors/ci-omissions.json` | Rehearsal of the hosted run and the comparisons it leaves out, by name and count (delivery-evidence) |
 | `tests/checks/<work-package>.json` | What to check, see below. A work package that only extends an earlier area adds to the file of that area |
 
 ```odin
@@ -766,7 +782,7 @@ fake_store :: proc(f: ^Fake_Store) -> session.Store
 
 ### Checks
 
-`mise.toml` has one writer, in iteration 2 `iroh-helper`. Its tasks call one runner, so a work package adds checks without touching a shared file:
+`mise.toml` has one writer, in iteration 2 `iroh-helper`. Iteration 3 does not change it. Its tasks call one runner, so a work package adds checks without touching a shared file:
 
 ```sh
 python -B scripts/package_checks.py run vault            # all checks of one work package
@@ -808,17 +824,17 @@ The runner reads `tests/checks/<id>.json` and runs in the foreground. `KINKO_CHE
 | `check` | `odin check` with the `vet` flags of the CLI design and `-no-entry-point` except for a program. Runs for Darwin arm64 and Linux amd64 and arm64, each named, on every host. It does not see files with `#+test`; only `tests` compiles these, for the native target. The vault replay checks normalize the generator's space indents in a private copy and scope style vet to the adapter package. |
 | `programs` | Build through `scripts/odin-build.py` with `-define:KINKO_VERSION` from `VERSION`; `tests` get the same define. An entry with `build` in place of `package` runs that command, which prints one line `Program: PATH`, see [programs that Odin does not build](design-odin-verification.md#programs-that-odin-does-not-build) |
 | `uses` | Build programs that other check files declare, see [Programs](#programs-of-other-work-packages) |
-| `tests` | `odin test -vet -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`, then again for each sanitizer. Optional `needs` |
+| `tests` | `odin test -vet -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`, then again for each sanitizer. Optional `needs`. From iteration 3 on the runner builds with `-build-mode:test` in a light phase and starts the program in a second one, see [test variants](design-odin-verification.md#test-variants) |
 | `lean` | `raven-ir check-lean`, `raven-lean prove`, then each mutant of the kernel, which must fail in the named theorem |
-| `quint` | `raven-ir check-quint` for each file in `extracted`, `quint test --backend rust --main M` for each test module, exhaustive verification of each holding invariant, then witnesses and mutants |
+| `quint` | `raven-ir check-quint` for each file in `extracted`, `quint test --backend rust --main M` for each test module, exhaustive verification of each holding invariant, then witnesses, mutants and the elements of `holds` |
 | `replay` | See [Replay](#replay-entries) |
-| `scripts` | The command as given: an array, or an object with `argv` and optional `needs`, `heavy`, `slots` and `shards`. The [resources](design-odin-verification.md#resources) are `keychain`, `disk-image`, `veil` and `machine`. A check that uses one must name it |
+| `scripts` | The command as given: an array, or an object with `argv` and optional `needs`, `heavy`, `slots`, `shards` and `covered_by`. The [resources](design-odin-verification.md#resources) are `keychain`, `disk-image`, `veil` and `machine`. A check that uses one must name it |
 
 `check` has a second kind, `imports`, for every listed package below `src`, see [Import check](#import-check). So `--only` knows `check`, `imports`, `programs`, `tests`, `lean`, `quint`, `replay` and `scripts`.
 
 **Release check.** `run ID --release` and `run --all --release` cover the kinds `programs` and `tests` only. They build all programs, also those in `uses`, and all test packages with `-o:speed` in place of `-o:none`, call a `build` command with `--release` as its last argument, run each test package once, and leave out the sanitizers. `-vet` and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true` stay. The binaries have their own output directory, so they never replace a normal build, and `KINKO_TEST_<NAME>` points to them. `--release` together with another kind in `--only` is an error.
 
-Optional are all top-level fields except `id`, and `sanitize`, `threads`, `mutants`, `extracted`, `tests`, `witnesses`, `main`, `step`, `samples`, `seed`, `fixed` and `coverage` inside them. The defaults are the spec file stem for `main`, `step` for `step`, the trace count for `samples` and 42 for `seed`.
+Optional are all top-level fields except `id`, and `sanitize`, `threads`, `mutants`, `extracted`, `tests`, `witnesses`, `main`, `step`, `samples`, `seed`, `fixed`, `coverage`, `holds` and `shards` inside them. The defaults are the spec file stem for `main`, `step` for `step`, the trace count for `samples` and 42 for `seed`.
 
 **Witnesses and mutants of a model.** Each witness is an invariant that must be violated. Each mutant must violate the invariant that `breaks` names. The runner first uses the Rust simulator with seed 42 and printed limits. A clean search without a counterexample proceeds to exhaustive verification. Parse, type, execution and infrastructure errors fail the check. A mutant has one of three forms:
 
@@ -827,6 +843,14 @@ Optional are all top-level fields except `id`, and `sanitize`, `threads`, `mutan
 | `find`, `replace` | The text of the spec |
 | `kernel`, `find`, `replace` | The Odin kernel, which must be listed in `extracted`. The runner extracts it again, and the unchanged spec imports the result |
 | `main` | Nothing. It verifies another module of the spec, for example `mutant_expiry` in `specs/session_admin.qnt` |
+
+**Fields of iteration 3.** `check-runner-3` adds three, and files without them stay valid:
+
+| Field | In | Meaning |
+|---|---|---|
+| `holds` | `quint` | [Changes of the model](design-odin-verification.md#properties-that-hold-after-a-change) after which a named property must hold. Shows that a witness depends on one transition |
+| `shards` | `replay`, with `"coverage": "sharded"` | Number of shards, 1 to 64, default 6. Only `replay/session_admin` sets it, to 13 |
+| `covered_by` | Object form of a script | The Go reference run of a scenario is left out if the run contains the [same comparison in the gate](design-odin-verification.md#covered-reference-runs) of the named package |
 
 **Private tree.** A mutant never changes the checkout. The runner makes a directory below `.raven` with copies of `src`, `replay`, `specs`, `proofs` and `tests/fixture` and links to everything else that a build needs, changes the copy and runs there. A `find` text that does not occur exactly once in the file, or in all files of the kernel together, is an error. So is a mutant that no longer compiles or that cannot be extracted.
 
@@ -889,8 +913,8 @@ Iteration 2 adds these rules, all written by `platform-cleanup`:
 1. Build the adapter.
 2. `quint run SPEC --main MAIN --step STEP --invariant INVARIANT --backend rust --max-samples SAMPLES --n-traces TRACES --max-steps STEPS --seed SEED --out-itf ...`. Never with `--mbt`: the decoder of Raven refuses such files. The number of files must equal `traces`.
 3. If `main` is an instance of a module with constants, each variable has a prefix in the trace, for example `session_ok::session_admin::gen` (confirmed with Quint 0.35.0). The runner cuts each name in `vars` and in the states after its last `::`, and fails if two names become equal. So the generated decoder, whose `raven.model.json` names the inner module, reads the trace. Fixed traces are stored in this short form. `raven-quint test` can neither pass `--main` nor do this, therefore the runner does not use it.
-4. Without `coverage` the adapter receives all generated and fixed traces and requires complete coverage with `KINKO_REPLAY_COVERAGE=1`. With `coverage: "sharded"` there are six shards, or as many as traces, for every number of workers. Each shard receives a disjoint slice and reports its named booleans with `KINKO_REPLAY_COVERAGE=report`. All shards must succeed, report the same categories and collectively cover every category.
-5. For each mutant, change `file`, build the adapter in the private tree and partition the same traces without the coverage variable. The runner requires exit 1 with a divergence diagnostic and may stop sibling shards once one reports a divergence. Setup, decoding and coverage failures cannot satisfy the mutant check.
+4. Without `coverage` the adapter receives all generated and fixed traces and requires complete coverage with `KINKO_REPLAY_COVERAGE=1`. With `coverage: "sharded"` there are `shards` shards (six without the field), or as many as traces, for every number of workers. The fixed traces come first. Each shard receives a disjoint slice and reports its named booleans with `KINKO_REPLAY_COVERAGE=report`. All shards must succeed, report the same categories and collectively cover every category.
+5. For each mutant, change `file`, build the adapter in the private tree and partition the same traces without the coverage variable. Shard 1 runs first, the others only if it finds nothing. The runner requires exit 1 with a divergence diagnostic and may stop sibling shards once one reports a divergence. Setup, decoding and coverage failures cannot satisfy the mutant check.
 
 `raven-quint check-codegen` runs first if the adapter has a `raven.model.json`.
 
@@ -927,11 +951,20 @@ The self-test `tests/test_package_checks.py` has one failing case for each field
 
 ```python
 ORACLE: Path      # ~/.builds/kinko-oracle/kinko-go, the guard script
-ORACLE_BIN: Path  # kinko-go.bin, for scripts/bench.py only
+ORACLE_BIN: Path  # kinko-go.bin, for scripts/bench.py and unguarded_oracle
 
 class Result(NamedTuple):
     code: int; stdout: bytes; stderr: bytes
     started: datetime; ended: datetime; seconds: float; peak_bytes: int
+    cpu_seconds: float = 0.0   # iteration 3: user plus system time
+    footprint_bytes: int = 0   # iteration 3: highest footprint on macOS, else 0
+
+class Usage(NamedTuple):       # iteration 3
+    peak_bytes: int; cpu_seconds: float; footprint_bytes: int
+
+def unguarded_oracle() -> Path: ...  # iteration 3, only for the corpus of test_exchange.py
+def _collect(process: subprocess.Popen, deadline: float, poll: float = 0.002) -> Usage: ...  # iteration 3
+def _reap(process: subprocess.Popen, deadline: float) -> int: ...  # _collect(...).peak_bytes
 
 def build(name: str, release: bool = False) -> Path: ...  # package_checks.py program NAME
 
@@ -939,40 +972,49 @@ class Root:  # with Root() as root: ...
     path: Path  # data, bootstrap.toml, work and tmp are below it
     def __init__(self, path: Path | None = None): ...  # None: a new directory. A given path must not exist
     def run(self, program: Path, args: list[str], *, at: str = "", stdin: bytes = b"",
-            env: dict[str, str] | None = None, timeout: float = 60) -> Result: ...
+            env: dict[str, str] | None = None, timeout: float = 60,
+            poll: float = 0.002) -> Result: ...
     def close(self, keep: Path | None = None) -> None: ...  # deletes the keychain items, then deletes the tree or renames it to keep
 
 def recover(path: Path) -> None: ...  # repeats the keychain cleanup of a crashed run
 ```
 
+- `_collect` is the one place that waits for a child of these scripts. On macOS it sees the end with `waitid` and `WNOWAIT`, reads `ri_lifetime_max_phys_footprint` with `proc_pid_rusage`, and then collects the child with `wait4`. After the deadline it kills and collects the child, as `_reap` does today. `Root.run` and the memory mode of `tests/iroh_loopback.py` use it.
+- `Trial.command(step, program, *, timeout=oracle.DEFAULT_TIMEOUT, poll: float = 0.002)` in `tests/differential.py` hands `poll` to `Root.run`. Only `scripts/bench.py` passes a shorter one. All defaults keep today's behaviour.
 - `run` puts `--kinko-dir` and `--config` in front of `args`, always, and sets `KINKO_DATA_DIR` and `KINKO_CONFIG` to the same values: `data` and `bootstrap.toml` below the root, or below `at/NAME` if `at` is given. The working directory is `work`, `TMPDIR` is `tmp`. Go accepts the two options in front of `__complete` too (confirmed); they then count as words that were already typed.
 - The environment has the real `HOME`, a fixed `PATH`, `TMPDIR`, `TZ=UTC`, `LC_ALL=C` and what the platform needs (`DBUS_SESSION_BUS_ADDRESS` on Linux). Nothing else is copied. `env` adds or replaces variables. It may not name `HOME`, `KINKO_DATA_DIR`, `KINKO_CONFIG`, `KINKO_ORACLE_NO_KEYCHAIN` or anything that starts with `DYLD_` or `LD_`.
-- `program` must be the oracle or a file below the build output, `oracle.output_root()`. That is `ODIN_BUILD_ROOT` and not `TMPDIR`. A test that needs a program in a certain place, such as `tests/iroh_loopback.py`, copies it into a new directory below `output_root()` and removes that at the end. After each `run` the keychain accounts of all data directories are recorded in `accounts.txt`, see [keychain cleanup](design-odin-cli-delivery.md#keychain-cleanup). `close` also runs after an exception, SIGINT and SIGTERM.
-- The hosted macOS test step selects `KINKO_CI_ORACLE_MODE=vectors` for the package scripts. Compare candidates against the checked-in Go vectors, report omitted live oracle comparisons by name and count, and retain failure on a missing oracle in the default mode. This holds for every registered script that uses the oracle, new ones included: it asks `oracle.vector_mode()` before it touches the oracle and reports with `oracle.omitted_live(count, name)`. See [Tasks and CI](design-odin-cli-delivery.md#tasks-and-ci-d05-d06-d07).
+- `program` must be the oracle or a file below the build output, `oracle.output_root()`. That is `ODIN_BUILD_ROOT` and not `TMPDIR`. A test that needs a program in a certain place, such as `tests/iroh_loopback.py`, copies or builds it into a new directory below `output_root()` and removes that at the end. Scripts that may run side by side share `ODIN_BUILD_ROOT` and each need a directory of their own. A tree of `private_tree` lies below `.raven` and not below `output_root()`, so a program in it is refused. After each `run` the keychain accounts of all data directories are recorded in `accounts.txt`, see [keychain cleanup](design-odin-cli-delivery.md#keychain-cleanup). `close` also runs after an exception, SIGINT and SIGTERM.
+- The hosted macOS test step selects `KINKO_CI_ORACLE_MODE=vectors` for the package scripts. Compare candidates against the checked-in Go vectors, report omitted live oracle comparisons by name and count, and retain failure on a missing oracle in the default mode. This holds for every registered script that uses the oracle, new ones included: it asks `oracle.vector_mode()` before it touches the oracle and reports with `oracle.omitted_live(count, name)`. A label has one count in the whole suite and stands in `tests/vectors/ci-omissions.json`. A self-test that produces such lines captures them, so that they do not enter the inventory of a real run. It also sets or removes the variable itself where its result depends on it, because the rehearsal and hosted CI start it with `vectors`. See [Tasks and CI](design-odin-cli-delivery.md#tasks-and-ci-d05-d06-d07).
+- `tests/test_oracle.py` has exactly two tests that need the live oracle and skip in vector mode: `test_reference_version` and `test_completion_can_receive_a_config_flag_as_a_word`. The [failure control](design-odin-cli-delivery.md#rehearsal-of-the-hosted-run-d06) of the rehearsal requires that just these two fail when the oracle is denied. All other tests, the new ones for `unguarded_oracle`, `_collect`, `cpu_seconds` and `footprint_bytes` included, use patched paths, fake programs or Python children and pass without the oracle. A third live test would need a change of the rehearsal and of `ci-omissions.json` in the same step.
+- `differential_gate.py --scenario PATH` takes a path relative to `tests/scenarios`, for example `harness/stale-local-lock.json`, as `--list-shards` prints it. `covered_by` depends on both, so neither changes.
+- For a mutant that a script builds itself, `package_checks` exports `build_program(entry, root=ROOT, release=False, env=None) -> Path`, beside `private_tree` and `change`. `env` with its own `ODIN_BUILD_ROOT` decides where the program goes.
 
 ### Shared files
 
-One writer per file in iteration 2. Everybody else reports an `integration_request`.
+One writer per file at a time. Everybody else reports an `integration_request`. Iteration 3:
 
 | File | Writer |
 |---|---|
-| `tests/import_rules.json`, `tests/repository_policy.py`, `tests/policy_cases/` | platform-cleanup |
-| `scripts/check_run.py`, `scripts/package_checks.py`, `scripts/bench.py`, `tests/oracle.py`, `tests/differential.py` and their tests | check-runner |
-| `tests/checks/*.json` that exist today | check-runner converts them. After that each belongs to the one package that has it in its `write_paths` |
-| `mise.toml`, `helper/`, `scripts/build-helper.py`, `scripts/helper_notices.py` | iroh-helper |
-| Release scripts, `.github/workflows/verify.yml` | helper-delivery |
-| `src/provider/` | one-shot-sync |
-| `src/process/` | child-conversation, after the removal by platform-cleanup |
-| `src/storage/` | backup-read, after the removal by platform-cleanup |
-| `src/cli/`, `tests/cli_parse/`, `tests/cli_differential.py` | platform-cleanup and check-runner for the removal, then peer-cli: `peer_commands.odin`, `sync_commands.odin`, `commands.odin`, `providers.odin`, `dispatch.odin`, `sync.odin` |
-| `README.md`, `command.md`, `notes.md`, `packaging/homebrew/README.md`, the skills `release-workflow` and `homebrew-release` | release-evidence |
-| `.gitleaks.toml` | helper-delivery, then release-evidence |
-| `AGENTS.md`, `CLAUDE.md`, other skills | nobody. A needed change is an integration request |
+| `scripts/check_run.py`, `scripts/package_checks.py`, `tests/test_package_checks.py`, `tests/oracle.py`, `tests/test_oracle.py`, `tests/differential.py`, `tests/parity/archive/test_exchange.py` | check-runner-3 |
+| `tests/checks/` `admin`, `archive`, `bws`, `folder`, `foundation`, `harness`, `sync-run` | check-runner-3. Afterwards `harness` archive-timing and `sync-run` sync-evidence-3 |
+| `tests/checks/` `vault`, `sync-plan`, `delivery`, `peer-cli` | vault-memory, state-memory, delivery-evidence, peer-memory |
+| `scripts/bench.py`, `tests/test_bench.py`, `tests/test_differential.py`, `tests/bench/archive.json`, `tests/bench/archive/` | archive-timing |
+| `tests/bench/sync-run.json`, `tests/bench/sync-run/` | sync-evidence-3 |
+| `tests/repository_policy.py`, `tests/policy_cases/status`, `tests/documentation.py`, `tests/rehearse_ci.py`, `tests/vectors/ci-omissions.json`, `tests/release_scripts.py`, `tests/cli_differential.py`, `tests/parity/cli/`, `.github/workflows/verify.yml` | delivery-evidence |
+| `src/gostd/json_parse.odin`, `src/bws/format/` | state-memory |
+| `src/storage/tree.odin`, `src/vault/`, `src/session/verify.odin` | vault-memory |
+| `src/storage/replace.odin`, `src/archive/restore.odin` | archive-timing, only under the [condition of its design](design-odin-folder-archive.md#directory-syncs-of-a-restore) |
+| `src/sync/run/remote.odin`, `src/sync/run/batch_send.odin` | sync-evidence-3 |
+| `tests/iroh_loopback.py`, `tests/test_iroh_memory.py` | peer-memory |
+| `README.md`, `command.md`, `notes.md`, `packaging/homebrew/README.md`, `.gitleaks.toml` | final-evidence |
+| `mise.toml`, `helper/`, `tests/import_rules.json`, `scripts/build-*`, `src/cli/`, `src/main.odin`, `src/provider/`, `src/process/`, `AGENTS.md`, `CLAUDE.md`, skills | nobody. A needed change is an integration request |
 | Matrix, plan, manifest, this document, area designs | contract, integrate and audit steps |
 
-A new command or provider thus touches the command line in one work package only. The areas deliver handlers and a descriptor and test them without `cli.run`.
+A new command or provider touches the command line in one work package only. The areas deliver handlers and a descriptor and test them without `cli.run`.
 
 ### Work packages of iteration 2
+
+Delivered and reviewed. The table and the rules are the record of that iteration. The writers named here have no current rights.
 
 The [manifest](../../impl-plans/active/odin-migration-packages.json) has briefs, paths and checks.
 
@@ -1011,6 +1053,49 @@ The [manifest](../../impl-plans/active/odin-migration-packages.json) has briefs,
 - `sync-evidence` and `iroh-transfer` run at the same time. A replay mutant of `iroh-transfer` replaces the comparison of `Plan.digest` in `src/sync/run/batch_send.odin`, so `sync-evidence` leaves that statement as it is.
 - **Rust and mise.** The helper pins Rust in `helper/kinko-iroh/rust-toolchain.toml`. Ordinary mise tasks do not resolve Rust. The helper first uses the private pinned toolchain under the resolved `.raven/rust/rustup`, then an already installed toolchain on `PATH` with rustup auto-install disabled. `helper:prepare` fetches locked crates using the host standard library. Add a Linux musl standard library to the private toolchain only for a build targeting it. The hosted native job prepares its private toolchain explicitly. If the local private cache expires, recreate it with `RUSTUP_HOME` and `CARGO_HOME` below the resolved `.raven/rust`.
 - **Budget.** With six workers the full suite may take 900 seconds. A package reports the run time and resources of its new checks. `integrate` measures the final tree with one and with six workers and compares both reports, see the [acceptance measurement](design-odin-verification.md#acceptance-measurement).
+
+### Work packages of iteration 3
+
+| Level | Work package | Waits for | Delivers |
+|---|---|---|---|
+| 1 | `check-runner-3` | – | Less repeated work and shorter heavy phases in the runner, `holds`, `covered_by`, replay `shards`, shards of the archive exchange, CPU time and footprint in the reports |
+| 1 | `vault-memory` | – | `read_envelope`, borrowed envelope text, `verify_password_in` with a scratch arena of its own |
+| 1 | `state-memory` | – | `json_outline`, BWS state decoded entry by entry |
+| 1 | `delivery-evidence` | – | Check of status statements, rehearsal of the hosted run, omission inventory, split wiring test, time limit of the macOS job |
+| 2 | `archive-timing` | check-runner-3, vault-memory | Groups, comparisons and verdicts in `scripts/bench.py`, archive cases, stricter commit sweep |
+| 2 | `peer-memory` | check-runner-3, vault-memory | Order of the reads in a real push, memory by role of two archives |
+| 3 | `sync-evidence-3` | archive-timing, state-memory | No second hash in a one-shot push, publication counts, bounds of the store and one-shot cases |
+| 4 | `final-evidence` | all others | Archives, packaged transfer, rehearsal and all measurements on the finished tree |
+
+**Order.** `archive-timing` needs `cpu_seconds` and `poll`, and its decision about the directory syncs of `restore` must see the faster reading of the vault. `peer-memory` needs `footprint_bytes` and the code it measures. `sync-evidence-3` writes cases in the format of `archive-timing` and tries their memory limits, which only the decoder of `state-memory` can meet. `state-memory`, `delivery-evidence` and `peer-memory` wait for nothing that they do not use. `final-evidence` runs alone.
+
+**Rules.** Those of iteration 2 for a private `ODIN_BUILD_ROOT`, for files of siblings and for registered directories stay in force. In addition:
+
+- **Private copy.** Whoever changes a file below `src`, `scripts` or a shared Python module prepares and tests it in a private copy below `$TMPDIR` and puts all files that belong together in place at once. The files of a sibling therefore always compile, except for the moment of the exchange. `check-runner-3` installs the runner and the check files in one step.
+- **Registered directories.** `src/storage` and `src/vault` are in `vault.json`, `src/session` in `session.json`, `src/gostd` in `foundation.json`, `src/bws/format` in `sync-plan.json`. While `check-runner-3` works, nobody else runs the scripts of `foundation`; `run foundation --only check --only imports --only tests` is enough. The safety checker is a script of some check files only: those of `vault`, `foundation`, `sync-plan` and `cli` do not have it. `vault-memory`, `state-memory`, `delivery-evidence` and `archive-timing` (for `src/storage`) therefore call `.agents/odin-safety/check.py --strict` for these directories themselves. `mise run verify:safety` covers the whole tree at integration.
+- **Vector mode of self-tests.** A package that changes `tests/test_oracle.py`, `tests/test_package_checks.py`, `tests/test_bench.py`, `tests/test_differential.py` or a script of `sync-run` runs it also with `KINKO_CI_ORACLE_MODE=vectors`. Otherwise only the rehearsal of `final-evidence` would show a fault.
+- **New output names.** Directories of `--out` and files of `--samples` must not exist. A repeated check, also one of the review, takes another name than the one in `checks`.
+- **No whole tree on levels 1 to 3.** No `mise run test`, `run --all` or complete `run cli`. `delivery-evidence` runs `run cli --only tests` and single files of the gate, because it changes these tests.
+- **Measurements on levels 1 to 3 are trials.** Several packages work then. They show that the tool works and which way a change goes, and never fill the matrix. One exception is a decision in the code: `archive-timing` decides about the directory syncs with the paired groups, which compare both programs under the same load.
+- **Final measurements** are those of `final-evidence`, one at a time and beside no check of this checkout. Load of others is accepted.
+- **Changes after `final-evidence`.** If integration changes `src`, `helper` or `scripts`, it repeats archives, transfer and the measurements that the change can touch. If it changes tests, checks or CI, it repeats the rehearsal. A change of documents alone repeats nothing.
+- **Suite time.** The three runs of the [acceptance measurement](design-odin-verification.md#acceptance-measurement) belong to integration, because the runner compares runs of one tree and integration still edits documents before them. They come first, and no check starts beside them.
+- **Status.** `tests/documentation.py` runs in lint and compares sentences in the documents with plan and matrix. Whoever changes a state in the plan or the matrix runs it and corrects the sentences that it names.
+- Each package reports slot, heavy and keychain seconds of its new checks.
+
+**What decides each open row:**
+
+| Row | Tools and code | Decided by | Condition |
+|---|---|---|---|
+| X16 | check-runner-3 | Integration | Equal inventories, both runs with six workers at most 900 s |
+| X19 | archive-timing | final-evidence | [Acceptance of A4](design-odin-folder-archive.md#acceptance-of-a4) |
+| X23 | state-memory, vault-memory, sync-evidence-3 | final-evidence | [Limits of the store cases](design-odin-sync-run.md#limits-of-the-store-cases) and exact [publication counts](design-odin-sync-run.md#config-publications) |
+| X24 | vault-memory, peer-memory | final-evidence | All three sizes pass [memory by role](design-odin-sync-iroh.md#memory-by-role) |
+| X25 | sync-evidence-3 | final-evidence | [One-shot commit](design-odin-sync-run.md#one-shot-commit) with `--require-limits` |
+| D10 | delivery-evidence | its review | No finding of `tests/documentation.py`, all failing examples fail |
+| D06 | delivery-evidence, final-evidence | The user's push | The local rehearsal is a part. The row waits for the first hosted run |
+
+A limit that is missed leaves the row as it is. Nobody changes a limit, drops a sample or removes a check to pass.
 
 ### Decisions
 
@@ -1052,8 +1137,16 @@ The [manifest](../../impl-plans/active/odin-migration-packages.json) has briefs,
 | 34 | Every registered oracle script has the vector mode | They all run in hosted CI, where there is no oracle |
 | 35 | `helper-delivery` tests its scripts on a frozen copy of the sources. `release-evidence` compares the final archives, completes D11 and rehearses D06 locally. D06 closes after the first hosted run. | On level 2 five siblings edit the tree. Waiting for them would delay `peer-cli` |
 | 36 | One `ODIN_BUILD_ROOT` per work package, and no `run cli` before `peer-cli` | Three packages of level 2 build the same `kinko` at the same time. A lock in `odin-build.py` would not help, because the program must also stay unchanged while a test runs it |
+| 37 | The scratch memory of the password check is a `virtual.Arena` that ends with the call, not the heap | Sync-iroh had asked for the heap, sync-run for the arena. Only the arena lowers the peak of `sync status --online` below Go's. Compiled for the three targets; a trial with a right and a wrong password passed with and without the address sanitizer and left nothing in the caller's allocator |
+| 38 | `tests/oracle.py` gets CPU time, polling interval and footprint in one change of `check-runner-3` | All three change the loop that waits for a child. Two writers would do it twice |
+| 39 | `archive-timing` waits for `vault-memory` | Both change `src/storage`, and the benchmark must judge the new reading |
+| 40 | One package at the end measures everything except the suite time | Paired measurements need an unchanged tree. The step limit of six hours does not hold them together with three suites and the release check |
+| 41 | `ci-omissions.json` starts with the label of the sharded exchange | Its writer and `check-runner-3` work at the same time. A partial rehearsal allows a missing label, a complete one runs only after both |
+| 42 | The live gate keeps testing a `-o:none` build | Project rule. The [question to the user](../user-qa/pending-optimized-live-gate.md) is open and nothing waits for it |
+| 43 | Exactly two tests of `tests/test_oracle.py` need the live oracle | `delivery-evidence` checks their names in the rehearsal while `check-runner-3` adds tests to the same file |
+| 44 | A script builds its mutant into a temporary directory below `oracle.output_root()` | `tests/oracle.py` refuses programs in a private tree, and a fixed path in the shared build root could be replaced by a second group. Tried with two builds at once |
 
-Deviations from Go are listed once, in the area designs, and have rows X01 to X09 in the matrix. Rows X10 to X22 cover what Go does not have, such as the provider boundary, the one-shot transfers and the check tools. Linux compilation and native execution are recorded separately. The release and verification gates follow the supported platform set.
+Deviations from Go are listed once, in the area designs, and have rows X01 to X09 in the matrix. Rows X10 to X25 cover what Go does not have, such as the provider boundary, the one-shot transfers, the check tools and the measurements. Linux compilation and native execution are recorded separately. The release and verification gates follow the supported platform set.
 
 ## Usage Examples
 

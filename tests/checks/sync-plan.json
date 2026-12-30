@@ -30,6 +30,9 @@
       ]
     }
   ],
+  "scripts": [
+    ["python", "-B", "tests/parity/sync-plan/test_memory_mutants.py"]
+  ],
   "lean": [
     {
       "kernel": "src/sync/kernel",

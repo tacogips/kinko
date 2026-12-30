@@ -1,6 +1,6 @@
 # Go to Odin migration implementation plan
 
-**Status** In progress. Final integration accepted all 32 packages. The audit requires another iteration for performance, measurement and documentation corrections. The first hosted CI run awaits an authorized push.
+**Status** In progress. All 40 packages are accepted. The [iteration 3 audit](#2026-12-30--iteration-3-audit) identified follow-up work on delivery and documentation. The first hosted CI run awaits an authorized push.
 
 **Created** 2026-12-27
 
@@ -15,6 +15,80 @@
 Port the behaviour of `main` at `0e4fdef808ce58b7e00465ebe05493baca3dd712`, version 0.1.11. Read files with `git show main:PATH`. Reconcile tests, README and specifications against the actual public dispatch and read-only Go oracle. Record differences with reasons and evidence in the design and matrix. The original audit history starts at `0676650` with the Odin scaffold and no working kinko. Keep Go source, tests and tooling out of this checkout.
 
 The inventory covers 70 production files, 75 test files, 608 tests, one TestMain fixture and 150 subtest call sites. Paths below are proposed boundaries. The design owns exact signatures, lifetimes, platform choices and probes. Update targets when names change. Carry each existing test's assertions, tables, fixtures and platform conditions forward, including private-helper behaviour that can share one Odin implementation. Do not reintroduce duplicate parsers or a public legacy sync route.
+
+## Iteration 3 scope
+
+Resolve all six findings of the [iteration 2 audit](#follow-up-and-acceptance-criteria) on `migration/odin` at `ae1971b032a02120376181246d409add31e3bab1`. Four are mid and two low. None are high. A3 and A4 timing carry forward. A4 memory, A1, A2 and A5–A7 retain their prior evidence. A11 covers the newly identified inaccurate claims. Preserve the functional port and its public, storage and provider contracts. No feature additions.
+
+### Parallel design assignments
+
+Start all five designs together. Each designer extends only the linked document. The table assigns the six audited partial rows and the [operator's additional one-shot timing obligation](../../.riela/workflows/kinko-odin-migration/CONSTRAINTS.md#open-after-the-audit-of-iteration-2-2026-12-30) X25 exactly once. G and T IDs reference the [Go files](odin-migration-parity.md#go-file-inventory) and [test suites](odin-migration-parity.md#test-file-inventory) at `main` for regression coverage. Their verified status stays unchanged.
+
+| Area | Open rows | Findings | Go references | Deliverable and tests | Status |
+|---|---|---|---|---|---|
+| [verification](../../design-docs/specs/design-odin-verification.md) | X16 | A3 | No Go runner. T31 policy baseline | Phase scheduling, archive and replay sharding, inventory and timing controls in `tests/test_package_checks.py` | Designed |
+| [folder-archive](../../design-docs/specs/design-odin-folder-archive.md) | X19 | A4 | G04 G36–G38, T03 T32–T36 | Paired backup, restore and control measurements, archive cost by size and benchmark self-tests | Designed |
+| [sync-run](../../design-docs/specs/design-odin-sync-run.md) | X23 X25 | A8 A10 and operator timing | G06–G08 G46 G49 G51 G67–G69, T05–T09 T47 T53 T55 T57–T58 T72–T73 | BWS allocation lifetimes, publication checks, fixed commit cost, BWS and sync parity suites | Designed |
+| [sync-iroh](../../design-docs/specs/design-odin-sync-iroh.md) | X24 | A9 | G29 G43 G70, T28 T43 T74–T75. No Go peer | Vault reads, envelope lifetime, shared password scratch, session and vault regressions, packaged loopback RSS by role | Designed |
+| [cli-delivery](../../design-docs/specs/design-odin-cli-delivery.md) | D06 D10 | A11 | G01 G14, T11–T12 T41. No Go CI equivalent required | Platform and scenario evidence, documentation consistency tests and CI rehearsal | Designed, hosted run external |
+
+### Iteration 3 acceptance checks
+
+- [x] **A3 · mid · X16.** The reviewed six-worker run took 1,636.43 s. At two heavy slots, 2,954.60 heavy seconds and 991.11 serialized keychain seconds each independently exceed the available budget (I166, I174). In `scripts/check_run.py`, `scripts/package_checks.py` and registrations, reserve heavy and keychain resources only during phases that use them. Keep at most two heavy processes and one real keychain user. Reduce actual work too. Reuse identical builds once per input, target and mode, and immutable fixture preparation across isolated copies. Retain both CLI sanitizers and all live calls, KDF costs, durable writes and cleanup. Shard independent `tests/parity/archive/test_exchange.py` cases by stable ID and balance `replay/session_admin` one trace at a time (12 seeded plus one fixed). Preserve mutant divergence and coverage union. Fail tests for dropped or duplicate cases, mismatched reuse, resource overlap and failed or interrupted children.
+- [x] **X16 timing.** Follow the [acceptance measurement](../../design-docs/specs/design-odin-verification.md#acceptance-measurement) on one final Darwin arm64 tree with equivalent warm caches and fresh reports. Run foreground `mise run -j 1 test` with `KINKO_CHECK_JOBS=1`, then 6, then repeat 6. Require successful exits and `python -B scripts/package_checks.py compare ONE SIX` for each pair. Compare actual checks including all additions, trace digests, coverage, witnesses, mutants and oracle counts across shards. Report load before and after, waits separately from execution and build reuse. Compare worker-seconds, serialized time and full wall time against I166 and I174, separating new checks from existing work under load and swap. Match starting one-minute loads within 3, explain variation above 10% and require **at most 900 s** for the whole six-worker suite. A successful inventory comparison alone cannot close A3.
+- [x] **A4 · mid · X19.** Update `scripts/bench.py` and `tests/bench/archive.json` to interleave a validated one-derivation control with each live Go/Odin workload. The existing `vault-one-kdf` includes small-backup work. Quantify that overhead and avoid subtracting it as pure derivation time. Pair each implementation with its own control within the same block. Retain ordered samples and resample whole paired blocks for 95% intervals. Report raw timings, adjusted costs, nonpositive residual frequency and spread. Test pairing, missing controls, unstable denominators and a known slowdown. Repeat small and 2,000 × 8 KiB backup and restore. Measure the incremental cost by size with both binaries. Keep the 64 MiB ZipCrypto microbenchmark and label historical constants separately from live evidence. The adjusted 1.212× large restore (interval 0.856–1.568) remains unresolved. Require credible adjusted time at most 1.2× Go and peak RSS at most Go for each case. Repeat inconclusive cases by name. Retain exact-limit, growth, failure, wipe, durable restore and two-way archive tests.
+- [x] **A8 · mid · X23.** In `src/bws/format/{state_v2,note,format}.odin`, separate temporary JSON and typed decode allocations. Retain only the state, original bytes, unknown fields and diagnostics required by callers. Promote surviving identities and errors before wiping per-note scratch. Test escaped input, both formats, malformed records, allocation failures, lifetime after scratch release and state round trips. Consume the shared verification cleanup from A9. Repeat the 10,000-entry unchanged push, unchanged pull and online status cases (I171 peaks of 1.134×, 1.129× and 1.431× Go). Require lower peak RSS than Go, no slower median, unchanged provider calls, mutation and publication counts, deterministic bytes and checkpoint recovery. Check all 13 store cases and fake startup.
+- [x] **A9 · mid · X24.** Use checked open-handle sizes and `file_read_sized` for eligible regular vault envelopes in `src/storage/tree.odin` and vault callers. Preserve other read semantics, identity, symlink and size checks, short/grown reads and injected read/close failures. Use `gostd.json_parse_borrowed` for eligible envelope text in `src/vault/crypto.odin` only while source and document live. Test escaped and malformed fields and owned errors. In `src/session/verify.odin` give derivation a reclaimable backing outside the command arena, wipe and release it immediately on all outcomes. Check allocation failures, wrong passwords, authenticated bytes and Go interchange. Preserve both reads, the second under lock, access, revocation and plan revalidation through first content in `src/sync/run/batch_send.odin`. Compare matched packaged builds before and after at 8, 32 and 64 MiB with two private vaults, loopback only, discovery and public relays off. Report sender and receiver peaks separately and require a lower sender peak without shifting the cost to the receiver (I178 at 64 MiB, 654,262,272 and 138,510,336 bytes). Retain the existing time limits, refusal, single use, drift, disconnect, cleanup, production replay and mutants.
+- [x] **A10 · low · X23.** The untimed publication check covers all 13 store fixtures. It counts successful config publications after setup and reports Go's source-derived ceiling (G51 lines 84–134 and G49 line 185). Both groups passed in the combined live suite and in the reviewed vector-mode run. Every duplicate-save control was rejected, including the new pushes whose duplicate count equals Go's. The refused rename exited 13 with zero publications (I190, I191). The final release measurements also passed (I200).
+- [x] **X25 · operator · one-shot push commit.** I171 measured 10.743× and 1.492× load plus plan at 10 and 1,000 entries, exceeding the 1.2× ceilings by 0.923 and 1.662 ms. In `tests/bench/sync-run/main.odin` measure fixed durable lock cost separately from load plus plan, access revalidation and mutation reconstruction. Repeat 10, 1,000 and 10,000 entries. Report absolute lock-held time, deltas, spread and original ratios. Remove avoidable work and meet 1.2×, or justify a replacement small-input bound from measured unavoidable cost and user-visible delay. Record and enforce any replacement in the design, benchmark and matrix, preserving the original comparison and the large-input gate. Keep both reads, durable locking and all authorization checks. There is no Go one-shot baseline.
+- [x] **A11 · low · D10.** The designs record completed Darwin keychain and cross-binary scenarios, the Linux vet-only job, the D03 platform evidence and the open timing findings. The documentation policy rejects the old wording and passed on the integrated records (I182, I185).
+
+### Shared interfaces and implementation waves
+
+These existing declarations were the starting point. The [contract](../../design-docs/specs/design-odin-migration.md) now has the exact shared types, allocation and failure ownership, the area designs the benchmark format and shard IDs, and the [package table](#work-packages-of-iteration-3) the order. Where this section differs, they win.
+
+```odin
+// src/storage
+Read_End :: enum u8 { Exact, Short, Grown }
+file_read_sized :: proc(sys: ^System, file: ^File, size: int, allocator: mem.Allocator) -> (data: []byte, end: Read_End, err: Error)
+// src/gostd
+json_parse_borrowed :: proc(doc: ^Json_Document, input: []byte, allocator: mem.Allocator, prefix := false) -> Json_Error
+// src/session
+verify_password :: proc(env: ^Env, dir, password: string, dek: ^vault.Dek) -> (result: Password_Result, err: fault.Error)
+// src/bws/format
+open_state :: proc(text: string, a: mem.Allocator) -> (model.Stored, fault.Error)
+read_state :: proc(s: ^model.Stored, c: ^model.Context, a: mem.Allocator) -> (model.State, fault.Error)
+```
+
+1. **Contract.** Retain the 32 accepted manifest entries. Add pending packages with disjoint write paths and one closing package per finding and row. Preserve public callers. Assign one writer for each shared file. The verification designer applies the Linux job correction in its own document. The serial contract applies A11 edits elsewhere using the cli-delivery checklist, including the contract overview. Reconcile the BWS, vault and session designs with agreed lifetime rules.
+2. **Independent work.** Start runner and shard changes, archive measurements, BWS parsing, sync diagnostics, vault and session memory work, and documentation checks concurrently where paths permit. Verification owns scheduling and exchange sharding. Folder-archive owns the common benchmark driver and takes sync-run schema requests. Sync-run owns sync fixtures and counters. Sync-iroh supplies shared verification scratch cleanup to both flows and owns the role probes. Cli-delivery owns documentation tests. Pass shared registration changes through one writer. Keep each domain's Lean, Quint, production replay, coverage and mutant work with its implementation.
+3. **Dependent evidence.** After shared changes land, combine BWS and session work for X23 and vault and peer work for X24 and X25. Validate the benchmark driver with both fixture sets. Run package checks on isolated roots. Require dedicated `impl-review` for each new package before acceptance. Serial integration starts long gates early within the six-hour step budget. Preserve complete logs under `.raven/tmp`. Run the long sync benchmark last when inputs change, including the planned changes to parsing, verification and benchmark fixtures. Reuse only complete matching evidence. Recheck all CR-01–CR-12 controls and their failing variants at audit.
+
+### Work packages of iteration 3
+
+The [manifest](odin-migration-packages.json) is the source for dispatch: briefs, write paths and checks. The [contract](../../design-docs/specs/design-odin-migration.md#work-packages-of-iteration-3) has the order with its reasons, the rules for working side by side and what decides each row. Each open row and finding belongs to exactly one package; "part of" marks a contribution that another package or integration completes.
+
+| Level | Package | Waits for | Content | Rows and findings | Status |
+|---|---|---|---|---|---|
+| 1 | `check-runner-3` | – | Less repeated work, shorter heavy phases, shards of the archive exchange and of `replay/session_admin`, CPU time and footprint in `tests/oracle.py` | X16, A3 | accepted |
+| 1 | `vault-memory` | – | Sized envelope read, borrowed envelope text, scratch arena of the password check | A9, part of X23 X24 X25 | accepted |
+| 1 | `state-memory` | – | `json_outline`, BWS state decoded entry by entry | A8, part of X23 | accepted |
+| 1 | `delivery-evidence` | – | Check of status statements, rehearsal of the hosted run, omission inventory, split wiring test | D10, A11, part of D06 | accepted |
+| 2 | `archive-timing` | check-runner-3, vault-memory | Paired groups and verdicts in `scripts/bench.py`, archive cases, stricter commit sweep | A4, part of X19 | accepted |
+| 2 | `peer-memory` | check-runner-3, vault-memory | Order of the two reads in a real push, memory by role of two archives | part of X24 and A9 | accepted |
+| 3 | `sync-evidence-3` | archive-timing, state-memory | No second hash in a one-shot push, publication counts, bounds of the store and one-shot cases | A10, part of X23 X25 | accepted |
+| 4 | `final-evidence` | all other new packages | User documents, final archives and packaged transfer, complete rehearsal, all measurements except the suite time | X19 X23 X24 X25, D06 with its hosted part external | accepted |
+
+- All packages are dispatched together, and each starts when those it waits for have passed their own review. `integrate` follows after all of them.
+- `final-evidence` runs alone and decides X19, X23, X24 and X25. Measurements of the other packages are trials. A finding with code in one package and a measurement in another keeps its box empty until the measurement has passed.
+- Integration decides X16 with the three complete suites. If it changes `src`, `helper` or `scripts`, it repeats the archives and the measurements that the change can touch.
+- No package can finish the hosted part of D06.
+
+### Combined acceptance and deferrals
+
+Apply the [common gates](#common-gates-and-evidence). Preserve I166 and I174 coverage plus all new checks. The baseline includes 442 effective package checks, 53 test variants, 11 Lean kernels with 63 rejected mutants, 11 nonempty Veil results, 104 expected violations, 11 production replays with 55 rejected mutants, 25 four-role scenarios and both parser seeds (2,897 and 2,888 comparisons). Retain normal, sanitizer and optimized gates. For release comparisons use one warmup and 20 interleaved samples per case, matched fixtures, fake BWS and the immutable oracle. Record load, median, spread, peak RSS and paired results. Run on the busy host without waiting for quiet or stopping other work. Keep inconclusive results open and repeat the affected cases. Record exact tree, commands, terminal exits and complete sanitized logs in the matrix.
+
+**Only external deferral — D06.** Repeat the local oracle-denied vector rehearsal with every omitted comparison named and counted, and prove default mode still fails without the oracle. After an authorized push, record the first hosted workflow result, helper build and cold and restored cache evidence. Local rehearsal cannot close D06. No local finding is deferred. Run only Darwin arm64. Linux amd64 and arm64 retain compiler and artifact verification only. Intel Mac and Windows are closed by decision. No pushes, installation, publication or changes to `dist/`.
 
 ## Iteration 2 scope
 
@@ -296,13 +370,13 @@ Review invariants before coding. In Quint, `session-admin` models authorization,
 
 - [ ] **BWS execution and recovery.** Use V2 for every BWS push/pull, including defaults. Verify read retries, budgets, progress, preview and confirmation, preflight drift, ambiguity reconciliation, applied prefixes and atomic local pull. In `sync-run`, model plan pinning, persist-before-mutate, confirmed progress, crash and resume in Quint. Replay failure traces against Odin, including stale plans and a duplicate-apply mutant. Exchange interrupted checkpoints in both directions with the oracle on a fake provider, checking confirmed prefixes and no duplicate remote effects. Exercise read-only source bootstrap, target drift, merge and provenance, selected reset, exact adoption, durable metadata upgrade phases, orphan proofs and explicit prune acknowledgements.
 
-- [ ] **Delivery.** Preserve version injection and dev fallback, CI triggers, timeouts, pinned actions, secret scanning and check strength. Check `scripts/dev-e2e.sh`, both Homebrew scripts, packaging, release workflow, task shortcuts, README, current specs and agent instructions/skills. Verify offline archive contents, version, checksums, formula rendering and isolated smoke checks for the four supported release and Homebrew targets. Leave `dist/` untouched. No release, installation, push, tag or git configuration changes.
+- [ ] **Delivery.** Preserve version injection and dev fallback, CI triggers, timeouts, pinned actions, secret scanning and check strength. Check `scripts/dev-e2e.sh`, both Homebrew scripts, packaging, release workflow, task shortcuts, README, current specs and agent instructions/skills. Verify offline archive contents, version, checksums and formula rendering for the three supported release and Homebrew targets. Run isolated smoke checks on Darwin arm64 only. Leave `dist/` untouched. No release, installation, push, tag or git configuration changes.
 
 ## Common gates and evidence
 
 1. Use the AGENTS Raven placement checks before output or HOME changes. Capture output paths first. Set TMPDIR to the quoted physical path of `.raven/tmp` in every check shell. Keep generated files under `.raven` and disposable foreground binaries in `raven builds run`. Retain durable evidence outside the disposable run directory. Keep minimized regression traces under tests.
 2. Never touch live data, backups, configs or their keychain accounts. Never invoke installed kinko, including through mise enter/leave hooks. Disable hook activation for checks. Use absolute candidate and `~/.builds/kinko-oracle/kinko-go` paths captured before HOME isolation. Every process gets both `--kinko-dir` and `--config` plus matching `KINKO_DATA_DIR` and `KINKO_CONFIG` under a fresh private temporary root per scenario. Keep the real HOME for every process that can reach the keychain, because macOS otherwise opens a blocking dialog on the user's screen (see the workflow constraints). A private HOME is allowed only with the in-memory store or for commands that never reach the keychain. Use synthetic inputs, clean child environments, fake stores by default and cleanup limited to scenario-owned resources. Never inspect host secret values. Never change keychains or open dialogs. On macOS keep the real HOME for keychain-capable commands and /usr/bin/security. Use `KINKO_ORACLE_NO_KEYCHAIN=1` only for commands proven unable to reach the keychain.
-3. At integration run `mise run build`, `mise run lint`, `ODIN_CHECK_RELEASE=1 mise run verify:safety`, `mise run verify:packages`, `mise run verify:safety` and `mise run test`, integrating the relevant Odin unit, negative, differential, proof, model, replay and mutant checks. Compile checks/tests with `-o:none` and tests with `-vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`. Keep all prior supported coverage, including the 24 four-role scenarios, both parser seeds, 15 development scenarios plus F30, `gitleaks dir --redact .` and planted-value controls. Use `-o:speed` only for benchmarks, shipped binaries and the `ODIN_CHECK_RELEASE=1` release check.
+3. At integration run `mise run build`, `mise run lint`, `ODIN_CHECK_RELEASE=1 mise run verify:safety`, `mise run verify:packages`, `mise run verify:safety` and `mise run test`, integrating the relevant Odin unit, negative, differential, proof, model, replay and mutant checks. Compile checks/tests with `-o:none` and tests with `-vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`. Keep all prior supported coverage, including the 25 four-role scenarios, both parser seeds, 15 development scenarios plus F30, `gitleaks dir --redact .` and planted-value controls. Use `-o:speed` only for benchmarks, shipped binaries and the `ODIN_CHECK_RELEASE=1` release check.
 4. Run in the foreground through terminal exit. Poll yielded handles until exit. Do not start detached processes. Record command, revision, platform, final exit code, complete sanitized log path and covered rows. An incomplete log, absent oracle, unavailable platform or unrun check is never a pass. Keep the oracle immutable. Record Go fixture provenance without adding Go code.
 5. Benchmark available commands against the immutable `kinko-go.bin` directly using matching synthetic small and large vaults, warmups and repeated timings. Measure startup, unlock/KDF, get, show, export, set, import, backup, restore and sync planning using release binaries, plus peak memory and binary size. Investigate clear regressions and fix or justify them with evidence.
 6. On each audit, enter every confirmed finding, including low ones, with location, resolution, regression test and closure evidence. Replan all unfinished work together. Only audit commits. Finish when all rows are verified or justified in the design, all locally actionable findings are closed, cumulative checks and release build pass, delivery docs are current and the audited tree is clean.
@@ -659,3 +733,160 @@ All 21 end-to-end medians and RSS peaks were below Go's in this run. KDF subtrac
 - [ ] **A11, low quality, D10.** Correct `design-docs/specs/design-odin-session-admin.md:854–855` on native Linux and completed keychain scenarios, `design-odin-verification.md:555` on Linux CI running only vet, `design-odin-secrets-shell.md:684` on D03 recording native runs, and `design-odin-migration.md:7` on closure of A3 and A4. Check those statements against the workflow and I166–I179.
 
 **One-shot commit** At 10 and 1,000 entries I171 measured 1.039 and 8.498 ms against 0.097 and 5.697 ms for load plus plan. The additional 0.942 and 2.801 ms are unlikely to be noticeable in a command. At 10,000 entries the ratio fell to 0.849×. The control in `tests/bench/sync-run/main.odin` omits the durable lock, access revalidation and mutation reconstruction required by `src/sync/run/batch_send.odin`. Keep these checks. The two small ratios still miss the stated target. Measure the fixed lock cost separately before attributing the difference to planning.
+
+### 2026-12-30 — Iteration 3 planning
+
+Reconciled `ae1971b` and the six audit findings with the operator's timing requirements. Added X25 for the measured one-shot misses. Five parallel designs cover all seven partial rows. The serial contract will assign new packages after design review. D06 is the sole external dependency.
+
+### 2026-12-30 — Iteration 3 contract
+
+All five designs passed their reviews with low findings only, and these are corrected in the documents. The contract settles where they disagreed. The scratch memory of the password check is a `virtual.Arena` that ends with the call, `tests/oracle.py` has one writer, and `archive-timing` waits for `vault-memory`. It also has the six A11 corrections. The manifest adds eight pending packages on four levels and leaves the 32 accepted entries unchanged. The live gate keeps testing an unoptimized build; the [question about an optimized one](../../design-docs/user-qa/pending-optimized-live-gate.md) waits for the user and blocks nothing. Checks of documents and manifest are P15, the partial rehearsal of the design step is I180. No suite, proof, model, replay or measurement ran in this step.
+
+### 2026-12-30 — Iteration 3 contract revision
+
+The contract review found three mid and three low points. All are corrected, and packages, order and write paths stay as they were.
+
+- The check of `delivery-evidence` for one live scenario now has the path relative to `tests/scenarios`. The old one always ended with 2.
+- `check_publications.py` builds its mutant in a temporary directory of its own below the output root. The two groups can run at the same time, and `tests/oracle.py` accepts the program.
+- `tests/test_oracle.py` keeps exactly two live tests, because the rehearsal expects these names. New tests there work without the oracle.
+- Changed self-tests also run in vector mode in their own package. The field order of `oracle.Result` is the same in all documents.
+- `vault-memory` runs the safety checker for its directories. `state-memory`, `delivery-evidence` and `archive-timing` had the same gap for some of theirs and now do so too.
+
+The checks are P16. No suite, proof, model, replay or measurement ran.
+
+### 2026-12-30 — Iteration 3 wave 1 integration
+
+Accepted `check-runner-3`, `vault-memory`, `state-memory` and `delivery-evidence` after their reviews and the combined Darwin arm64 gate. The runner review's three findings are fixed. The foundation self-test uses a private peer stub and the archive package owns the one real peer registration. A repeated replay stop keeps the original termination and escalation state. The work report prints zero CPU time for empty groups in a report that recorded CPU. The split wiring test maps T25:70, T25:97 and T25:110 to `migration_and_damaged_metadata` and retains one thread. D10 and A11 are closed.
+
+The production build, package and safety checks, three-target compiler checks, normal and sanitizer tests, Lean, Quint, replay, differential tests and the real Gitleaks scan passed (I181–I183). The full suite took 526.98 s with six workers and two heavy places, at one-minute load 19.68 to 23.47. Its package phase took 487.77 s at load 20.77 to 26.46, with 2,907.09 slot seconds, 889.18 heavy seconds, 301.94 keychain seconds and 3,066.35 CPU seconds. It recorded 160 reuses and zero nested builds. The package phase was 350.23 s below its 838 s budget in this intermediate run. The result includes all 55 replay mutants, 63 Lean mutants, 104 expected model violations, 14 Veil verdicts, 25 four-role scenarios, both parser digests and the full archive corpus. The matching focused admin and archive runs and their forecast remain in I181. I183 gives waits by kind and the work comparisons with I166 and I174. Start loads in the historical runs were higher, so the wall-time difference alone does not quantify the runner changes. X16 and A3 need the three matched final-tree runs.
+
+I184 passed the partial vector rehearsal for foundation, archive, cli, cli-parser, delivery and secrets-shell with 62 named omission labels. Seatbelt denied both oracle files, and the default-mode control failed on exactly the two expected live tests. The final full rehearsal and first hosted run remain open under D06.
+
+The preserved I171 sync log finished with exit 0 and all 17 cases. Its 13 interleaved Odin-to-Go median ratios range from 0.018× to 0.795×. Heavy load and swapping rule out absolute comparisons with other runs. The newer state decoder, vault and runner files postdate the iteration 2 logs, so those logs remain historical evidence. The optimized gate, release and Homebrew archives, packaged memory results and release benchmarks were left to the final wave. The next dispatch can start `archive-timing` and `peer-memory`. `sync-evidence-3` and `final-evidence` retain their dependencies.
+
+### 2026-12-30 — Iteration 3 wave 2 integration
+
+Accepted `archive-timing` and `peer-memory` after the reviews and combined gate. The harness and peer CLI each register their new self-test once without resource holds. The archive benchmark program, iroh-transfer parity suite and existing covered registrations were preserved. The archive review found that a `program` case could declare `lines` even though the sample format records line deltas only for `run` cases. The validator now rejects that input, and the self-test exercises the rejection. All 51 checked-in benchmark cases still validate (I187).
+
+The iteration 3 wave 1 build and suite logs predate the new restore code, benchmark driver and tests. The production build, import checks, safety gate and one complete live suite ran on Darwin arm64 with Linux amd64 and arm64 compiler checks (I186). The full suite took 487.24 s at one-minute load 12.67 to 14.66. Its package phase used six workers and two heavy places and took 456.65 s at load 18.08 to 15.50. It recorded 2,684.17 slot seconds, 768.98 heavy seconds, 300.58 keychain seconds and 2,966.41 CPU seconds, with 160 reuses and zero nested builds. Heavy and keychain admission waits totaled 478.32 s and 87.45 s, respectively. The inventory retained every prior proof, model, replay and test variant, all 25 four-role scenarios, both parser digests and the full archive corpus. The archive and iroh-transfer suites passed in normal, AddressSanitizer and ThreadSanitizer modes. The real Gitleaks scan and its planted controls passed. X16 still requires the matched final-tree timing runs.
+
+The 60-block `restore-small` trial before batching the directory syncs measured 1.287× Go [1.231×, 1.309×] against 1.2×. After batching the data-file renames and retaining the separate completion marker sync, the 20-block trial measured 0.964× [0.893×, 1.077×]. The expanded fault sweep rejected all four commit mutants. The integrated quick benchmark measured both archive groups and ZipCrypto. The full X19 acceptance measurements remain with `final-evidence` (I188).
+
+The production iroh push regression observed exactly two locked vault reads, with the first snapshot closed before waiting and no read or lock for either refused connection. Each of the three design mutants failed its expected assertion. The reviewed 8, 32 and 64 MiB trials passed with lower sender and receiver footprints at every size. X24 awaits the same measurements on the final archive (I189).
+
+The operator's preserved sync log is I171. It contains a terminal exit 0 and all 17 cases. The 13 interleaved store medians were 0.018×–0.795× Go. The three 10,000-entry RSS misses and the two small-input commit misses remain part of that baseline. Heavy load and swapping make absolute timings incomparable across runs. The log predates the current decoder and password scratch changes, and `sync-evidence-3` has yet to add the publication counter, commit phases and limits. The long sync benchmark, final matched timing runs, optimized gate, final archives, full oracle-denied rehearsal and final packaged measurements were left to their assigned later wave. D06 still awaits the hosted run after an authorized push.
+
+### 2026-12-30 — Iteration 3 wave 3 integration
+
+Accepted `sync-evidence-3` after its independent review and the combined Darwin arm64 gate. The existing production command and provider registration covers this change. The counted fixture has one registration for its program, compiler checks and safety review, and each publication group runs once. The sync Quint witnesses and covered differential registration were retained. In the one-shot send path the fresh plan and its digest comparison still follow the second vault load under the durable lock, access revalidation and approval. Send-item construction uses the fresh plan to avoid rehashing the value. The executor and preflight retain their value checks, and the replay mutant still rejects removal of the digest comparison (I190, I191).
+
+The supplied `integrate-final.JS22LBsX` logs are complete historical evidence from iteration 2. Modification times show that the build, import, safety and full-test inputs changed afterward. The newer wave 2 suite also predates the sync runtime and fixture changes. The production build, import checks, safety gate and one complete live suite passed on the wave 3 tree (I190). The suite took 486.72 s at one-minute load 7.71 to 7.49. Its package phase took 460.12 s with six workers and two heavy slots, at load 13.37 to 8.75. It logged 2,594.36 slot seconds, 694.11 heavy seconds, 278.78 keychain seconds and 3,046.15 CPU seconds, with 160 reuses and zero nested builds. Heavy and keychain admission waits totaled 695.58 s and 101.19 s. The inventory retained the prior proof, model, replay and differential coverage, including 25 four-role scenarios and both parser digests. The fixture added three compiler checks and both publication groups, which used 59.80 and 109.72 slot seconds in the live suite, with zero heavy or keychain seconds.
+
+The I171 benchmark measured 17 cases and exited 0. The 13 interleaved store medians span 0.018× to 0.795× Go, including 0.021×, 0.018× and 0.661× for the 10,000-entry unchanged push, unchanged pull and online status. Their RSS ratios were 1.134×, 1.129× and 1.431×. One-minute load was 42.60 to 40.59, and heavy load and swapping make absolute times unsuitable for comparison with other runs. The benchmark predates the new decoder, vault scratch, phase accounting and acceptance bounds. Its ratios remain the historical baseline.
+
+The reviewed 20-block online status trial at 10,000 entries met both limits. The Odin-to-Go time ratio was 0.433× [0.431×, 0.436×] and the peak RSS ratio was 0.589×, with 139,706,368 and 237,305,856 bytes respectively. Both programs made two provider calls and zero mutations. The one-shot commit trial also passed all enforced bounds (I192).
+
+| Entries | I171 commit / load plus plan | Wave 3 commit / load plus plan, 95% interval | Wave 3 median lock-held time |
+|---:|---:|---:|---:|
+| 10 | 10.743× | 15.024× [14.492×, 15.728×] | 1.032 ms |
+| 1,000 | 1.492× | 1.255× [1.237×, 1.263×] | 4.650 ms |
+| 10,000 | 0.849× | 1.049× [1.044×, 1.054×] | 40.897 ms |
+
+The small-input delay bounds include a 2 ms allowance for durable locking and access checking, as specified in the design. Work ratios with the fixed costs removed were 1.015×, 1.009× and 1.011×. At 10,000 entries the CPU ratio was 1.023× [1.018×, 1.029×]. The one-minute load was 5.65 to 5.28 for commit and 6.02 to 3.72 for status. The matrix retains both as trials with samples and intervals.
+
+`final-evidence` is ready for dispatch. It still needs its own review, final-tree packaging and rehearsal, and the X19, X23, X24 and X25 measurements. This intermediate wave left the optimized gate, both archive layouts, packaged transfer and peer memory, archive and CLI limits, and the full current sync benchmark to the final wave. X16 still needs the matched one-worker and two six-worker runs on that final tree. Native verification ran on Darwin arm64 and compiler checks covered both Linux targets. The first hosted run still awaits an authorized push.
+
+### 2026-12-30 — Iteration 3 final integration
+
+Accepted `final-evidence` after its independent review with zero findings and the final combined gate. All 40 packages are accepted. No integration requests remained. The registration audit confirmed 22 check files, 29 program registrations, 18 parity suites and 11 replay adapters. The existing delivery registration runs the real secret scan, both handwritten and generated replay packages retain compiler coverage, and the prefix-aware folder-add snapshot and earlier matrix corrections remain present. Integration updated the manifest, plan, parity matrix, index and the delivery design's evidence checklist (I194–I202).
+
+The selected serial and six-worker suites used the same final tree and two available heavy slots. The start-load spread was 2.53 and the slower six-worker run met the 900 s ceiling at 564.15 s. Both complete inventories matched the serial result. The suite runs include the full live oracle inventory and retain all proof, model, replay, sanitizer and differential coverage from I190. The optimized gate took 260.84 s at one-minute load 14.90 to 8.10. It ran the release builds and optimized test suites. The unoptimized build, package verification and safety logs of I190 still cover unchanged compiler inputs.
+
+| Run | Full suite s | Load 1/5/15 min before to after | Package wall s | Slot s | CPU s | Heavy s | Keychain s | Reuses |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| one-retry | 1,697.06 | 9.69/16.33/17.32 to 5.64/6.46/7.54 | 1,661.91 | 1,660.70 | 2,608.84 | 427.11 | 196.25 | 160 |
+| six-repeat | 564.15 | 10.62/15.15/14.59 to 14.90/20.11/18.65 | 531.37 | 3,093.64 | 3,225.11 | 861.78 | 311.23 | 160 |
+| six-retry | 560.11 | 8.09/12.62/15.62 to 9.69/16.33/17.32 | 528.22 | 3,003.91 | 3,301.17 | 818.70 | 322.45 | 160 |
+| one | 2,038.50 | 29.75/18.72/12.66 to 4.62/10.17/12.14 | 1,997.29 | 1,995.97 | 2,767.26 | 539.80 | 265.27 | 160 |
+| six | 543.01 | 4.62/10.17/12.14 to 10.62/15.15/14.59 | 514.16 | 2,756.97 | 3,122.21 | 751.58 | 270.89 | 160 |
+
+Aggregate package-job waits, summed across jobs, are reported separately from execution.
+
+| Run | Dependency s | Slot s | Heavy s | Keychain s | Disk image s | Veil s | Lock s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| one-retry | 284,267.24 | 263,634.46 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| six-repeat | 77,551.89 | 77,481.61 | 753.59 | 87.76 | 10.06 | 7.29 | 0.71 |
+| six-retry | 77,181.04 | 76,884.12 | 801.43 | 93.48 | 10.94 | 2.15 | 0.43 |
+| one | 355,058.63 | 330,673.12 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| six | 67,328.79 | 67,163.00 | 576.59 | 85.79 | 9.74 | 11.99 | 0.30 |
+
+The six-worker wall spread was 0.7%. All three phases used one-retry 1,681.24 slot s, six-repeat 3,147.80 slot s, six-retry 3,058.16 slot s. The work reports compare the slower selected six-worker suite with I166 and I174. The historical full suites took 1,512.45 s and 1,636.43 s respectively. Current-only labels include the new checks and renamed sharded work. Historical load and swap differ, so elapsed-time differences also include host conditions.
+
+| Baseline | Prior total slot s | Current total slot s | Prior/current shared-label slot s | Current-only label slot s | Prior/current heavy s | Prior/current keychain s |
+|---|---:|---:|---:|---:|---:|---:|
+| I166 | 8,602.91 | 3,147.80 | 8,498.38 / 2,871.56 | 276.25 | 2,649.91 / 861.78 | 843.58 / 311.23 |
+| I174 | 9,400.25 | 3,147.80 | 9,299.31 / 2,871.56 | 276.25 | 2,954.60 / 861.78 | 991.11 / 311.23 |
+
+The operator's recovered `bench-sync-run.log` has terminal exit 0, all 17 cases, and 13 interleaved store medians of 0.018× to 0.795× Go. The one-minute load was 42.60 to 40.59 with heavy swapping. The timing record uses the interleaved ratios because absolute times are incomparable with earlier and later runs. That log predates iteration 3 and remains the I171 baseline. The later final-evidence runs cover the changed fixtures and runner, so no long sync command was duplicated.
+
+The final archive measurements settled both inconclusive small cases with the prescribed fresh samples. The 60-block backup and restore ratios were 0.991× [0.950×, 1.024×] and 1.090× [1.011×, 1.134×] Go. Adjusted large default-KDF restore was 0.746× [0.713×, 0.770×]. The final sync benchmarks met all store memory and timing limits, and the separate publication check passed both groups. One-shot work met the size-dependent bounds, including 1.065× [1.026×, 1.110×] CPU at 10,000 entries. Packaged peer memory passed at all three sizes. The [matrix](odin-migration-parity.md#evidence-register) points to the full comparison tables with medians, confidence intervals or sample ranges, peak bytes, load and historical references.
+
+Both archive layouts passed on Darwin arm64, Linux amd64 and Linux arm64. Packaged loopback execution covered Darwin arm64. Linux verification covered compiler, archive and linkage checks. The full local rehearsal passed with the Go oracle denied and reported all 78 named omissions. The original CLI run measured `version` at 1.026× Go with medians of 3.583 and 3.493 ms at one-minute load 4.97 to 5.13. Independent review measured 0.710× at load 2.29. Both results remain in I199. This startup target observation belongs to CLI delivery and is separate from the archive, peer and sync verdicts.
+
+The first hosted run, including the helper build and cold and restored cache evidence, still awaits an authorized push under D06. The optimized gate here is the existing release safety gate. The separate question of running the whole live differential gate at `-o:speed` remains with the user. After matrix and plan edits, documentation policy and Gitleaks were checked again.
+
+### 2026-12-30 — Iteration 3 audit
+
+**Decision** Keep the migration active. The combined tree based on `ae1971b` passed its build and functional checks. All 40 work packages remain accepted. A3, A4 and A8–A11 met their iteration 3 criteria. D08, D09 and D10 have local follow-up work. D06 still depends on an authorized push. The audit changed only the plan and parity matrix.
+
+#### Audit findings
+
+- [ ] **A12, mid verification, D10.** `tests/documentation.py` reads the plan and matrix only from `impl-plans/active/`. In I207 the required move to `completed/` broke the policy called by `tests/repository_policy.py`. Resolve both files from one directory, exercise active and completed layouts, reject missing or mixed records and check the links from the index and designs after the move. Run the policy and full test task on the completed layout before closing.
+- [ ] **A13, mid quality, D08 and D09.** `scripts/build-target.sh` leaves absolute checkout paths in the Odin executable. I206 counted 184 references on Darwin arm64 and 186 on each Linux target in each layout, including the user home prefix for the checkout build. The other build used identical source bytes under a different root. Only the CLI differed in each pair of archives. Map local source and compiler prefixes to stable names, check both executables for local prefixes in `tests/release_scripts.py` and compare archives built from different directories for all three targets. Preserve diagnostics and native smoke tests.
+- [ ] **A14, low quality, D10.** `design-docs/user-qa/pending-optimized-live-gate.md` still presents a missed target as current and 76–161 s savings as established. Those figures come from a simulation of older busy-host runs. Include the passing 564.15 and 560.11 s measurements under the existing rule, label the savings as projections and leave the optimization decision with the user. No timing at the historical load of 50 is implied.
+- [ ] **A15, low quality.** The staged whitespace check reported one extra blank line at the end of each of `tests/parity/foundation/json_outline_test.odin`, `tests/parity/sync-plan/state_memory_test.odin` and `tests/parity/sync-plan/test_memory_mutants.py`. Remove the surplus newlines and check the complete iteration diff against `ae1971b`. The diagnostic exited 2 (`.raven/tmp/audit3.eKLr4gKX/diffcheck.log`). The tests themselves passed.
+
+#### Evidence and scope
+
+I203–I205 cover the 70 production and 75 test files at `main@0e4fdef`, 608 tests plus TestMain, 150 subtest sites and 143 JSON names. Four indirect mappings use the synthetic provider (T08:44), grouped dispatch cases (T11:69) and repository policy (T31). No Go source or tooling remains. The vendored slap sources match the sibling checkout. CR-01 through CR-12 passed with the fixes and failed by assertion when each old behaviour was restored privately.
+
+The fresh Darwin arm64 suite took 484.03 s. All three phases matched the upstream live inventory. The reviewed optimized gate (245.37 s) used the same pre-audit tree digest `ee6dc124ee85b2ce984f07c45c4276cec99d37e6ff188f667bbab678954b448c`. The live suite ran both CLI seeds and 25 scenarios with four role combinations. All 11 Lean kernels have production callers and rejected 63 mutants. The 11 Quint models produced 14 exhaustive checks with nonzero exploration and 104 expected counterexamples. All 11 production adapters met coverage across 7,148 generated and 14 fixed traces and rejected 55 mutants. These checks cover the extracted decisions and modeled transitions. Native integration on Darwin exercises the real files, child processes, keychain and loopback. Linux evidence covers compilation and artifacts only.
+
+I208 reuses the completed store, packaged peer and publication runs. At 10,000 entries, unchanged push, unchanged pull and online status used 0.619×, 0.617× and 0.572× Go's peak RSS. The corresponding wall ratios were 0.008×, 0.009× and 0.425×. At 10 and 1,000 entries, commit took 0.883 and 5.513 ms against 0.089 and 3.883 ms for first load plus plan (9.949× and 1.420×). The measured lock alone took 0.732 and 0.771 ms. Subtracting fixed costs left 1.016× and 1.008× the comparable work. Both met the documented 1.2× work plus 2 ms delay bound. At 10,000 entries the original wall and CPU ratios passed at 1.095× and 1.065×. The small-input fixed cost is under a millisecond per transfer at these medians.
+
+#### Fresh iteration 3 release comparisons
+
+A temporary driver ran `scripts/bench.py` with the freshly built Darwin arm64 CLI and the pinned Go binary. The release CLI matched the packaged checkout build byte for byte at 5,036,536 bytes against Go's 6,376,562 bytes. The optional iroh helper adds 3,719,384 bytes. Sync preview measured a new pull with a fake BWS provider and `--dry-run`. Both programs made two provider calls and zero mutations per preview. Unlock includes password derivation. The paired archive control isolates one derivation with its own command overhead.
+
+Load is the one-minute average at each end. Ratios use medians and paired 10,000-draw bootstrap intervals. The initial small minimal-KDF intervals crossed 1.2×. Only the two independent 60-pair repeats decide those limits. Both passed. Odin used 0.406 ms more on small backup and 1.055 ms more on small restore, with CPU ratios below 0.8×. The additional archive flush and restore directory syncs protect durability and remain justified (V11 and the [archive comparison rules](../../design-docs/specs/design-odin-folder-archive.md#acceptance-of-a4)). After control subtraction, default-KDF large restore took 154.005 versus 214.784 ms, 0.717× [0.705, 0.749]. Every raw peak was below Go's. The measured startup interval also resolves the earlier 1.026× observation.
+
+| Case | Pairs | Load before / after | Odin / Go ms | Median ratio [95% interval] | Peak RSS bytes, Odin / Go |
+|---|---:|---:|---:|---:|---:|
+| `cli-version` | 60 | 4.91 / 4.91 | 2.013 / 2.567 | 0.784× [0.772, 0.796] | 2,949,120 / 7,438,336 |
+| `cli-get-help` | 60 | 4.91 / 4.91 | 2.013 / 2.727 | 0.738× [0.716, 0.769] | 2,834,432 / 8,126,464 |
+| `get-10-keys` | 20 | 4.91 / 4.59 | 14.907 / 15.683 | 0.951× [0.874, 0.971] | 3,637,248 / 8,716,288 |
+| `show-10-keys` | 20 | 4.59 / 4.59 | 14.946 / 15.432 | 0.969× [0.930, 0.995] | 3,620,864 / 8,617,984 |
+| `export-10-keys` | 20 | 4.59 / 4.59 | 14.872 / 15.335 | 0.970× [0.950, 1.000] | 3,604,480 / 8,634,368 |
+| `set-10-keys` | 20 | 4.59 / 4.59 | 18.727 / 19.030 | 0.984× [0.967, 0.999] | 3,751,936 / 8,830,976 |
+| `import-10-lines` | 20 | 4.59 / 4.59 | 18.698 / 19.317 | 0.968× [0.942, 0.985] | 3,850,240 / 8,863,744 |
+| `unlock-10` | 20 | 4.59 / 4.31 | 81.398 / 112.802 | 0.722× [0.716, 0.727] | 71,090,176 / 76,775,424 |
+| `sync-preview-10` | 20 | 4.04 / 4.04 | 55.508 / 89.995 | 0.617× [0.610, 0.627] | 70,729,728 / 77,938,688 |
+| `get-10000-keys` | 20 | 4.04 / 3.80 | 16.454 / 17.183 | 0.958× [0.937, 0.969] | 7,307,264 / 13,451,264 |
+| `show-10000-keys` | 20 | 3.80 / 3.60 | 16.393 / 17.418 | 0.941× [0.918, 0.954] | 7,421,952 / 13,434,880 |
+| `export-10000-keys` | 20 | 3.60 / 3.55 | 16.662 / 17.682 | 0.942× [0.933, 0.959] | 7,421,952 / 13,484,032 |
+| `set-10000-keys` | 20 | 3.55 / 3.35 | 22.294 / 23.515 | 0.948× [0.937, 0.958] | 8,110,080 / 16,318,464 |
+| `import-10000-lines` | 20 | 3.35 / 3.35 | 23.711 / 24.730 | 0.959× [0.948, 0.982] | 12,255,232 / 16,334,848 |
+| `unlock-10000` | 20 | 3.35 / 3.07 | 81.371 / 111.774 | 0.728× [0.718, 0.733] | 71,090,176 / 76,808,192 |
+| `sync-preview-10000` | 20 | 3.07 / 2.75 | 146.868 / 251.409 | 0.584× [0.579, 0.588] | 70,729,728 / 164,970,496 |
+| `archive-minimal-kdf/backup-large` | 20 | 2.75 / 2.50 | 50.458 / 81.553 | 0.619× [0.611, 0.631] | 25,755,648 / 75,808,768 |
+| `archive-minimal-kdf/backup-small` | 20 | 2.75 / 2.50 | 4.863 / 4.292 | 1.133× [1.098, 1.386] | 3,833,856 / 8,617,984 |
+| `archive-minimal-kdf/control` | 20 | 2.75 / 2.50 | 3.802 / 4.593 | 0.828× [0.774, 0.899] | 3,686,400 / 8,404,992 |
+| `archive-minimal-kdf/restore-large` | 20 | 2.75 / 2.50 | 158.040 / 218.859 | 0.722× [0.717, 0.725] | 77,824,000 / 114,491,392 |
+| `archive-minimal-kdf/restore-small` | 20 | 2.75 / 2.50 | 10.057 / 9.244 | 1.088× [0.957, 1.271] | 3,784,704 / 8,585,216 |
+| `archive-default-kdf/backup-large` | 20 | 2.50 / 2.34 | 99.018 / 162.525 | 0.609× [0.605, 0.625] | 92,864,512 / 142,868,480 |
+| `archive-default-kdf/backup-small` | 20 | 2.50 / 2.34 | 54.736 / 85.748 | 0.638× [0.630, 0.646] | 70,942,720 / 76,759,040 |
+| `archive-default-kdf/control` | 20 | 2.50 / 2.34 | 52.519 / 85.561 | 0.614× [0.609, 0.622] | 70,778,880 / 76,513,280 |
+| `archive-default-kdf/restore-large` | 20 | 2.50 / 2.34 | 206.364 / 300.007 | 0.688× [0.678, 0.707] | 144,916,480 / 198,344,704 |
+| `archive-default-kdf/restore-small` | 20 | 2.50 / 2.34 | 60.744 / 92.754 | 0.655× [0.640, 0.672] | 70,893,568 / 76,562,432 |
+| `archive-minimal-kdf repeat/backup-small` | 60 | 2.44 / 2.44 | 4.642 / 4.236 | 1.096× [1.070, 1.116] | 3,833,856 / 8,486,912 |
+| `archive-minimal-kdf repeat/restore-small` | 60 | 2.33 / 2.33 | 9.014 / 7.959 | 1.133× [1.098, 1.179] | 3,784,704 / 8,634,368 |

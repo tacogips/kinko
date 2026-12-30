@@ -125,6 +125,7 @@ preflight     :: proc(env: ^Env) -> fault.Error
 delete_wrap_key     :: proc(env: ^Env, dir: string) -> fault.Error
 delete_wrap_key_for :: proc(env: ^Env, dir: string, meta: ^vault.Meta) -> fault.Error
 verify_password     :: proc(env: ^Env, dir, password: string, dek: ^vault.Dek) -> (result: Password_Result, err: fault.Error)
+verify_password_in  :: proc(env: ^Env, dir, password: string, dek: ^vault.Dek, scratch: mem.Allocator) -> (result: Password_Result, err: fault.Error)
 ```
 
 On any error `dek` is all zero. `warnings` may be nil.
@@ -372,8 +373,11 @@ As in Go, a signal during the prompt ends the process without restoring echo. Se
 | Result | Text | Code |
 |---|---|---|
 | `Unreadable` | `cannot verify password: ...` | 1 |
+| `Unreadable`, no memory for the derivation | `out of memory` | 1 |
 | `Wrong` | `password verification failed` | 10 |
 | `Invalid_Metadata` | `vault password metadata is invalid` | 14 |
+
+`verify_password` runs `verify_password_in` with a `virtual.Arena` of its own and destroys it before it returns, so the 64 MiB of the derivation do not stay in the command arena. Tests call the second form. Go has no result for lack of memory; until iteration 3 kinko reported it as invalid metadata. See [Password check](design-odin-sync-iroh.md#password-check).
 
 Migration and explosion use their own texts and call the vault unwrap directly.
 
@@ -762,7 +766,7 @@ One test per Go test, with the same name, in `tests/parity/session` (T43), `test
 
 Run Odin and the oracle against two copies of the same temporary vault and compare stdout, stderr, exit code and the resulting files, except for random and time fields. Cover the exit-code rows above that need no fault. Then swap the binaries on one vault, in both directions, for `unlock`, `status`, `config set`, `password change` and `lock`.
 
-The keychain part runs only on macOS with the real `HOME` and a temporary data directory, and deletes its items. Linux needs a private `dbus-daemon` with `gnome-keyring-daemon --unlock`. Until that runs (D03), the matrix must show the Linux store as unverified.
+The keychain part runs only on macOS with the real `HOME` and a temporary data directory, and deletes its items. Linux needs a private `dbus-daemon` with `gnome-keyring-daemon --unlock`. The project does not run it: by the 2026-12-29 decision D03 covers compiler and artifact checks only.
 
 ## Quint model
 
@@ -851,8 +855,8 @@ Targets: no case slower than Go by more than 10 percent, and peak memory not abo
 
 - The token holds the data key encrypted under a key in the OS store. Another program of the same user that can read both can open the session. Go has the same property.
 - Expiry uses the wall clock. Setting the clock back extends a bounded session.
-- The D-Bus client ran against scripted peers on Darwin. The Linux Secret Service adapter passed compiler checks for its targets and still needs native runtime verification.
-- The session suite uses a fake store or an injected macOS runner. Live Odin keychain operations and cross-binary session reuse await the command scenarios.
+- The D-Bus client ran against scripted peers on Darwin. The Linux Secret Service adapter passed compiler checks for its targets and is not run by the project (D03).
+- The session suite uses a fake store or an injected macOS runner. The four-role scenarios in `tests/scenarios/admin` check live keychain operations and session reuse between Go and Odin on Darwin arm64 (I166).
 - Wiping covers memory that kinko owns. It does not cover pipe buffers in the kernel, the terminal, or the `security` process.
 
 ## Shared interfaces

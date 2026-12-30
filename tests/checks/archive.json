@@ -18,9 +18,9 @@
   }],
   "scripts": [
     ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/archive", "tests/parity/archive", "tests/bench/archive"],
-    ["python", "-B", "tests/parity/archive/test_exchange.py"],
+    {"argv": ["python", "-B", "tests/parity/archive/test_exchange.py"], "shards": true},
     ["python", "-B", "tests/parity/archive/test_commit_mutants.py"],
     ["python", "-B", "tests/parity/archive/test_read_mutants.py"],
-    {"argv": ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/archive", "--reference-only"], "needs": ["keychain"]}
+    {"argv": ["python", "-B", "tests/differential.py", "--scenarios", "tests/scenarios/archive", "--reference-only"], "needs": ["keychain"], "covered_by": "cli"}
   ]
 }

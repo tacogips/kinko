@@ -206,11 +206,24 @@ commit_restored :: proc(sys: ^storage.System, data_dir: string, r: ^Restored, al
 		if err.kind != .None do return wrap_path(a, err, fault.EXIT_IO, "stage restore file ", name)
 		staged[i] = tmp
 	}
-	for name, i in VAULT_FILES {
-		outcome, err := storage.commit_file(sys, staged[i], final[i], a)
-		replaced[i] = outcome != .Not_Replaced
-		if err.kind != .None do return wrap_path(a, err, fault.EXIT_IO, "commit restore file ", name)
+	marker :: len(VAULT_FILES) - 1
+	files := VAULT_FILES
+	data_outcomes: [marker]storage.Replace_Outcome
+	data_err := storage.commit_files(sys, dir, staged[:marker], final[:marker], data_outcomes[:], a)
+	for outcome, i in data_outcomes do replaced[i] = outcome != .Not_Replaced
+	if data_err.kind != .None {
+		name := files[marker - 1]
+		for outcome, i in data_outcomes {
+			if outcome == .Not_Replaced {
+				name = files[i]
+				break
+			}
+		}
+		return wrap_path(a, data_err, fault.EXIT_IO, "commit restore file ", name)
 	}
+	marker_outcome, marker_err := storage.commit_file(sys, staged[marker], final[marker], a)
+	replaced[marker] = marker_outcome != .Not_Replaced
+	if marker_err.kind != .None do return wrap_path(a, marker_err, fault.EXIT_IO, "commit restore file ", files[marker])
 	success = true
 	return {}
 }

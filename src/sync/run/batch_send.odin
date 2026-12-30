@@ -91,7 +91,8 @@ send_items :: proc(w: ^Work, a: mem.Allocator) -> ([]provider.Mutation, fault.Er
 	items, ae := make([]provider.Mutation, len(w.plan.actions), a)
 	if ae != nil do return nil, fault.out_of_memory()
 	for &action, i in w.plan.actions {
-		item, err := make_mutation(w, &action, false, a)
+		// The plan pins each value in this same, still-open snapshot.
+		item, err := make_mutation(w, &action, false, a, just_planned = true)
 		if err.kind != .None {
 			delete(items, a)
 			return nil, err

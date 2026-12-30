@@ -138,9 +138,9 @@ class Command:
         return Path(self.logs[index].name).read_bytes()
 
     def finish(self, seconds=60, *, check_lock=True):
-        peak = oracle._reap(self.process, time.monotonic() + seconds)
+        usage = oracle._collect(self.process, time.monotonic() + seconds)
         result = oracle.Result(self.process.returncode, self.output(), self.output(1), self.started,
-                               datetime.now(timezone.utc), time.monotonic() - self.initial, peak)
+                               datetime.now(timezone.utc), time.monotonic() - self.initial, *usage)
         wait_for(lambda: not group_members(self.pid), "a transfer child was left behind", 5)
         if check_lock:
             check_locks(self.root)
@@ -733,13 +733,101 @@ def benchmarks(place, binary, helper):
               f"range {min(values):.4f}–{max(values):.4f}s, peak process RSS {max(memory[name])} bytes")
 
 
-def main():
+def memory_verdict(old, new):
+    if any(sample.footprint_bytes <= 0 for archive in (old, new)
+           for samples in archive.values() for sample in samples):
+        return "failed: peak footprint is unavailable"
+    old_sender, new_sender = ([sample.footprint_bytes for sample in archive["sender"]]
+                              for archive in (old, new))
+    if statistics.median(new_sender) >= statistics.median(old_sender):
+        return "failed: sender median footprint did not decrease"
+    if max(new_sender) >= min(old_sender):
+        return "failed: sender footprint ranges overlap or touch"
+    old_receiver, new_receiver = (statistics.median(sample.footprint_bytes for sample in archive["receiver"])
+                                  for archive in (old, new))
+    if new_receiver * 100 > old_receiver * 102:
+        return "failed: receiver median footprint increased by more than 2%"
+    if statistics.median(sample.peak_bytes for sample in new["sender"]) >= statistics.median(
+            sample.peak_bytes for sample in old["sender"]):
+        return "inconclusive: sender median RSS did not decrease"
+    return "passed"
+
+
+def memory_trial(before, install, size):
+    def show_load(when):
+        load = " ".join(f"{value:.2f}" for value in os.getloadavg())
+        print(f"{size} MiB load {when}: {load}", flush=True)
+
+    show_load("before")
+    try:
+        with ExitStack() as stack:
+            _, old, _ = stack.enter_context(staged(before, False))
+            place, new, helper = stack.enter_context(staged(install, False))
+            helper = helper.resolve()
+            binaries = {"OLD": old, "NEW": new}
+            helpers = {}
+            for archive, binary in binaries.items():
+                beside = binary.resolve().with_name("kinko-iroh")
+                if beside != helper:
+                    beside.unlink(missing_ok=True)
+                    os.link(helper, beside)
+                helpers[archive] = beside
+            pair = Pair(stack, place, new, helpers["NEW"])
+            pair.call(pair.sender, "set", "--shared", stdin=size_data(size * 1024**2, 32))
+            samples = {archive: {"sender": [], "receiver": []} for archive in binaries}
+
+            for round_number in range(6):
+                order = ("OLD", "NEW") if round_number % 2 == 0 else ("NEW", "OLD")
+                for archive in order:
+                    binary = binaries[archive]
+                    with pair.send("--select-key=glob:LOOPBACK_BULK_*",
+                                   binary=binary, inspect=False) as (sender, ticket):
+                        sender.inspect(helpers[archive])
+                        received = pair.pull(ticket, "--dry-run", binary=binary, text=USED)
+                        sent = check(sender.finish(), text=b"delivered=true")
+                    if round_number:
+                        samples[archive]["sender"].append(sent)
+                        samples[archive]["receiver"].append(received)
+
+        for archive, roles in samples.items():
+            for role, results in roles.items():
+                summaries = []
+                for metric, field in (("footprint", "footprint_bytes"), ("RSS", "peak_bytes")):
+                    values = [getattr(result, field) for result in results]
+                    summaries.append(f"{metric} median {statistics.median(values)}, "
+                                     f"min {min(values)}, max {max(values)} bytes")
+                print(f"{size} MiB {role} {archive}: " + "; ".join(summaries))
+        verdict = memory_verdict(samples["OLD"], samples["NEW"])
+        print(f"{size} MiB: {verdict}")
+        return 0 if verdict == "passed" else 1
+    finally:
+        show_load("after")
+
+
+def parse_args(argv=None):
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--install", type=Path, help="directory containing an unpacked release archive")
     parser.add_argument("--bench", action="store_true", help="measure release executables, 20 samples per case")
-    args = parser.parse_args()
+    parser.add_argument("--memory", action="store_true", help="compare memory by role across two release archives")
+    parser.add_argument("--before", type=Path, help="unpacked baseline release archive for --memory")
+    parser.add_argument("--size", type=int, choices=(8, 32, 64), help="payload size in MiB for --memory")
+    args = parser.parse_args(argv)
+    if args.memory:
+        if args.bench:
+            parser.error("--memory and --bench cannot be combined")
+        if args.before is None or args.install is None or args.size is None:
+            parser.error("--memory requires --before, --install and --size")
+    elif args.before is not None or args.size is not None:
+        parser.error("--before and --size require --memory")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, interrupted_signal)
+    if args.memory:
+        return memory_trial(args.before, args.install, args.size)
     with staged(args.install, args.bench) as (place, binary, helper):
         if args.bench:
             benchmarks(place, binary, helper)
@@ -752,4 +840,4 @@ if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "--wire-probe":
         forward_wire(sys.argv[2], Path(sys.argv[3]), sys.argv[4])
     else:
-        main()
+        sys.exit(main())

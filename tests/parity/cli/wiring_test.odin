@@ -147,7 +147,7 @@ folder_hold_and_admin_mount_guard :: proc(t: ^testing.T) {
 
 @(test)
 admin_password_migration_and_doctor :: proc(t: ^testing.T) {
-	// T11:477, :491, :509; T15:266; T25:70, :97, :110.
+	// T11:477, :491, :509; T15:266.
 	f: Fixture
 	defer destroy(&f)
 	if !setup(t, &f, true) do return
@@ -168,13 +168,31 @@ admin_password_migration_and_doctor :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, vault.set_meta_text(&meta, &meta.machine_id, ""), nil) do return
 	_, err = vault.save_meta(&f.sys, dir, &meta, a)
 	if !expect(t, err, 0) do return
+	expect(t, invoke(&f, next, "migration", "-y", "--json"), 0)
+}
+
+@(test)
+migration_and_damaged_metadata :: proc(t: ^testing.T) {
+	// T25:70, :97, :110.
+	f: Fixture
+	defer destroy(&f)
+	if !setup(t, &f, true) do return
+
+	a := context.allocator
+	dir := f.bench.rt.opts.data_dir
+	meta, err := vault.load_meta(&f.sys, dir, a)
+	if !expect(t, err, 0) do return
+	defer vault.destroy_meta(&meta)
+	if !testing.expect_value(t, vault.set_meta_text(&meta, &meta.machine_id, ""), nil) do return
+	_, err = vault.save_meta(&f.sys, dir, &meta, a)
+	if !expect(t, err, 0) do return
 	expect(t, invoke(&f, "", "migration", "--json"), 0)
 	testing.expect(t, strings.contains(out(&f), "\"mode\": \"preview\"") || strings.contains(out(&f), "\"mode\":\"preview\""))
 	testing.expect(t, strings.contains(out(&f), "assign-machine-id"))
 	expect(t, invoke(&f, "wrong\n", "migration", "-y", "--json"), 10, "")
 	lock: storage.Lock
 	if !expect(t, storage.acquire_mutation_lock(&f.sys, dir, &lock, a), 0) do return
-	expect(t, invoke(&f, next, "migration", "-y", "--json"), 12, "")
+	expect(t, invoke(&f, PASSWORD_LINE, "migration", "-y", "--json"), 12, "")
 	storage.release_lock(&lock)
 	for edit in 0..<4 {
 		changed, clone_err := vault.clone_meta(&meta, a)
@@ -188,10 +206,10 @@ admin_password_migration_and_doctor :: proc(t: ^testing.T) {
 		}
 		_, err = vault.save_meta(&f.sys, dir, &changed, a)
 		if !expect(t, err, 0) do return
-		expect(t, invoke(&f, next, "migration", "-y", "--json"), 14, "")
+		expect(t, invoke(&f, PASSWORD_LINE, "migration", "-y", "--json"), 14, "")
 	}
 	_, err = vault.save_meta(&f.sys, dir, &meta, a)
 	if !expect(t, err, 0) do return
-	expect(t, invoke(&f, next, "migration", "-y", "--json"), 0)
+	expect(t, invoke(&f, PASSWORD_LINE, "migration", "-y", "--json"), 0)
 	testing.expect(t, strings.contains(out(&f), "apply") && strings.contains(out(&f), "assign-machine-id"))
 }

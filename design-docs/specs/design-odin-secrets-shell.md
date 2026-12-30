@@ -681,7 +681,7 @@ Commands that check the password are measured apart, because Argon2 dominates th
 | Import scanning is linear | same results, no quadratic time |
 | Old parser texts of six Go tests are replaced by the public ones | the released program never prints the old texts |
 
-Unverified so far: execution on Linux, and prompts on a real terminal (the oracle was run without one). Native Linux runs are recorded under D03.
+Tests cover prompts on a pseudo-terminal. The oracle was run without a terminal, so prompts were not compared live. The project does not run kinko on Linux; D03 records the compiler and artifact checks.
 
 ### Shared interfaces
 

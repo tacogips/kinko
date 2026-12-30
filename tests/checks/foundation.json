@@ -51,7 +51,7 @@
     }
   ],
   "scripts": [
-    {"argv": ["python", "-B", "tests/test_package_checks.py"], "heavy": true, "needs": ["veil"]},
+    {"argv": ["python", "-B", "tests/test_package_checks.py"], "shards": true},
     [
       "python",
       "-B",

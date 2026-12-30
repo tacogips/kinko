@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tomllib
 
+import documentation
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from odin_paths import _root as odin_build_root
 from package_checks import odin_imports, strip_comments
@@ -290,11 +292,13 @@ def findings(root):
     )
     yield from slap_findings(root / "slap")
     yield from active_workflow_findings(root)
+    yield from documentation.findings(root)
     yield from machine_data_findings(root)
 
 
 def self_test():
     cases = ROOT / "tests/policy_cases"
+    yield from documentation.self_test(cases / "status")
     for group, function in (("stream", lambda n, s: stream_findings(s)), ("sync", sync_findings),
                             ("workflow", workflow_findings), ("platform", platform_findings),
                             ("rust", rust_source_findings), ("cargo", cargo_findings),

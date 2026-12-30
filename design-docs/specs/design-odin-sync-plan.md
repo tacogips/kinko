@@ -234,7 +234,8 @@ A provider that cannot be reached later still works. `build_plan(.Pull)` needs t
 - The other strings of a pin and an identity (boundary identity, realm, machine, endpoint, attribute names) are borrowed from the context. `build_plan` clones the strings of the context once and uses this copy for the whole plan.
 - `Plan` owns all its strings. `build_plan` clones the identity of each selected entry, also of those that come only from the vault or the state. So a plan stays valid when the executor changes the vault, replaces the stored state or closes the provider. Reasons are static texts.
 - `infer_context` and `state_context` return clones too.
-- `Stored.doc` borrows from `Stored.text`, and `State` from both and from the context. Keep them until the new state is written.
+- `Stored.doc` borrows from `Stored.text`, and `State` from both and from the context. Keep them until the new state is written. `Stored.text` borrows from the open snapshot, so neither may outlive it.
+- The BWS format decodes state and notes entry by entry in scratch memory that it releases at once. `Stored.doc` is an outline: an entry is one node with its raw text and without children. The [memory of the state decoder](design-odin-sync-run.md#memory-of-the-state-decoder-x23) replaces everything that this document says about the inside of `open_state`, `read_state`, `write_state` and `forget`.
 - A policy works on a copy of `actions` and assigns the result at the end. After an error the plan is unchanged.
 - Failed allocations return the static `Out_Of_Memory` error.
 - The state text contains key names, paths and value hashes, but no values. It needs no wiping. The config that contains it is encrypted and handled by the vault area.

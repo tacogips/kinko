@@ -826,7 +826,9 @@ Notes:
 
 ## Dev Task Shortcuts
 
-`mise.toml` includes local helper commands with isolated paths under `/tmp/kinko-dev`.
+`mise.toml` includes local helper commands with isolated paths under
+`${TMPDIR:-/tmp}/kinko-dev` by default. Set `KINKO_DEV_ROOT` to use another
+development directory.
 
 ```bash
 mise run dev-init
@@ -895,7 +897,8 @@ kinko get <key> [--reveal]
 kinko show [--reveal] [--all-scopes]
 kinko profile list
 kinko path prune-missing [--all-profiles] [--yes|-y] [--json]
-kinko config show|set <key> <value>
+kinko config show
+kinko config set <key> <value>
 kinko doctor
 kinko migration [--yes|-y] [--json]
 kinko peer id

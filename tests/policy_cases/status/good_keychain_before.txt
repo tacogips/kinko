@@ -1,0 +1,2 @@
+{"keychain": false}
+Live Odin keychain operations and cross-binary session reuse await the command scenarios.

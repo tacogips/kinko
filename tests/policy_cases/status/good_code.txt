@@ -1,0 +1,4 @@
+{"open": ["A3", "A4", "D06"]}
+The old text `closes the audit findings A1 to A7` was wrong.
+
+| Hosted | `hosted` with `run`, `job` or `CI`, later `passed` |
