@@ -9,6 +9,8 @@ Since 2026-12-31 `mise run verify:formal` runs every proof, model and replay thr
 - **Reuse.** Raven keeps a pass until one of its inputs changes. Each replay declares in `raven.json` that it reads nothing but its traces.
 - **Strength.** `tests/checks` stays the declaration of the formal work. `scripts/formal_plan.py` fails if `raven.json` leaves out a proof, invariant, witness, run, replay or checked-in trace, or lowers samples, traces, steps or the seed. It also requires that the text of each control occurs exactly once, so that controls do not go stale between two runs.
 - **Controls.** Deliberate faults run with `mise run test:controls`, after a change to a check, its model or the replaced lines, and before a release.
+- **Proof coverage.** On 2026-12-31 every single-token fault of the ten kernels was compared with the proofs: other operators, constants, enum values and removed negations. The first run missed 342 of 1034 valid faults, for example `Delivered` and `Unclear` exchanged in `ending_of`. The tests compared the sync tables with Go already, but no theorem stated them. Each kernel now has theorems for its complete result, named `*_table` or `*_iff`, and each has a control. The repeated run misses 13, none of which changes a result: two names for one number, or `>` for `>=` where both give the same value. Repeat this comparison for a new or changed kernel.
+- **Replay coverage.** The generated traces reach every action and outcome of every replayed model.
 - **Disk.** Replays use a `storage.System` whose `flush` does nothing. The default is unchanged and forces the data onto the disk. In the measured replay these waits took about 80% of the time: `iroh_send` went from 285 s to 10 s, `sync_run` from 283 s to 15 s.
 
 ## Overview

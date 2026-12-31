@@ -59,6 +59,11 @@
           "find": "return VALUE_SAFE",
           "replace": "return ARGV",
           "theorem": "auto_never_argv"
+        },
+        {
+          "find": "return READ_ONLY",
+          "replace": "return UNAVAILABLE",
+          "theorem": "choose_table"
         }
       ]
     }

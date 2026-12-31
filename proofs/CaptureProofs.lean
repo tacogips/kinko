@@ -51,3 +51,30 @@ theorem exited_is_never_killed (s : State) (e f : UInt8) (h : s.reaped = true) :
     must_kill (step (step s e) f) = false := by
   have h2 := (monotone (step s e) f).1 ((monotone s e).1 h)
   simp [must_kill, Id.run, pure, h2]
+
+/-- What each event does to an unfinished call. Only the first failure is kept, under its own name. -/
+theorem step_table (s : State) (h : done s = false) :
+    step s EXITED = { s with reaped := true } ∧
+    step s OUT_CLOSED = { s with out_closed := true } ∧
+    step s ERR_CLOSED = { s with err_closed := true } ∧
+    step s KILLED = { s with killed := s.killed || must_kill s } ∧
+    (s.failure = NONE →
+      step s FAILED_TIMEOUT = { s with failure := TIMEOUT } ∧
+      step s FAILED_TOO_LARGE = { s with failure := TOO_LARGE } ∧
+      step s FAILED_IO = { s with failure := u_IO }) := by
+  rcases s with ⟨r, o, e, k, f⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · simp [step, h, Id.run, pure, EXITED]
+  · simp [step, h, Id.run, pure, OUT_CLOSED]
+  · simp [step, h, Id.run, pure, ERR_CLOSED]
+  · cases m : must_kill ⟨r, o, e, k, f⟩ <;> simp [step, h, m, Id.run, pure, KILLED]
+  · intro z
+    simp only [NONE] at z
+    subst z
+    simp [step, h, Id.run, pure, FAILED_TIMEOUT, FAILED_TOO_LARGE, FAILED_IO, TIMEOUT, TOO_LARGE, u_IO]
+
+/-- An event outside the list changes nothing. -/
+theorem unknown_event_ignored (s : State) (e : UInt8) (h : 6 < e) : step s e = s := by
+  have n : e ≠ 0 ∧ e ≠ 1 ∧ e ≠ 2 ∧ e ≠ 3 ∧ e ≠ 4 ∧ e ≠ 5 ∧ e ≠ 6 := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> exact absurd h (by decide)
+  simp [step, n, Id.run, pure]

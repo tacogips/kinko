@@ -58,6 +58,11 @@ def go_inventory(tree):
     return entries
 
 
+# The replaced Go program stays at its last version.
+GO_VERSION = b"0.1.11\n"
+VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_bytes()
+
+
 def go_output(args, result):
     # The help widths are the renderer's minimum command width (11)
     # and the longest preexisting sync flag including its type (29).
@@ -78,6 +83,8 @@ def go_output(args, result):
             label = f"{name} {word}"
             suffix = f" (default {default})" if default else ""
             include(name, usage, f"      {label:29}   {usage}{suffix}", f"sync-{direction}")
+    if result[1] == VERSION:
+        return (result[0], GO_VERSION, *result[2:]), removed
     stdout = []
     for line in result[1].splitlines(keepends=True):
         if line in lines:

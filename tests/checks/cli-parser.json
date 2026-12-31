@@ -46,6 +46,16 @@
           "find": " && !(class == 0 && stop_at_operand)",
           "replace": "",
           "theorem": "child_words_untouched"
+        },
+        {
+          "find": "if !second_dash do return 3",
+          "replace": "if !second_dash do return 2",
+          "theorem": "class_of_word"
+        },
+        {
+          "find": "return open && class != 1 &&",
+          "replace": "return open && class != 2 &&",
+          "theorem": "stays_open_iff"
         }
       ]
     }

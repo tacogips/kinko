@@ -63,6 +63,31 @@
           "find": "d.refused = e == .Delete_Remote && !proof",
           "replace": "d.refused = false",
           "theorem": "remote_delete_needs_proof"
+        },
+        {
+          "find": "v = Verdict{.Conflict, .Remote_Changed}\n",
+          "replace": "v = Verdict{.Conflict, .No_Baseline}\n",
+          "theorem": "classify_table"
+        },
+        {
+          "find": "r.refusal = .No_Side",
+          "replace": "r.refusal = .None",
+          "theorem": "resolve_table"
+        },
+        {
+          "find": "\t\treturn .Delete_Remote\n",
+          "replace": "\t\treturn .None\n",
+          "theorem": "effect_table"
+        },
+        {
+          "find": "d.kind = .Ignore",
+          "replace": "d.kind = .Conflict",
+          "theorem": "deletion_table"
+        },
+        {
+          "find": "return .Drop_Owned",
+          "replace": "return .Drop",
+          "theorem": "baseline_table"
         }
       ]
     }

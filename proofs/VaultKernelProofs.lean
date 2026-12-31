@@ -66,4 +66,20 @@ theorem floor_preserves (time memory : UInt32) (threads : UInt8) (key : UInt32)
   unfold Accepted at bounds
   omega
 
+/-- Each refusal has its own cause, tested in this order, so the message names the first one. -/
+theorem verdict_table (time memory : UInt32) (threads : UInt8) (key : UInt32) :
+    kdf_verdict time memory threads key = some
+      (if time.toNat = 0 ∨ memory.toNat = 0 ∨ threads.toNat = 0 then .Zero
+       else if 10 < time.toNat ∨ 1048576 < memory.toNat ∨ 16 < threads.toNat then .Over_Cap
+       else if key.toNat ≠ 32 then .Bad_Key_Length
+       else if memory.toNat < 8 * threads.toNat then .Memory_Below_Lanes else .Accepted) := by
+  have z (n : UInt32) : n = 0 ↔ n.toNat = 0 := by rw [← UInt32.toNat_inj]; rfl
+  have z8 (n : UInt8) : n = 0 ↔ n.toNat = 0 := by rw [← UInt8.toNat_inj]; rfl
+  have k (n : UInt32) : n = 32 ↔ n.toNat = 32 := by rw [← UInt32.toNat_inj]; rfl
+  simp only [kdf_verdict, lane_product, z, z8, k, gt_iff_lt, UInt32.lt_iff_toNat_lt, UInt8.lt_iff_toNat_lt,
+    lane_word, Option.bind_eq_bind, Option.bind_some, Option.pure_def, ne_eq, Bool.or_eq_true, decide_eq_true_eq,
+    or_assoc, UInt32.reduceToNat, UInt8.reduceToNat]
+  repeat' split
+  all_goals simp_all
+
 end VaultKernelProofs

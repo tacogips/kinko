@@ -94,3 +94,98 @@ theorem record_needs_both (t : Side) (s : Seen) (w : Resolution) (d : Delete_Mod
   obtain ⟨a, b1, c, d1, e, f⟩ := s
   revert b a b1 c d1 e f p
   cases t <;> cases w <;> cases d <;> decide +kernel
+
+/-- The decision table of a push, by where the entry exists. The columns are local, remote and baseline. -/
+def pushed (s : Seen) : Verdict :=
+  match s.has_local, s.has_remote, s.has_base with
+  | true, false, false => ⟨.Create, .None⟩
+  | true, false, true => ⟨.Conflict, .Remote_Deleted⟩
+  | false, true, false => ⟨.Ignore, .None⟩
+  | false, true, true =>
+    if s.same_revision then ⟨.Delete, .None⟩ else ⟨.Conflict, .Remote_Changed_After_Local_Delete⟩
+  | false, false, false => ⟨.Ignore, .None⟩
+  | false, false, true => ⟨.Unchanged, .None⟩
+  | true, true, base =>
+    if s.same_value then ⟨if base && s.local_as_base && s.same_revision then .Unchanged else .Adopt, .None⟩
+    else if !base then ⟨.Conflict, .No_Baseline⟩
+    else if s.same_revision then ⟨.Update, .None⟩ else ⟨.Conflict, .Remote_Changed⟩
+
+/-- The decision table of a pull. -/
+def pulled (s : Seen) : Verdict :=
+  match s.has_local, s.has_remote, s.has_base with
+  | false, true, false => ⟨.Create, .None⟩
+  | false, true, true => ⟨.Conflict, .Local_Deleted⟩
+  | true, false, false => ⟨.Ignore, .None⟩
+  | true, false, true =>
+    if s.local_as_base then ⟨.Delete, .None⟩ else ⟨.Conflict, .Local_Changed_After_Remote_Delete⟩
+  | false, false, false => ⟨.Ignore, .None⟩
+  | false, false, true => ⟨.Unchanged, .None⟩
+  | true, true, base =>
+    if s.same_value then ⟨if base && s.local_as_base then .Unchanged else .Adopt, .None⟩
+    else if !base then ⟨.Conflict, .No_Baseline⟩
+    else if s.local_as_base then ⟨.Update, .None⟩ else ⟨.Conflict, .Local_Changed⟩
+
+/-- The planner follows both tables for every entry, with the reason that the user is shown. -/
+theorem classify_table (s : Seen) : classify .Remote s = pushed s ∧ classify .Local s = pulled s := by
+  obtain ⟨a, b, c, d, e, f⟩ := s
+  revert a b c d e f
+  decide +kernel
+
+/-- What a rule makes of a conflict, by the sides that hold the entry. -/
+def ruled (w : Resolution) (l r p : Bool) : Resolved :=
+  match w, l, r with
+  | .None, _, _ => ⟨.Conflict, .None, .None⟩
+  | .Skip, _, _ => ⟨.Ignore, .Skip, .None⟩
+  | .Delete_Local, true, _ => ⟨.Delete, .Delete_Local, .None⟩
+  | .Delete_Local, false, _ => ⟨.Conflict, .Delete_Local, .Local_Absent⟩
+  | .Delete_Remote, _, false => ⟨.Conflict, .Delete_Remote, .Remote_Absent⟩
+  | .Delete_Remote, _, true =>
+    if p then ⟨.Delete, .Delete_Remote, .None⟩ else ⟨.Conflict, .Delete_Remote, .No_Proof⟩
+  | .Local, true, true => ⟨.Update, .Local, .None⟩
+  | .Local, true, false => ⟨.Create, .Local, .None⟩
+  | .Local, false, _ =>
+    if p then ⟨.Delete, .Delete_Remote, .None⟩ else ⟨.Conflict, .Local, .No_Proof_Local_Wins⟩
+  | .Remote, true, true => ⟨.Update, .Remote, .None⟩
+  | .Remote, false, true => ⟨.Create, .Remote, .None⟩
+  | .Remote, true, false => ⟨.Delete, .Delete_Local, .None⟩
+  | .Remote, false, false => ⟨.Conflict, .Remote, .No_Side⟩
+
+theorem resolve_table (w : Resolution) (l r p : Bool) : resolve w l r p = ruled w l r p := by
+  cases w <;> cases l <;> cases r <;> cases p <;> decide
+
+/-- Without a rule, an action changes the target. A rule for a side overrides the target. -/
+theorem effect_table (t : Side) (k : Kind) (by_ : Resolution) :
+    effect t k by_ =
+      match k with
+      | .Create | .Update =>
+        (match by_, t with
+        | .Remote, _ => .Write_Local
+        | .Local, _ => .Write_Remote
+        | _, .Local => .Write_Local
+        | _, .Remote => .Write_Remote)
+      | .Delete =>
+        (match by_, t with
+        | .Delete_Local, _ => .Delete_Local
+        | .Delete_Remote, _ => .Delete_Remote
+        | _, .Local => .Delete_Local
+        | _, .Remote => .Delete_Remote)
+      | _ => .None := by
+  cases t <;> cases k <;> cases by_ <;> decide
+
+/-- Keep ignores every deletion. Another mode refuses exactly the remote deletions without proof. -/
+theorem deletion_table (d : Delete_Mode) (k : Kind) (e : Effect) (p : Bool) :
+    limit_deletion d k e p =
+      if k = .Delete then
+        (if d = .Keep then ⟨.Ignore, false⟩ else ⟨.Delete, decide (e = .Delete_Remote ∧ p = false)⟩)
+      else ⟨k, false⟩ := by
+  cases d <;> cases k <;> cases e <;> cases p <;> decide
+
+/-- What stays recorded after each action. -/
+theorem baseline_table (k : Kind) (e : Effect) (remote : Bool) :
+    baseline_after k e remote =
+      match k with
+      | .Create | .Update | .Adopt => .Record
+      | .Unchanged => if remote then .Record else .Drop
+      | .Conflict | .Ignore => .Keep
+      | .Delete => if e = .Delete_Local ∧ remote = true then .Drop else .Drop_Owned := by
+  cases k <;> cases e <;> cases remote <;> decide

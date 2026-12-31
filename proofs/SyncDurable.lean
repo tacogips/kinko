@@ -95,3 +95,72 @@ theorem first_clock (p : Policy) (w : UInt64) (v : valid_policy p = true) (g : w
   rcases p with ⟨retries, initial, max_delay, total⟩
   simp only [valid_policy, Id.run, pure, Bool.and_eq_true, decide_eq_true_eq] at v
   simp_all [InBudget, UInt64.le_iff_toNat_le, UInt32.le_iff_toNat_le]
+
+/-- How a run starts, by the checkpoint found. An unfinished one is only continued or reported. -/
+theorem start_table (s : Stored) (m : Resume) (same cont : Bool) :
+    choose_start s m same cont =
+      if s = .None then (if m = .Require then .No_Checkpoint else .Fresh)
+      else if s = .Complete ∧ same = false then (if m = .Require then .Superseded else .Fresh)
+      else if m = .Never then .Must_Reset
+      else if same = true then .Same_Plan
+      else if cont = true then .Continue else .Other_Plan := by
+  cases s <;> cases m <;> cases same <;> cases cont <;> decide
+
+/-- A sent change whose result shows is confirmed. An untouched entry is sent at most twice. All else stops. -/
+theorem move_table (c : Change) (l : Look) (n : UInt8) :
+    next_move c l n =
+      if 0 < n ∧ l = (if c = .Delete then .Absent else .Intended) then .Confirm
+      else if n < 2 ∧ l = (if c = .Create then .Absent else .Pinned) then .Send
+      else .Stop := by
+  cases c <;> cases l <;> by_cases a : 0 < n <;> by_cases b : n < 2 <;>
+    simp [next_move, Id.run, pure, a, b]
+
+/-- The order of the durable steps: record a confirmed change, take local changes, save the vault,
+finish, open the plan, and only then send. -/
+theorem do_table (r : Run) :
+    let taking := r.left && !r.remote_next
+    let saving := r.local_staged && !r.vault_saved
+    (next_do r = .Take ↔ r.unsaved = false ∧ taking = true) ∧
+    (next_do r = .Save_Vault ↔ r.unsaved = false ∧ taking = false ∧ saving = true) ∧
+    (next_do r = .Finish ↔ r.unsaved = false ∧ saving = false ∧ r.left = false) ∧
+    (next_do r = .Save_State ↔
+      r.unsaved = true ∨ (saving = false ∧ r.left = true ∧ r.remote_next = true ∧ r.opened = false)) := by
+  rcases r with ⟨a, b, c, d, e, f⟩
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;> decide
+
+/-- The accepted policies: at most 10 retries, delays up to 60 seconds, 300 seconds in total. -/
+theorem valid_policy_iff (p : Policy) :
+    valid_policy p = true ↔
+      p.retries.toNat ≤ 10 ∧ 0 < p.initial.toNat ∧ p.initial.toNat ≤ p.max_delay.toNat ∧
+      p.max_delay.toNat ≤ 60000000000 ∧ 0 < p.total.toNat ∧ p.total.toNat ≤ 300000000000 := by
+  simp [valid_policy, Id.run, pure, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt, UInt32.le_iff_toNat_le,
+    and_assoc]
+
+/-- The exact retry rule. The delay is the larger request, capped, and it must fit in both budgets. -/
+theorem retry_table (p : Policy) (c : Clock) (t : Bool) (j a : UInt64)
+    (v : valid_policy p = true) (i : InBudget p c) :
+    let r := next_retry p c t j a
+    let d := min p.max_delay.toNat (max j.toNat a.toNat)
+    (r.verdict = .Give_Up ↔ t = false ∨ p.retries.toNat ≤ c.attempt.toNat) ∧
+    (r.verdict = .Wait ↔ t = true ∧ c.attempt.toNat < p.retries.toNat ∧
+      c.waited.toNat + d ≤ p.total.toNat ∧ c.waited_all.toNat + d ≤ 300000000000) ∧
+    (r.verdict = .Wait → r.delay.toNat = d ∧ r.clock.cap.toNat = min p.max_delay.toNat (2 * c.cap.toNat)) ∧
+    (r.verdict ≠ .Wait → r.delay = 0) := by
+  rcases p with ⟨retries, initial, max_delay, total⟩
+  rcases c with ⟨attempt, cap, waited, waited_all⟩
+  rw [valid_policy_iff] at v
+  simp only [InBudget, GLOBAL_BUDGET, UInt64.le_iff_toNat_le, UInt32.le_iff_toNat_le] at i
+  have g : (300000000000 : UInt64).toNat = 300000000000 := by decide
+  rw [g] at i
+  simp only at v i
+  have s1 : (total - waited).toNat = total.toNat - waited.toNat :=
+    UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr i.2.2.1)
+  have s2 : ((300000000000 : UInt64) - waited_all).toNat = 300000000000 - waited_all.toNat := by
+    rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [g]; exact i.2.2.2)), g]
+  cases t
+  · simp [next_retry, Id.run, pure]
+  · simp only [next_retry, Id.run, pure]
+    repeat' split
+    all_goals simp_all [UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt, UInt32.le_iff_toNat_le,
+      UInt64.toNat_mul, UInt64.toNat_div]
+    all_goals omega

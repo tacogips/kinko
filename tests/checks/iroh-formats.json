@@ -69,6 +69,21 @@
           "find": "need <= size && at <= size - need",
           "replace": "at + need <= size",
           "theorem": "fits_is_safe"
+        },
+        {
+          "find": "if vault != .Same { return .Stop }",
+          "replace": "if vault != .Same { return .Refuse }",
+          "theorem": "judge_table"
+        },
+        {
+          "find": "if d == .Stop { return .Over }",
+          "replace": "if d == .Stop { return .Waiting }",
+          "theorem": "phase_table"
+        },
+        {
+          "find": "if confirmed { return .Delivered }",
+          "replace": "if confirmed { return .Unclear }",
+          "theorem": "ending_table"
         }
       ]
     }

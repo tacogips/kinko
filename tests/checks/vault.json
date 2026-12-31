@@ -35,6 +35,11 @@
           "find": "if memory < 8 * u32(threads) do return .Memory_Below_Lanes",
           "replace": "if memory < 8 * u32(threads) && memory >= 8 * u32(threads) do return .Memory_Below_Lanes",
           "theorem": "accepted_iff"
+        },
+        {
+          "find": "threads == 0 do return .Zero",
+          "replace": "threads == 0 do return .Over_Cap",
+          "theorem": "verdict_table"
         }
       ]
     }

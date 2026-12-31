@@ -443,12 +443,13 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
             commands = [step["run"] for step in job["steps"] if "run" in step]
             if name in ("macos", "archives"):
                 preparation = commands.index("mise run helper:prepare")
-                setup = next(i for i, run in enumerate(commands) if "rustup toolchain install" in run)
-                self.assertLess(setup, preparation)
                 for i, run in enumerate(commands):
                     if "mise run test" in run or "scripts/build-" in run:
                         self.assertLess(preparation, i)
-                self.assertEqual("--target" in commands[setup], name == "archives")
+                # mise install provides the pinned toolchain with the native target.
+                targets = [i for i, run in enumerate(commands) if "rustup target add" in run]
+                self.assertEqual(len(targets), name == "archives")
+                self.assertTrue(all(i < preparation for i in targets))
             if name == "linux":
                 self.assertEqual(commands, ["mise run vet"])
         cache = next(step for step in macos["steps"] if step.get("uses", "").startswith("actions/cache@"))

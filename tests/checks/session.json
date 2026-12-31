@@ -24,7 +24,8 @@
         {"find": "if now < expires_at", "replace": "if now <= expires_at", "theorem": "active_iff"},
         {"find": "if expires_at == 0", "replace": "if expires_at >= 0", "theorem": "active_iff"},
         {"find": "carry = 1", "replace": "carry = 0", "theorem": "expiry_is_floor"},
-        {"find": "now_nanos + timeout % NANOS >= NANOS", "replace": "now_nanos + timeout % NANOS >= 0", "theorem": "expiry_is_floor"}
+        {"find": "now_nanos + timeout % NANOS >= NANOS", "replace": "now_nanos + timeout % NANOS >= 0", "theorem": "expiry_is_floor"},
+        {"find": "if expires_at <= 0 {\n\t\treturn INVALID", "replace": "if expires_at <= 0 {\n\t\treturn EXPIRED", "theorem": "inactive_kinds"}
       ]
     }
   ],

@@ -86,4 +86,20 @@ theorem child_words_untouched (first : Word) (tail : List Word)
   · simpa [scan, operand, stays_open, Id.run, pure] using closed_scan true tail
   · simpa [scan, terminator, stays_open, Id.run, pure] using closed_scan true tail
 
+/-- The class of a word before the terminator: 1 the terminator, 2 a long flag, 3 short flags, 0 an operand. -/
+theorem class_of_word (isOpen dash second : Bool) (n : Int64) :
+    classify isOpen dash second n =
+      if isOpen = false ∨ dash = false ∨ n.toInt ≤ 1 then 0
+      else if second = false then 3
+      else if n.toInt = 2 then 1 else 2 := by
+  have one : (1 : Int64).toInt = 1 := by decide
+  have two : (2 : Int64).toInt = 2 := by decide
+  cases isOpen <;> cases dash <;> cases second <;>
+    simp [classify, Id.run, pure, Int64.le_iff_toInt_le, ← Int64.toInt_inj, one, two]
+
+/-- Flags end after the terminator, and after an operand when the command stops there. -/
+theorem stays_open_iff (isOpen stop : Bool) (k : UInt8) :
+    stays_open isOpen k stop = true ↔ isOpen = true ∧ k ≠ 1 ∧ ¬(k = 0 ∧ stop = true) := by
+  cases isOpen <;> cases stop <;> simp [stays_open, Id.run, pure]
+
 end CliProofs

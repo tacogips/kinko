@@ -63,4 +63,26 @@ theorem expiry_is_floor (s n t : Int64)
       rw [Int64.toInt_add, a2, z, Int.bmod_def]; split <;> omega
     simp only [a3]; omega
 
+/-- Malformed tokens are told apart from expired ones: only a bounded token with a positive expiry can expire. -/
+theorem inactive_kinds (permanent : Bool) (e now : Int64) :
+    (SessionKernel.classify permanent e now = 0 ↔
+      (permanent = true ∧ e.toInt ≠ 0) ∨ (permanent = false ∧ e.toInt ≤ 0)) ∧
+    (SessionKernel.classify permanent e now = 1 ↔
+      permanent = false ∧ 0 < e.toInt ∧ (9223371974719179007 < e.toInt ∨ e.toInt ≤ now.toInt)) := by
+  have z := zero
+  have m := top
+  have hz : e = 0 ↔ e.toInt = 0 := by rw [← Int64.toInt_inj, z]
+  cases permanent
+  · simp only [SessionKernel.classify, Id.run, pure, Int64.le_iff_toInt_le, Int64.lt_iff_toInt_lt, gt_iff_lt, z, m,
+      decide_eq_true_eq, Bool.false_eq_true]
+    by_cases h1 : e.toInt ≤ 0
+    · simp [h1] <;> omega
+    · by_cases h2 : 9223371974719179007 < e.toInt
+      · simp [h1, h2] <;> omega
+      · by_cases h3 : now.toInt < e.toInt
+        · simp [h1, h2, h3] <;> omega
+        · simp [h1, h2, h3] <;> omega
+  · simp only [SessionKernel.classify, Id.run, pure, decide_eq_true_eq]
+    by_cases h : e = 0 <;> simp [h, ← hz]
+
 end SessionKernel

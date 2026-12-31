@@ -111,7 +111,32 @@
           "find": "if continues { return .Continue }",
           "replace": "if continues { return .Fresh }",
           "theorem": "require_resumes"
-        }
+        },
+ {
+   "find": "return .Superseded",
+   "replace": "return .No_Checkpoint",
+   "theorem": "start_table"
+ },
+ {
+   "find": "{ return .Confirm }",
+   "replace": "{ return .Stop }",
+   "theorem": "move_table"
+ },
+ {
+   "find": "if !r.left { return .Finish }",
+   "replace": "if !r.left { return .Take }",
+   "theorem": "do_table"
+ },
+ {
+   "find": "u32(10)",
+   "replace": "u32(11)",
+   "theorem": "valid_policy_iff"
+ },
+ {
+   "find": "c.cap <= p.max_delay / 2",
+   "replace": "c.cap <= p.max_delay / 3",
+   "theorem": "retry_table"
+ }
       ]
     },
     {
@@ -178,7 +203,17 @@
           "find": "if g.conflicts { return .Conflict }",
           "replace": "if false { return .Conflict }",
           "theorem": "conflict_wins_over_preview"
-        }
+        },
+ {
+   "find": "return .Revoked",
+   "replace": "return .Changed",
+   "theorem": "answer_table"
+ },
+ {
+   "find": "if g.dry_run { return .Preview }",
+   "replace": "if g.dry_run { return .Refuse }",
+   "theorem": "turn_table"
+ }
       ]
     }
   ],

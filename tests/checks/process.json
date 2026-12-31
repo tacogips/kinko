@@ -57,6 +57,11 @@
           "find": "next.killed = true",
           "replace": "next.killed = false",
           "theorem": "failure_is_killed"
+        },
+        {
+          "find": "next.failure = TOO_LARGE",
+          "replace": "next.failure = IO",
+          "theorem": "step_table"
         }
       ]
     }

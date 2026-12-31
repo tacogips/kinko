@@ -34,13 +34,6 @@ jobs:
           mkdir -p .raven/tmp
           build_tmp="$(cd .raven/tmp && pwd -P)"
           printf 'TMPDIR=%s\n' "$build_tmp" >> "$GITHUB_ENV"
-      - name: Prepare the native Rust toolchain for the helper checks
-        shell: bash
-        run: |
-          raven_home="$(cd .raven && pwd -P)"
-          rust_version="$(mise exec -- python -B -c 'import tomllib; print(tomllib.load(open("helper/kinko-iroh/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          RUSTUP_HOME="$raven_home/rust/rustup" CARGO_HOME="$raven_home/rust/cargo" \
-            rustup toolchain install "$rust_version" --profile minimal --no-self-update
       - run: mise run helper:prepare
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -84,15 +77,10 @@ jobs:
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
         with:
           cache: false
-      - name: Prepare the Rust toolchain for archive targets
-        shell: bash
-        run: |
-          mise run builds:prepare
-          raven_home="$(cd .raven && pwd -P)"
-          rust_version="$(mise exec -- python -B -c 'import tomllib; print(tomllib.load(open("helper/kinko-iroh/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          RUSTUP_HOME="$raven_home/rust/rustup" CARGO_HOME="$raven_home/rust/cargo" \
-            rustup toolchain install "$rust_version" --profile minimal --no-self-update \
-              --target aarch64-unknown-linux-musl --target x86_64-unknown-linux-musl
+      - name: Add the Linux targets to the Rust toolchain
+        run: >-
+          mise exec -- rustup target add
+          aarch64-unknown-linux-musl x86_64-unknown-linux-musl
       - run: mise run helper:prepare
       - name: Stage and verify archives
         if: matrix.kind == 'release'

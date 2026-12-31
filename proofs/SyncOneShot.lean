@@ -36,3 +36,23 @@ theorem conflict_wins_over_preview (g : Got) (h : next_turn g = .Preview) :
   rcases g with ⟨a, b, c, d, e, f, i⟩
   revert h
   cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;> cases i <;> decide
+
+/-- The user is told the first reason that stopped the release. -/
+theorem answer_table (spent : Bool) (f : Fresh) :
+    answer spent f =
+      if spent = true then .Spent
+      else if f.locked = false then .No_Lock
+      else if f.same_access = false then .Other_Access
+      else if f.allowed = false then .Revoked
+      else if f.same_plan = false then .Changed else .Release := by
+  rcases f with ⟨a, b, c, d⟩
+  cases spent <;> cases a <;> cases b <;> cases c <;> cases d <;> decide
+
+/-- An unusable batch is refused before its conflicts count, and a conflict before a dry run. -/
+theorem turn_table (g : Got) :
+    let usable := g.complete && g.locked && g.same_access && !g.deletes && !g.writes_back
+    (next_turn g = .Refuse ↔ usable = false) ∧
+    (next_turn g = .Conflict ↔ usable = true ∧ g.conflicts = true) ∧
+    (next_turn g = .Preview ↔ usable = true ∧ g.conflicts = false ∧ g.dry_run = true) := by
+  rcases g with ⟨a, b, c, d, e, f, h⟩
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;> cases h <;> decide

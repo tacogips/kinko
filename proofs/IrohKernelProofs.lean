@@ -35,3 +35,22 @@ theorem fits_is_safe (at_ need size : UInt64) (h : fits at_ need size = true) :
   have ha := UInt64.le_iff_toNat_le.mp hh.2
   rw [UInt64.toNat_sub_of_le size need hh.1] at ha
   omega
+
+/-- A waiting send stops for any change of the vault. Every other question is refused. -/
+theorem judge_table (phase : Phase) (look : Look) (vault : Vault) :
+    judge phase look vault =
+      if phase = .Waiting ∧ look = .Ask then (if vault = .Same then .Release else .Stop) else .Refuse := by
+  cases phase <;> cases look <;> cases vault <;> decide
+
+/-- A release spends the send, a stop ends it, and no later decision moves it again. -/
+theorem phase_table (phase : Phase) (d : Decision) :
+    phase_after phase d =
+      if phase = .Waiting then (match d with | .Refuse => .Waiting | .Release => .Spent | .Stop => .Over)
+      else phase := by
+  cases phase <;> cases d <;> decide
+
+/-- Delivery is reported only with the confirmation, and a spent send without it stays unclear. -/
+theorem ending_table (phase : Phase) (confirmed : Bool) :
+    (ending_of phase confirmed = .Delivered ↔ phase = .Spent ∧ confirmed = true) ∧
+    (ending_of phase confirmed = .Unclear ↔ phase = .Spent ∧ confirmed = false) := by
+  cases phase <;> cases confirmed <;> decide
