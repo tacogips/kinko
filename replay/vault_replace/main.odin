@@ -6,6 +6,7 @@ import "core:os"
 import "../../src/fault"
 import "../../src/storage"
 import q "../../quint-odin"
+import "../../tests/fixture/vaults"
 
 Replay :: struct {
 	root, target: string,
@@ -34,7 +35,7 @@ apply_init :: proc(s: ^Replay, action: Action) -> bool {
 	path, ae := storage.join_path(root, "target", a)
 	if ae != nil do return false
 	s.target = path
-	s.sys = storage.system()
+	s.sys = vaults.quick_system()
 	e := storage.write_private(&s.sys, path, transmute([]byte)string("old"), a)
 	defer fault.destroy(&e)
 	if e.kind != .None do return false

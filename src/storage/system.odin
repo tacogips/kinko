@@ -23,6 +23,8 @@ System :: struct {
 	process_state: proc(data: rawptr, pid: i64) -> Process_State,
 	hostname: proc(data: rawptr, allocator: mem.Allocator) -> (string, Error),
 	fault: proc(data: rawptr, step: Step, path: string) -> Os_Code,
+	// nil forces the file or directory to the disk. Only fixtures replace it.
+	flush: proc(data: rawptr, h: Handle) -> Os_Code,
 }
 
 system :: proc() -> System {

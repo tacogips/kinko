@@ -20,8 +20,20 @@ Fake_System :: struct {
 	entropy_failure: bool,
 }
 
+// The real system without the wait for the disk. Replays check the order and
+// the failures of a flush, and nothing survives them.
+quick_system :: proc() -> storage.System {
+	sys := storage.system()
+	sys.flush = no_flush
+	return sys
+}
+
+@(private)
+no_flush :: proc(_: rawptr, _: storage.Handle) -> storage.Os_Code { return 0 }
+
 fake_system :: proc(f: ^Fake_System) -> storage.System {
 	return {
+		flush = no_flush,
 		data = f,
 		random = proc(data: rawptr, out: []byte) -> bool {
 			f := (^Fake_System)(data)

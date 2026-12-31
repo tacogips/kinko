@@ -501,7 +501,7 @@ import sys
 status = 0
 trace = Path(sys.argv[1])
 assert json.loads(trace.read_text())["vars"] == ["x"]
-assert ("KINKO_REPLAY_COVERAGE" in os.environ) == (not Path(".private-builds").exists())
+assert os.environ["KINKO_REPLAY_COVERAGE"] == ("0" if Path(".private-builds").exists() else "1")
 if status:
     print("[violation] observed a different field")
 raise SystemExit(status)
@@ -2475,7 +2475,7 @@ def test_parts(suite):
 def parts_listing():
     return [
         dict(id="runner", args=["--part", "runner"]),
-        dict(id="veil", args=["--part", "veil"], heavy=True, needs=["veil"]),
+        # mise run test:controls runs the part that needs the runner's own Veil.
         dict(id="lean", args=["--part", "lean"], heavy=True),
     ]
 

@@ -514,9 +514,17 @@ mise run test
 ```
 
 `mise run build` prints the path to the checkout's executable. The helper
-uses the Rust version in `helper/kinko-iroh/rust-toolchain.toml`. Staging
-Linux archives requires both Linux musl standard libraries for that
-toolchain.
+uses the Rust version in `helper/kinko-iroh/rust-toolchain.toml`, which
+`mise install` provides. Staging Linux archives also requires both Linux musl
+standard libraries for that toolchain:
+
+```bash
+mise exec -- rustup target add --toolchain 1.99.1 \
+  aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+```
+
+`mise run test` reuses the proof, model and replay results whose inputs did not
+change. `mise run test:controls` checks that they reject deliberate faults.
 
 The development tasks use isolated data and bootstrap paths.
 `mise run dev-e2e` exercises the

@@ -790,14 +790,14 @@ Four witnesses must be violated, which shows that the interesting states are rea
 
 | Mutant | Change | Result |
 |---|---|---|
-| `mutant_expiry` | accepts the token at its expiry second | rejected |
-| `mutant_rotate` | password change keeps the session key | rejected |
-| `mutant_go_sync` | reports "no changes" without undo, as Go does | rejected |
-| `mutant_relock` | asks for the password before locking | rejected |
+| `EXPIRY_SLACK = 1` | accepts the token at its expiry second | rejected |
+| `ROTATE = false` | password change keeps the session key | rejected |
+| `UNDO_SYNC = false` | reports "no changes" without undo, as Go does | rejected |
+| `RELOCK = false` | asks for the password before locking | rejected |
 
 Results of the draft: 5000 random traces of 12 steps without a violation. TLC, which the project no longer uses, found no error with `short_step` in 13,165 distinct states, in about 9 seconds. The reported depth is 9 or 10, because the workers run in parallel. Every mutant fails in under 100 ms, each on exactly one invariant: `inside_deadline`, `current_password_only`, `honest_change` and `failed_refresh_locks`, in the order of the table. Every witness is violated.
 
-**Running it.** `session_admin` has constants, so every run needs an instance: `--main session_ok` for the check, the witnesses and the traces. The registered check uses the step `short_step`. Run it with `python -B scripts/package_checks.py run admin --only quint`. The mutants are verified with `--main mutant_expiry` and so on, the two regression runs with `quint test --main session_regression`. In a trace each variable then has the prefix `session_ok::session_admin::`. The check runner removes it, see the [contract](design-odin-migration.md#replay-entries); `raven.model.json` names the module `session_admin`.
+**Running it.** The four mutants change one value each: `EXPIRY_SLACK`, `ROTATE`, `UNDO_SYNC` and `RELOCK`. They are `pure val` definitions instead of module constants, because the Veil check of Raven does not support constants. `raven.json` holds two uses of the module: traces with `step`, and the check with `short_step` and its four witnesses. `bin/raven verify specs/session_admin.qnt` runs both and the regression runs, `python -B scripts/package_checks.py run admin --only quint` also the mutants.
 
 **Replay adapter**, `replay/session_admin/main.odin`. It drives the real `session` and `admin` procedures on a temporary vault, with the fake store and a `storage.System` with a fake clock and `fault` hook.
 
@@ -1290,10 +1290,11 @@ is_within :: proc(path, base: string) -> bool
 module session_admin {
   type Token = { live: bool, gen: int, wrap: int, permanent: bool, exp: int }
   type Ghost = { pw: int, deadline: int }
-  const EXPIRY_SLACK: int     // 0. Mutant 1 accepts the token at its expiry.
-  const ROTATE: bool          // true. Mutant 2 keeps the session key.
-  const UNDO_SYNC: bool       // true. Mutant 3 reports "unchanged" without undo (Go).
-  const RELOCK: bool          // true. Mutant 4 asks for the password before locking.
+  // The mutants in tests/checks/admin.json change these four values.
+  pure val EXPIRY_SLACK = 0   // 1 accepts the token at its expiry.
+  pure val ROTATE = true      // false keeps the session key.
+  pure val UNDO_SYNC = true   // false reports "unchanged" without undo (Go).
+  pure val RELOCK = true      // false asks for the password before locking.
 
   pure val GENS = 0.to(5)
   pure val NONE: Token = { live: false, gen: 0, wrap: 0, permanent: false, exp: 0 }
@@ -1419,14 +1420,9 @@ module session_admin {
   val never_orphan = not(gen > 0 and wraps.get(gen - 1) != 0 and token.live and token.gen == gen - 1)
   val never_unknown = result != "unknown"
 }
-module session_ok { import session_admin(EXPIRY_SLACK = 0, ROTATE = true, UNDO_SYNC = true, RELOCK = true).* }
-module mutant_expiry { import session_admin(EXPIRY_SLACK = 1, ROTATE = true, UNDO_SYNC = true, RELOCK = true).* }
-module mutant_rotate { import session_admin(EXPIRY_SLACK = 0, ROTATE = false, UNDO_SYNC = true, RELOCK = true).* }
-module mutant_go_sync { import session_admin(EXPIRY_SLACK = 0, ROTATE = true, UNDO_SYNC = false, RELOCK = true).* }
-module mutant_relock { import session_admin(EXPIRY_SLACK = 0, ROTATE = true, UNDO_SYNC = true, RELOCK = false).* }
 // The first status read of unlock clears an expired session, also before a wrong password.
 module session_regression {
-  import session_admin(EXPIRY_SLACK = 0, ROTATE = true, UNDO_SYNC = true, RELOCK = true).*
+  import session_admin.*
   run expiredThenWrongPasswordTest = init.then(unlock(0, 1)).then(tick).then(unlock(7, 1))
     .expect(and { result == "auth", not(token.live), wraps.get(0) == 0 })
   run raceLeavesOrphanTest = init.then(unlock(0, 1)).then(tick).then(race(1))

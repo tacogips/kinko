@@ -5,21 +5,21 @@
   "tests": [{"package": "tests/parity/admin", "sanitize": ["address", "thread"]}],
   "quint": [{
     "spec": "specs/session_admin.qnt",
-    "main": "session_ok",
+    "main": "session_admin",
     "step": "short_step",
     "invariant": "safe",
     "tests": ["session_regression"],
     "witnesses": ["never_authorized_after_change", "never_expired_live", "never_orphan", "never_unknown"],
     "mutants": [
-      {"main": "mutant_expiry", "breaks": "inside_deadline"},
-      {"main": "mutant_rotate", "breaks": "current_password_only"},
-      {"main": "mutant_go_sync", "breaks": "honest_change"},
-      {"main": "mutant_relock", "breaks": "failed_refresh_locks"}
+      {"find": "pure val EXPIRY_SLACK = 0", "replace": "pure val EXPIRY_SLACK = 1", "breaks": "inside_deadline"},
+      {"find": "pure val ROTATE = true", "replace": "pure val ROTATE = false", "breaks": "current_password_only"},
+      {"find": "pure val UNDO_SYNC = true", "replace": "pure val UNDO_SYNC = false", "breaks": "honest_change"},
+      {"find": "pure val RELOCK = true", "replace": "pure val RELOCK = false", "breaks": "failed_refresh_locks"}
     ]
   }],
   "replay": [{
     "spec": "specs/session_admin.qnt",
-    "main": "session_ok",
+    "main": "session_admin",
     "adapter": "replay/session_admin",
     "coverage": "sharded",
     "shards": 13,

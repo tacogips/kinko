@@ -843,7 +843,7 @@ Optional are all top-level fields except `id`, and `sanitize`, `threads`, `mutan
 |---|---|
 | `find`, `replace` | The text of the spec |
 | `kernel`, `find`, `replace` | The Odin kernel, which must be listed in `extracted`. The runner extracts it again, and the unchanged spec imports the result |
-| `main` | Nothing. It verifies another module of the spec, for example `mutant_expiry` in `specs/session_admin.qnt` |
+| `main` | Nothing. It verifies another module of the spec. No current check uses it |
 
 **Fields of iteration 3.** `check-runner-3` adds three, and files without them stay valid:
 
@@ -928,9 +928,9 @@ def compare_roots(first, second, version): ...     # --compare-roots FIRST SECON
 
 1. Build the adapter.
 2. `quint run SPEC --main MAIN --step STEP --invariant INVARIANT --backend rust --max-samples SAMPLES --n-traces TRACES --max-steps STEPS --seed SEED --out-itf ...`. Never with `--mbt`: the decoder of Raven refuses such files. The number of files must equal `traces`.
-3. If `main` is an instance of a module with constants, each variable has a prefix in the trace, for example `session_ok::session_admin::gen` (confirmed with Quint 0.35.0). The runner cuts each name in `vars` and in the states after its last `::`, and fails if two names become equal. So the generated decoder, whose `raven.model.json` names the inner module, reads the trace. Fixed traces are stored in this short form. `raven-quint test` can neither pass `--main` nor do this, therefore the runner does not use it.
-4. Without `coverage` the adapter receives all generated and fixed traces and requires complete coverage with `KINKO_REPLAY_COVERAGE=1`. With `coverage: "sharded"` there are `shards` shards (six without the field), or as many as traces, for every number of workers. The fixed traces come first. Each shard receives a disjoint slice and reports its named booleans with `KINKO_REPLAY_COVERAGE=report`. All shards must succeed, report the same categories and collectively cover every category.
-5. For each mutant, change `file`, build the adapter in the private tree and partition the same traces without the coverage variable. Shard 1 runs first, the others only if it finds nothing. The runner requires exit 1 with a divergence diagnostic and may stop sibling shards once one reports a divergence. Setup, decoding and coverage failures cannot satisfy the mutant check.
+3. If `main` is an instance of a module with constants, each variable has a prefix in the trace, for example `instance::module::name` (confirmed with Quint 0.35.0). The runner cuts each name in `vars` and in the states after its last `::`, and fails if two names become equal. So the generated decoder, whose `raven.model.json` names the inner module, reads the trace. Fixed traces are stored in this short form. `raven-quint test` can neither pass `--main` nor do this, therefore the runner does not use it.
+4. Without the variable, as in `raven verify`, generated traces must cover every category except those that the adapter lists as `regression`, and checked-in traces must cover the listed ones. Without `coverage` the adapter receives all generated and fixed traces and requires complete coverage with `KINKO_REPLAY_COVERAGE=1`. With `coverage: "sharded"` there are `shards` shards (six without the field), or as many as traces, for every number of workers. The fixed traces come first. Each shard receives a disjoint slice and reports its named booleans with `KINKO_REPLAY_COVERAGE=report`. All shards must succeed, report the same categories and collectively cover every category.
+5. For each mutant, change `file`, build the adapter in the private tree and partition the same traces with `KINKO_REPLAY_COVERAGE=0`. Shard 1 runs first, the others only if it finds nothing. The runner requires exit 1 with a divergence diagnostic and may stop sibling shards once one reports a divergence. Setup, decoding and coverage failures cannot satisfy the mutant check.
 
 `raven-quint check-codegen` runs first if the adapter has a `raven.model.json`.
 

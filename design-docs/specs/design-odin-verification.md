@@ -2,6 +2,15 @@
 
 How `scripts/package_checks.py` runs every check of kinko with six workers, what makes the suite slow, and how two runs are proved to have checked the same things.
 
+## One formal run
+
+Since 2026-12-31 `mise run verify:formal` runs every proof, model and replay through one `raven verify`. The sections below describe the former complete run by `scripts/package_checks.py`. The runner still does that work for `mise run test:controls`.
+
+- **Reuse.** Raven keeps a pass until one of its inputs changes. Each replay declares in `raven.json` that it reads nothing but its traces.
+- **Strength.** `tests/checks` stays the declaration of the formal work. `scripts/formal_plan.py` fails if `raven.json` leaves out a proof, invariant, witness, run, replay or checked-in trace, or lowers samples, traces, steps or the seed. It also requires that the text of each control occurs exactly once, so that controls do not go stale between two runs.
+- **Controls.** Deliberate faults run with `mise run test:controls`, after a change to a check, its model or the replaced lines, and before a release.
+- **Disk.** Replays use a `storage.System` whose `flush` does nothing. The default is unchanged and forces the data onto the disk. In the measured replay these waits took about 80% of the time: `iroh_send` went from 285 s to 10 s, `sync_run` from 283 s to 15 s.
+
 ## Overview
 
 This document covers matrix rows X16 and D10 and the audit findings A3, A12, A14 and A15. The Go reference is `repository_policy_test.go` (T31), see [Repository policy](#repository-policy-t31). Go has no counterpart for the runner itself. Shared names and the base format of check files follow the [migration contract](design-odin-migration.md#checks).

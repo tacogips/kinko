@@ -17,6 +17,7 @@ import "../../../src/sync"
 import "../../../src/sync/model"
 import "../../../src/sync/run"
 import "../../../src/vault"
+import "../vaults"
 import ".."
 
 Trace_Result :: enum int { Match, Mismatch, Infrastructure }
@@ -199,7 +200,7 @@ trace_run :: proc(path: string, dispatch: proc(t: ^Exchange_Trace) -> bool) -> T
 		return .Infrastructure
 	}
 	t := Exchange_Trace{path = path, dir = dir, lock_path = lock_path, rows = rows,
-		sys = storage.system(), editor = storage.system(), allowed = true, a = a, backing = backing}
+		sys = vaults.quick_system(), editor = vaults.quick_system(), allowed = true, a = a, backing = backing}
 	t.editor.process_state = trace_process_state
 	t.sys.process_state = trace_process_state
 	t.sys.pause = proc(_: rawptr, _: i64) {}

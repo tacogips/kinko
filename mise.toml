@@ -19,6 +19,7 @@ gitleaks = "latest"
 pre-commit = "latest"
 python = "3.13.18"
 odin = "dev-2026-12"
+rust = "1.99.1" # As in helper/kinko-iroh/rust-toolchain.toml.
 zig = "0.17.0"
 shellcheck = "0.12.0"
 
@@ -73,9 +74,24 @@ description = "Initialize the isolated development vault"
 run = 'mise run dev-run-args -- init "$@"'
 
 [tasks.verify]
-depends = ["verify:safety", "verify:packages", "build:cli", "veil:prepare", "helper:prepare"]
+depends = ["verify:safety", "verify:packages", "verify:formal", "helper:prepare"]
+run = "python -B scripts/package_checks.py run --all --only programs --only tests --only scripts"
+
+[tasks."verify:formal"]
+depends = ["build:cli"]
+description = "Verify all proofs, models and replays. Unchanged results are reused"
 run = [
-  "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
+  "python -B scripts/formal_plan.py",
+  "bin/raven veil install",
+  "bin/raven verify",
+]
+
+[tasks."test:controls"]
+depends = ["verify:formal", "veil:prepare", "helper:prepare"]
+description = "Check that the proofs, models and replays reject deliberate faults. Run it before a release"
+run = [
+  "python -B scripts/package_checks.py run --all --only lean --only quint --only replay",
+  "python -B tests/test_package_checks.py --part veil",
 ]
 
 [tasks.lint]
@@ -86,9 +102,10 @@ run = [
 ]
 
 [tasks.test]
-depends = ["lint", "test:slap", "build:cli", "veil:prepare", "helper:prepare"]
+depends = ["lint", "test:slap", "verify:formal", "helper:prepare"]
 run = [
-  "python -B scripts/package_checks.py run --all --only programs --only tests --only lean --only quint --only replay --only scripts",
+  "python -B scripts/package_checks.py run --all --only programs --only tests --only scripts",
+  "python -B tests/test_formal_plan.py",
   "python -B tests/build_paths.py",
   "python -B tests/test_harness_timeout.py",
   "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
@@ -120,26 +137,26 @@ depends = ["builds:prepare"]
 run = "python -B scripts/package_checks.py run --all --only check"
 
 [tasks."test:itf"]
-depends = ["build:cli", "veil:prepare"]
+depends = ["build:cli"]
 description = "Replay generated and regression ITF traces against kinko"
-run = "python -B scripts/package_checks.py run --all --only replay"
+run = "bin/raven verify replay"
 
 [tasks."test:quint"]
-depends = ["build:cli", "veil:prepare"]
-description = "Verify the kinko models, typed replay drivers and mutants"
-run = "python -B scripts/package_checks.py run --all --only quint --only replay"
+depends = ["build:cli"]
+description = "Verify the kinko models and replays"
+run = "bin/raven verify specs replay"
 
 [tasks.prove]
 depends = ["build:cli"]
-run = "python -B scripts/package_checks.py run --all --only lean"
+run = "bin/raven verify proofs"
 
 [tasks.replay]
-depends = ["build:cli", "veil:prepare"]
-run = "python -B scripts/package_checks.py run --all --only replay"
+depends = ["build:cli"]
+run = "bin/raven verify replay"
 
 [tasks.model]
-depends = ["build:cli", "veil:prepare"]
-run = "python -B scripts/package_checks.py run --all --only quint"
+depends = ["build:cli"]
+run = "bin/raven verify specs"
 
 [tasks."helper:prepare"]
 description = "Fetch the locked kinko-iroh helper crates"
@@ -147,7 +164,7 @@ depends = ["builds:prepare"]
 run = "python -B scripts/build-helper.py --fetch"
 
 [tasks."veil:prepare"]
-description = "Prepare pinned elan, Lean 4.35.0, Veil 2.0 and the Quint Rust evaluator on the Raven build volume"
+description = "Prepare the separate Veil installation that the fault controls use"
 depends = ["builds:prepare"]
 run = "python -B scripts/package_checks.py prepare-veil"
 
@@ -159,7 +176,7 @@ run = '''
 if [ -n "${usage_file:-}" ]; then
   bin/raven-lean prove "$usage_file"
 else
-  python -B scripts/package_checks.py run --all --only lean
+  bin/raven verify proofs
 fi
 '''
 

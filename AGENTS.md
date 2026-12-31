@@ -173,6 +173,19 @@ An intermediate review runs the checks of the change, not the complete test. Nam
 the checks left for stage 4 in the report. If a change reaches shared code, also
 run the tests of the packages that import it.
 
+The complete test has a time budget. On an otherwise idle machine it takes at
+most 10 minutes, and `mise run verify:formal` a few seconds when nothing changed.
+A slower check is a defect of the check: measure it and remove work first.
+
+- `mise run verify:formal` runs every proof, model and replay through one
+  `raven verify` and reuses the results whose inputs did not change. Use
+  `bin/raven verify PATH` for a finished part.
+- Declare new formal work in `tests/checks` and `raven.json`.
+  `scripts/formal_plan.py` fails when `raven.json` checks less.
+- Deliberate faults prove that a check can fail. Run `mise run test:controls`
+  after changing a check, its model or the replaced lines, and before a release.
+- Replays use `vaults.quick_system`, which does not wait for the disk.
+
 ## Odin development
 
 Use the odin-coding skill for package changes, raven-quint for state machines

@@ -35,7 +35,7 @@ def expect_infrastructure_failure(binary, trace, env, diagnostic):
 def replay_exit_regressions():
     binary = Path(os.environ["KINKO_TEST_SESSION_ADMIN"])
     env = dict(os.environ)
-    env.pop("KINKO_REPLAY_COVERAGE", None)
+    env["KINKO_REPLAY_COVERAGE"] = "0"
     with tempfile.TemporaryDirectory(prefix="admin-replay-exits-", dir=env["RAVEN_RUN_DIR"]) as work:
         directory = Path(work)
         doc = json.loads(TRACE.read_text(encoding="utf-8"))

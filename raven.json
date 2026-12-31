@@ -1,0 +1,292 @@
+{
+  "version": 1,
+  "models": {
+    "specs/bws_call.qnt": [
+      {
+        "samples": 512,
+        "traces": 512,
+        "steps": 25,
+        "seed": 42,
+        "verify": [
+          "safe"
+        ],
+        "refute": [
+          "never_exposed",
+          "never_ambiguous",
+          "never_held_pipe",
+          "never_lost_answer",
+          "never_second_write"
+        ]
+      },
+      {
+        "main": "bws_call_regression"
+      }
+    ],
+    "specs/cli_dispatch.qnt": [
+      {
+        "samples": 512,
+        "traces": 512,
+        "steps": 7,
+        "seed": 7,
+        "verify": [
+          "safe"
+        ],
+        "refute": [
+          "neverExecChild",
+          "neverFlagError"
+        ]
+      },
+      {
+        "main": "cli_dispatch_regression"
+      }
+    ],
+    "specs/folder_lifecycle.qnt": [
+      {
+        "samples": 1000,
+        "traces": 1000,
+        "steps": 25,
+        "seed": 42,
+        "verify": [
+          "safe"
+        ],
+        "refute": [
+          "never_second_owner",
+          "never_foreign_close",
+          "never_orphan_storage",
+          "never_kept_directory",
+          "never_leak"
+        ]
+      },
+      {
+        "main": "folder_lifecycle_regression"
+      }
+    ],
+    "specs/iroh_send.qnt": [
+      {
+        "samples": 1000,
+        "traces": 1000,
+        "steps": 15,
+        "seed": 42,
+        "verify": [
+          "safe"
+        ],
+        "refute": [
+          "never_delivered",
+          "never_after_refusal",
+          "never_unclear",
+          "never_stopped",
+          "never_relisted"
+        ]
+      },
+      {
+        "main": "iroh_send_regression"
+      }
+    ],
+    "specs/session_admin.qnt": [
+      {
+        "samples": 12,
+        "traces": 12,
+        "steps": 6,
+        "seed": 42
+      },
+      {
+        "step": "short_step",
+        "verify": [
+          "safe"
+        ],
+        "refute": [
+          "never_authorized_after_change",
+          "never_expired_live",
+          "never_orphan",
+          "never_unknown"
+        ]
+      },
+      {
+        "main": "session_regression"
+      }
+    ],
+    "specs/sync_plan.qnt": [
+      {
+        "samples": 512,
+        "traces": 512,
+        "steps": 20,
+        "seed": 42,
+        "verify": [
+          "safe"
+        ],
+        "refute": [
+          "never_conflict",
+          "never_deleted",
+          "never_owner_only"
+        ]
+      },
+      {
+        "main": "sync_plan_regression"
+      }
+    ],
+    "specs/sync_receive.qnt": {
+      "samples": 10000,
+      "traces": 400,
+      "steps": 40,
+      "seed": 42,
+      "verify": [
+        "safe"
+      ],
+      "refute": [
+        "never_created",
+        "never_updated",
+        "never_skipped",
+        "never_edited_first",
+        "never_nothing",
+        "never_empty"
+      ]
+    },
+    "specs/sync_run.qnt": {
+      "samples": 10000,
+      "traces": 800,
+      "steps": 40,
+      "seed": 42,
+      "verify": [
+        "safe"
+      ],
+      "refute": [
+        "never_finished",
+        "never_continued",
+        "never_adopted",
+        "never_updated",
+        "never_deleted",
+        "never_deleted_here",
+        "never_pushed_2",
+        "never_dropped_later"
+      ]
+    },
+    "specs/sync_send.qnt": {
+      "samples": 10000,
+      "traces": 400,
+      "steps": 40,
+      "seed": 42,
+      "verify": [
+        "safe"
+      ],
+      "refute": [
+        "never_delivered",
+        "never_unclear",
+        "never_revoked",
+        "never_changed",
+        "never_unselected_edit",
+        "never_after",
+        "never_asked_twice"
+      ]
+    },
+    "specs/vault_lock.qnt": {
+      "samples": 1000,
+      "traces": 1000,
+      "steps": 35,
+      "seed": 42,
+      "verify": [
+        "safe"
+      ],
+      "refute": [
+        "never_taken_over",
+        "never_orphan_conflict",
+        "never_failed_takeover"
+      ]
+    },
+    "specs/vault_replace.qnt": {
+      "samples": 1000,
+      "traces": 1000,
+      "steps": 20,
+      "seed": 42,
+      "verify": [
+        "safe"
+      ],
+      "refute": [
+        "never_unsynced"
+      ]
+    }
+  },
+  "replays": {
+    "replay/bws_call": {
+      "models": [
+        "specs/bws_call.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/cli_dispatch": {
+      "models": [
+        "specs/cli_dispatch.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/folder_lifecycle": {
+      "models": [
+        "specs/folder_lifecycle.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/iroh_send": {
+      "models": [
+        "specs/iroh_send.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/session_admin": {
+      "models": [
+        "specs/session_admin.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/sync_plan": {
+      "models": [
+        "specs/sync_plan.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/sync_receive": {
+      "models": [
+        "specs/sync_receive.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/sync_run": {
+      "models": [
+        "specs/sync_run.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/sync_send": {
+      "models": [
+        "specs/sync_send.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/vault_lock": {
+      "models": [
+        "specs/vault_lock.qnt"
+      ],
+      "inputs": []
+    },
+    "replay/vault_replace": {
+      "models": [
+        "specs/vault_replace.qnt"
+      ],
+      "inputs": []
+    }
+  },
+  "traces": {
+    "tests/fixture/sync_plan/empty_push.itf.json": "replay/sync_plan",
+    "tests/parity/vault/replace_done.itf.json": "replay/vault_replace",
+    "tests/regression/bws_call.itf.json": "replay/bws_call",
+    "tests/regression/cli_dispatch.itf.json": "replay/cli_dispatch",
+    "tests/regression/folder_lifecycle.itf.json": "replay/folder_lifecycle",
+    "tests/regression/iroh_send.itf.json": "replay/iroh_send",
+    "tests/regression/session_admin.itf.json": "replay/session_admin",
+    "tests/regression/sync_plan.itf.json": "replay/sync_plan",
+    "tests/regression/sync_run/later-conditional-retry.itf.json": "replay/sync_run",
+    "tests/regression/sync_run/local-vault-before-finish.itf.json": "replay/sync_run",
+    "tests/regression/sync_run/lost-create.itf.json": "replay/sync_run",
+    "tests/regression/sync_run/resume-local-delete.itf.json": "replay/sync_run",
+    "tests/regression/vault_lock.itf.json": "replay/vault_lock",
+    "tests/regression/vault_replace.itf.json": "replay/vault_replace"
+  }
+}

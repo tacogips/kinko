@@ -1429,8 +1429,7 @@ def replay_shard(adapter, binary, traces, cwd, env, directory, *, coverage=None,
     blocks = []
     with tempfile.TemporaryDirectory(dir=directory, prefix="shard-") as tmp:
         shard_env = dict(env, TMPDIR=tmp + os.sep, TMP=tmp, TEMP=tmp)
-        if coverage is not None:
-            shard_env["KINKO_REPLAY_COVERAGE"] = coverage
+        shard_env["KINKO_REPLAY_COVERAGE"] = coverage or "0"
         token = REPLAY_STOP.set(stop)
         try:
             status, output = run(argv, cwd=cwd, env=shard_env, expect="result", log=blocks.append)

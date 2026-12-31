@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -273,6 +274,10 @@ print('}}')
         self.assertEqual(shim["cwd"], str(self.crate))
         self.assertEqual(shim["env"]["RUSTUP_AUTO_INSTALL"], "0")
         self.assertNotIn("CARGO_HOME", shim["env"])
+
+    def test_mise_provides_the_pinned_rust(self):
+        with (ROOT / "mise.toml").open("rb") as tools, (ROOT / "helper/kinko-iroh/rust-toolchain.toml").open("rb") as pin:
+            self.assertEqual(tomllib.load(tools)["tools"]["rust"], tomllib.load(pin)["toolchain"]["channel"])
 
     def test_rustup_shim_preserves_caller_homes(self):
         caller_homes = {

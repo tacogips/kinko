@@ -22,6 +22,7 @@ import "../../src/sync/run/durable"
 import "../../src/vault"
 import "../../tests/fixture"
 import engine "../../tests/fixture/sync_engine"
+import "../../tests/fixture/vaults"
 
 Coverage :: struct {
 	create, update, delete, pull, delete_local, continued, same: int,
@@ -392,7 +393,7 @@ replay_states :: proc(path: string, states: []json.Value, root: string, a, backi
 	if config_err != nil do return infrastructure(path, "could not construct replay config path")
 	out: strings.Builder
 	out.buf.allocator = a
-	r := Replay{path = path, states = states, sys = storage.system(), desc = bws.DESCRIPTOR}
+	r := Replay{path = path, states = states, sys = vaults.quick_system(), desc = bws.DESCRIPTOR}
 	r.env.sys = &r.sys
 	r.rt = {opts = {data_dir = dir, config_path = config}, stdout = {stream = strings.to_stream(&out)}, stderr = {stream = strings.to_stream(&out)}}
 	r.host = {

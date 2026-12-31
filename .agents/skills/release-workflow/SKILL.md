@@ -19,6 +19,7 @@ Raven placement rules. Verify the planned revision before building.
 ```bash
 mise run helper:prepare
 mise run test
+mise run test:controls
 ODIN_CHECK_RELEASE=1 mise run verify:safety
 mise run smoke
 mise exec -- scripts/build-release.sh

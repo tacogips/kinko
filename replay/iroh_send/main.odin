@@ -22,6 +22,7 @@ import fixture "../../tests/fixture"
 import wire "../../tests/fixture/iroh_link"
 import stores "../../tests/fixture/stores"
 import engine "../../tests/fixture/sync_engine"
+import "../../tests/fixture/vaults"
 
 NAME :: "laptop"
 KEY :: "SELECTED"
@@ -92,7 +93,7 @@ main :: proc() {
 		{"pending_edit", hits.pending_edit}, {"pending_revoke", hits.pending_revoke},
 		{"pending_allow_a", hits.pending_allow_a}, {"pending_allow_c", hits.pending_allow_c},
 		{"leave_then_arrive", hits.leave_arrive}, {"lost_by_read", hits.lost_read}, {"lost_by_write", hits.lost_write},
-	}) {
+	}, regression = {"pending_allow_a"}) {
 		os.exit(2)
 	}
 	fmt.printf("Replayed %d iroh send traces\n", len(os.args) - 1)
@@ -112,7 +113,7 @@ replay :: proc(path: string, fail_first: bool) -> Result {
 	}
 	root, re := os.make_directory_temp("", "kinko-iroh-replay-*", a)
 	if re != nil do return .Infrastructure
-	t := Trace{path = path, rows = rows, sys = storage.system(), editor = storage.system(), a = a,
+	t := Trace{path = path, rows = rows, sys = vaults.quick_system(), editor = vaults.quick_system(), a = a,
 		backing = backing, send_id = wire.SEND_ID, named = .A, fail_first = fail_first}
 	if configure(&t, root) do run_trace(&t)
 	if err := os.remove_all(root); err != nil {

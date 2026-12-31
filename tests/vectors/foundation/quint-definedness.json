@@ -1,7 +1,7 @@
 {
-  "98fd9eb9c743a2f94b2035090a976069a1ac1fb2c5bb8a8a91fd20a6d0114eaa": {
+  "fb508bae3ba2cd761e30d77f002fdc6ec94dd64bd708dec16634235731800a06": {
     "operators": ["get", "set"],
-    "argument": "session_admin, session_ok, short_step, safe. init builds wraps with every key in GENS (0 through 5) and sets gen to 0. change and race are the only transitions that move gen, by at most one and only from below 5. Every wraps update preserves its domain. opens is called with gen, and unlock's w0 is either wraps or a same-domain update. The witness never_orphan is not part of safe."
+    "argument": "session_admin, session_admin, short_step, safe. init builds wraps with every key in GENS (0 through 5) and sets gen to 0. change and race are the only transitions that move gen, by at most one and only from below 5. Every wraps update preserves its domain. opens is called with gen, and unlock's w0 is either wraps or a same-domain update. The witness never_orphan is not part of safe."
   },
   "2e535897ad042afee493ba81958555a4ac2334ff3d2abc6213a612ae9493df44": {
     "operators": ["slice"],

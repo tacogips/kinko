@@ -329,7 +329,7 @@ All tests are in `tests/parity/vault/deviations_test.odin`.
 
 | # | Disposition | Regression |
 |---|---|---|
-| 1 | Keep | Model mutant `mutant_go_sync`; replay mutant of `if outcome == .Not_Replaced ...` in `src/admin/password_change.odin`. **New N1** for the texts |
+| 1 | Keep | Model mutant `UNDO_SYNC = false`; replay mutant of `if outcome == .Not_Replaced ...` in `src/admin/password_change.odin`. **New N1** for the texts |
 | 2 | Keep | T02:553 in the command tests |
 | 3 | Keep | `fd_size_limit_and_descriptor_range` |
 | 4 | Keep | `EXTERNAL` handshake in `tests/parity/session/dbus_test.odin`. **New N2** for addresses |

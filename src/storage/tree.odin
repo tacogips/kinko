@@ -241,7 +241,10 @@ file_truncate :: proc(sys: ^System, file: ^File, size: i64, allocator: mem.Alloc
 @(private)
 sync_handle :: proc(sys: ^System, file: ^File, step: Step, a: mem.Allocator) -> Error {
 	code := inject(sys, step, file.path)
-	if code == 0 do code = native_sync(file.handle)
+	if code == 0 {
+		custom := sys != nil && sys.flush != nil
+		code = sys.flush(sys.data, file.handle) if custom else native_sync(file.handle)
+	}
 	return path_error(code, "sync", file.path, a)
 }
 

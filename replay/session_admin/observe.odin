@@ -178,7 +178,7 @@ main :: proc() {
 		{"change_commit", .Commit in cov.changes}, {"change_sync", .Sync in cov.changes},
 		{"change_sync_twice", .Sync_Twice in cov.changes}, {"change_revoke", .Revoke in cov.changes},
 		{"change_revoke_twice", .Revoke_Twice in cov.changes}, {"change_token", .Token in cov.changes},
-	}) {
+	}, regression = {"expiry", "refresh_refused"}) {
 		os.exit(int(Replay_Result.Infrastructure))
 	}
 	fmt.printf("Replayed %d session administration traces. Coverage %v\n", len(os.args) - 1, cov)

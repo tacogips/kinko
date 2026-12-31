@@ -25,7 +25,7 @@ def expect(binary, trace, env, code, diagnostic):
 def main():
     binary = Path(os.environ["KINKO_TEST_SYNC_RUN_REPLAY"])
     env = os.environ.copy()
-    env.pop("KINKO_REPLAY_COVERAGE", None)
+    env["KINKO_REPLAY_COVERAGE"] = "0"
     doc = json.loads(TRACE.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="sync-run-replay-exits-", dir=".raven") as work:
         directory = Path(work).resolve()

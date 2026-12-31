@@ -27,16 +27,13 @@ jobs:
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
         with:
           cache: false
-      - name: Resolve the Veil cache on the Raven build volume
-        id: veil
+      - name: Prepare Raven and the temporary directory
         shell: bash
         run: |
-          mise run builds:prepare
+          mise run build:cli
           mkdir -p .raven/tmp
           build_tmp="$(cd .raven/tmp && pwd -P)"
-          veil_path="$(mise exec -- python -B scripts/package_checks.py veil-path)"
           printf 'TMPDIR=%s\n' "$build_tmp" >> "$GITHUB_ENV"
-          printf 'path=%s\n' "$veil_path" >> "$GITHUB_OUTPUT"
       - name: Prepare the native Rust toolchain for the helper checks
         shell: bash
         run: |
@@ -47,8 +44,8 @@ jobs:
       - run: mise run helper:prepare
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.veil.outputs.path }}
-          key: veil-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'scripts/package_checks.py', 'scripts/check_run.py', 'specs/**/*.qnt', 'tests/checks/*.json', 'tests/vectors/foundation/quint-definedness.json') }}
+          path: ~/.cache/raven/veil
+          key: raven-veil-quint-0.35.0-${{ runner.os }}-${{ runner.arch }}
       - run: mise run test
         env:
           # Hosted runners use the checked-in oracle vectors.
