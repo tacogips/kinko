@@ -218,7 +218,7 @@ def check_release(directory, version):
 
 def check_homebrew(directory, version):
     formula = (directory / "Formula/kinko.rb").read_text()
-    assert f'version "{version}"' in formula
+    assert not re.search(r"^  version ", formula, re.M)  # brew audit infers it from the URLs
     assert "depends_on arch: :arm64" in formula
     assert "darwin-x64" not in formula
     notices = None
@@ -768,7 +768,7 @@ exec "$REAL_ODIN" "$@"
         for name, check in expected.items():
             url = f"https://github.com/tacogips/kinko/releases/download/v{self.version}/{name}"
             self.assertIn(f'url "{url}"\n      sha256 "{check}"', rendered)
-        self.assertIn(f'version "{self.version}"', rendered)
+        self.assertNotRegex(rendered, r"(?m)^  version ")
         self.assertIn('bin.install "bin/kinko"', rendered)
         self.assertIn('libexec.install "libexec/kinko-iroh"', rendered)
         self.assertIn('prefix.install "THIRD_PARTY_LICENSES", "RUST_LIBRARY_LICENSES.html"', rendered)

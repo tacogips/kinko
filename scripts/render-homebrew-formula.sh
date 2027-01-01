@@ -59,7 +59,6 @@ cat > "$formula" <<FORMULA
 class Kinko < Formula
   desc "Local encrypted environment-variable manager"
   homepage "https://github.com/tacogips/kinko"
-  version "$version"
   license "MIT"
 
   livecheck do
