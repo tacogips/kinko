@@ -47,7 +47,7 @@ RESOURCES = frozenset({"keychain", "disk-image", "veil", "machine"})
 DIFFERENTIAL_GATE = "tests/parity/cli/differential_gate.py"
 TARGETS = ("darwin_arm64", "linux_amd64", "linux_arm64")
 OUTPUT_LOCK = Lock()
-QUINT_VERSION = "0.35.0"
+QUINT_VERSION = "0.35.1"
 QUINT_SHELL_PATH = re.compile(r"[A-Za-z0-9/._+@,-]+")
 VEIL_LEAN = "leanprover/lean4:v4.35.0"
 RUST_EVALUATOR = "rust-evaluator-v0.8.0/quint_evaluator"
@@ -149,7 +149,8 @@ def validate(data, path, root=ROOT):
                     require(all(s in ("address", "thread") for s in sanitizers),
                             f"unknown sanitizer in {sanitizers}")
             elif key == "lean":
-                fields(item, "kernel extracted proof", "mutants")
+                fields(item, "kernel extracted proof", "mutants direct")
+                require(item.get("direct", True) is True, "direct must be true when given")
                 pathname(item["kernel"], root, directory=True)
                 pathname(item["extracted"], root)
                 pathname(item["proof"], root)
@@ -859,14 +860,19 @@ def complete_phases(iterator):
 
 def lean_work(entry, root, mutant=None):
     kernel, extracted, proof = (entry[k] for k in ("kernel", "extracted", "proof"))
+    # The extraction names its fragment. A private tree links raven.json, which Raven refuses as a marker.
+    header = (root / extracted).read_text(encoding="utf-8").partition("\nnamespace ")[0].splitlines()
+    advanced = "-- fragment: advanced" in header
+    flags = ["--fragment=advanced", "--workspace-root", "."] if advanced else []
+    env = {**os.environ, "RAVEN_SPEC_ROOT": str(root / "vendor/raven/tests/parity_native")} if advanced else None
     scope = private_tree(root) if mutant else nullcontext(root)
     with scope as cwd:
         if mutant:
             change(cwd, sorted((cwd / kernel).glob("*.odin")), mutant)
-            run([root / "bin/raven-ir", "extract-lean", kernel, "-o", extracted], cwd=cwd)
+            run([root / "bin/raven-ir", "extract-lean", *flags, kernel, "-o", extracted], cwd=cwd, env=env)
             first, last = cut_proof(cwd / proof, mutant["theorem"])
         else:
-            run([root / "bin/raven-ir", "check-lean", kernel, extracted], cwd=cwd)
+            run([root / "bin/raven-ir", "check-lean", *flags, kernel, extracted], cwd=cwd, env=env)
         yield Needs(heavy=True)
         if mutant:
             run([root / "bin/raven-lean", "prove", proof], cwd=cwd,

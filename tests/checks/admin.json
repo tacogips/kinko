@@ -1,8 +1,21 @@
 {
   "id": "admin",
-  "check": ["src/admin", "replay/session_admin"],
+  "check": ["src/admin/kernel", "src/admin", "replay/session_admin"],
   "programs": [{"name": "session_admin", "package": "replay/session_admin"}],
   "tests": [{"package": "tests/parity/admin", "sanitize": ["address", "thread"]}],
+  "lean": [{
+    "kernel": "src/admin/kernel",
+    "direct": true,
+    "extracted": "proofs/extracted/AdminKernel.lean",
+    "proof": "proofs/AdminKernelProofs.lean",
+    "mutants": [
+      {"find": "if i < n && path[i] != b { return false }", "replace": "if i < n && path[i] != b { return true }", "theorem": "body_spec"},
+      {"find": "if path[n] != '/' { return false }", "replace": "if path[n] != '/' { return true }", "theorem": "is_within_exact"},
+      {"find": "path[rest] != '.' || path[rest+1] != '.'", "replace": "path[rest] != '.' && path[rest+1] != '.'", "theorem": "is_within_exact"},
+      {"find": "if len(path) < n { return false }", "replace": "if len(path) < n { return true }", "theorem": "is_within_exact"},
+      {"find": "base[0] == '.' { n = 0 }", "replace": "base[0] == '.' { n = 1 }", "theorem": "is_within_dot"}
+    ]
+  }],
   "quint": [{
     "spec": "specs/session_admin.qnt",
     "main": "session_admin",

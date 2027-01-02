@@ -1,11 +1,22 @@
 {
   "id": "shell-codec",
-  "check": ["src/shell"],
+  "check": ["src/shell/kernel", "src/shell"],
   "tests": [
     {"package": "tests/parity/shell-codec", "sanitize": ["address", "thread"], "threads": 1}
   ],
   "scripts": [
     ["python", "-B", ".agents/odin-safety/check.py", "--strict", "src/shell", "tests/parity/shell-codec"],
     ["python", "-B", "tests/parity/shell-codec/oracle_errors.py"]
-  ]
+  ],
+  "lean": [{
+    "kernel": "src/shell/kernel",
+    "extracted": "proofs/extracted/ShellKernel.lean",
+    "proof": "proofs/ShellKernelProofs.lean",
+    "mutants": [
+      {"find": "if c == SINGLE { return 5 }", "replace": "if c == SINGLE { return 1 }", "theorem": "bytes_table"},
+      {"find": "if c == BACKSLASH || c == SINGLE { return 2 }", "replace": "if c == SINGLE { return 2 }", "theorem": "bytes_table"},
+      {"find": "|| c == LF || c == CR", "replace": "|| c == CR", "theorem": "bytes_table"},
+      {"find": "if c == TAB { return 116 }", "replace": "if c == TAB { return 110 }", "theorem": "bytes_table"}
+    ]
+  }]
 }

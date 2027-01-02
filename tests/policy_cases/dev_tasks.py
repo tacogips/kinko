@@ -82,7 +82,7 @@ def main():
         output = area / "formula output" / "kinko.rb"
         task("homebrew:tap-formula", version, str(output))
         formula = default.read_text(encoding="utf-8")
-        assert f'version "{version}"' in formula
+        assert f"/v{version}/kinko-{version}-darwin-arm64.tar.gz" in formula
         assert output.read_text(encoding="utf-8") == formula
         print("Development task isolation, argument forwarding, export and tap formula passed")
 

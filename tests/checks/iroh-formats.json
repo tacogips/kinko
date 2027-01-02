@@ -1,6 +1,7 @@
 {
   "id": "iroh-formats",
   "check": [
+    "src/iroh/peers/kernel",
     "src/iroh/kernel",
     "src/iroh/peers",
     "src/iroh",
@@ -86,6 +87,39 @@
           "theorem": "ending_table"
         }
       ]
+    },
+    {
+      "kernel": "src/iroh/peers/kernel",
+      "direct": true,
+      "extracted": "proofs/extracted/PeersKernel.lean",
+      "proof": "proofs/PeersKernelProofs.lean",
+      "mutants": [
+        {
+          "find": "&& b != '-' { return false }",
+          "replace": "&& b != '-' && b != '/' { return false }",
+          "theorem": "body_spec"
+        },
+        {
+          "find": "len(s) > 64",
+          "replace": "len(s) > 65",
+          "theorem": "valid_name_iff"
+        },
+        {
+          "find": "if !alphanumeric(s[0]) { return false }",
+          "replace": "if alphanumeric(s[0]) { return false }",
+          "theorem": "valid_name_iff"
+        },
+        {
+          "find": "return c - 'A' + 10",
+          "replace": "return c - 'A' + 11",
+          "theorem": "hex_value_table"
+        },
+        {
+          "find": "return 'a' + (n - 10)",
+          "replace": "return 'a' + (n - 9)",
+          "theorem": "hex_round_trip"
+        }
+      ]
     }
   ],
   "quint": [
@@ -159,15 +193,7 @@
           "replace": "return .Nothing_Sent",
           "breaks": "honest"
         }
-      ],
-      "definedness": {
-        "2dc5dca08213bb0872333ff492e7caf3e987456a795ef5da546206edb8b891a6": {
-          "operators": [
-            "imod"
-          ],
-          "argument": "The only partial operator is imod in wrap_modulo. Its only caller is wrap_u64, which passes the fixed positive modulus 18446744073709551616. The send model never calls fits."
-        }
-      }
+      ]
     }
   ],
   "scripts": [

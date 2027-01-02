@@ -45,8 +45,10 @@
       "src/app",
       "src/secret",
       "src/fault",
-      "src/gostd"
+      "src/gostd",
+      "src/admin/kernel"
     ],
+    "src/admin/kernel": [],
     "src/app": [
       "src/fault",
       "src/gostd"
@@ -154,8 +156,10 @@
     "src/iroh/peers": [
       "src/secret",
       "src/fault",
-      "src/gostd"
+      "src/gostd",
+      "src/iroh/peers/kernel"
     ],
+    "src/iroh/peers/kernel": [],
     "src/peer": [
       "src/iroh/peers",
       "src/session",
@@ -230,8 +234,10 @@
       "src/app",
       "src/secret",
       "src/fault",
-      "src/gostd"
+      "src/gostd",
+      "src/shell/kernel"
     ],
+    "src/shell/kernel": [],
     "src/storage": [
       "src/fault",
       "src/gostd"
@@ -279,14 +285,17 @@
   },
   "names": {
     "src": "main",
+    "src/admin/kernel": "admin_kernel",
     "src/archive": "kinko_archive",
     "src/archive/kernel": "archive_kernel",
     "src/bws/kernel": "transport",
     "src/cli/kernel": "cli_kernel",
     "src/iroh/kernel": "iroh_kernel",
     "src/iroh/peers": "iroh_peers",
+    "src/iroh/peers/kernel": "peers_kernel",
     "src/process/kernel": "capture",
     "src/session/kernel": "session_kernel",
+    "src/shell/kernel": "shell_kernel",
     "src/sync": "kinko_sync",
     "src/sync/kernel": "sync_kernel",
     "src/vault/kernel": "vault_kernel"

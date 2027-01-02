@@ -3,10 +3,12 @@ package parity_admin
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:testing"
 
 import "../../../src/admin"
 import "../../../src/app"
+import "../../../src/gostd"
 
 @(test)
 zoneinfo_matches_go :: proc(t: ^testing.T) {
@@ -106,4 +108,51 @@ explosion_path_and_token_match_go :: proc(t: ^testing.T) {
 	}
 	token := admin.explosion_token("/tmp/kinko-kat")
 	testing.expect_value(t, string(token[:]), "D66EBAFCE936")
+}
+
+// The earlier implementation, word by word. It was compared with Go.
+within_by_words :: proc(path, base: string) -> bool {
+	if path == base do return true
+	p, b := path, base
+	if b == "." do b = ""
+	if gostd.is_abs_path(p) != gostd.is_abs_path(b) do return false
+	next :: proc(s: ^string) -> string {
+		i := strings.index_byte(s^, '/')
+		if i < 0 { i = len(s) }
+		word := s[:i]
+		s^ = s[min(i + 1, len(s)):]
+		return word
+	}
+	for b != "" {
+		if next(&p) != next(&b) do return false
+	}
+	return !strings.has_prefix(p, "..")
+}
+
+@(test)
+explosion_path_kernel_matches_the_word_comparison :: proc(t: ^testing.T) {
+	Path :: struct { text: [5]byte, n: int }
+	paths: [dynamic]Path
+	defer delete(paths)
+	alphabet := "/.ab"
+	for n in 1..=5 {
+		for code in 0..<(1 << uint(2 * n)) {
+			path := Path{n = n}
+			for i in 0..<n do path.text[i] = alphabet[(code >> uint(2 * i)) & 3]
+			clean, err := gostd.clean_path(string(path.text[:n]), context.temp_allocator)
+			assert(err == nil)
+			if clean == string(path.text[:n]) do append(&paths, path)
+		}
+		free_all(context.temp_allocator)
+	}
+	inside := 0
+	for &path in paths {
+		for &base in paths {
+			p, b := string(path.text[:path.n]), string(base.text[:base.n])
+			want := within_by_words(p, b)
+			if want do inside += 1
+			if !testing.expectf(t, admin.is_within(p, b) == want, "%q below %q", p, b) do return
+		}
+	}
+	testing.expect(t, len(paths) > 400 && inside > len(paths))
 }

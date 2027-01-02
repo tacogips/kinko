@@ -38,7 +38,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/raven/veil
-          key: raven-veil-quint-0.35.0-${{ runner.os }}-${{ runner.arch }}
+          key: raven-veil-quint-0.35.1-${{ runner.os }}-${{ runner.arch }}
       - run: mise run test
         env:
           # Hosted runners use the checked-in oracle vectors.

@@ -1,5 +1,11 @@
 {
   "version": 1,
+  "skip": {
+    "proofs/AdminKernelProofs.lean": "raven verify at 1527f16 refuses the word-bits line that raven-ir writes for slice lengths; scripts/direct_proofs.py checks it",
+    "proofs/PeersKernelProofs.lean": "raven verify at 1527f16 refuses the word-bits line that raven-ir writes for slice lengths; scripts/direct_proofs.py checks it",
+    "proofs/extracted/AdminKernel.lean": "raven verify at 1527f16 refuses the word-bits line that raven-ir writes for slice lengths; scripts/direct_proofs.py checks it",
+    "proofs/extracted/PeersKernel.lean": "raven verify at 1527f16 refuses the word-bits line that raven-ir writes for slice lengths; scripts/direct_proofs.py checks it"
+  },
   "models": {
     "specs/bws_call.qnt": [
       {

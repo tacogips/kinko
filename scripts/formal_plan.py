@@ -46,8 +46,9 @@ def problems(config, root=ROOT):
 
     for entry in entries("lean", root):
         for path in (entry["proof"], entry["extracted"]):
-            if hidden(path) or not (root / path).is_file():
-                yield f"{path}: not verified by raven.json"
+            # direct_proofs.py checks exactly the entries that raven.json skips.
+            if hidden(path) != entry.get("direct", False) or not (root / path).is_file():
+                yield f"{path}: verified neither or twice by raven.json and direct_proofs.py"
     for entry in entries("quint", root):
         spec, want = entry["spec"], named(entry, entry["spec"])
         configs = model_configs(config, spec)

@@ -1,30 +1,16 @@
 package admin
 
 import "core:fmt"
-import "core:strings"
 
 import "../app"
 import "../fault"
 import "../gostd"
 import "../storage"
+import "kernel"
 
-// is_within reports whether the cleaned path equals the cleaned base or lies below it, as Go's filepath.Rel decides.
+// See kernel.is_within. Both paths must be cleaned.
 is_within :: proc(path, base: string) -> bool {
-	if path == base do return true
-	p, b := path, base
-	if b == "." do b = ""
-	if gostd.is_abs_path(p) != gostd.is_abs_path(b) do return false
-	next :: proc(s: ^string) -> string {
-		i := strings.index_byte(s^, '/')
-		if i < 0 { i = len(s) }
-		word := s[:i]
-		s^ = s[min(i + 1, len(s)):]
-		return word
-	}
-	for b != "" {
-		if next(&p) != next(&b) do return false
-	}
-	return !strings.has_prefix(p, "..")
+	return kernel.is_within(transmute([]byte)path, transmute([]byte)base)
 }
 
 @(private)

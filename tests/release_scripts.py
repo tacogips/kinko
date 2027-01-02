@@ -454,7 +454,7 @@ test "$#" -eq 3 && test "$1" = dir && test "$2" = --redact && test "$3" = . &&
                 self.assertEqual(commands, ["mise run vet"])
         cache = next(step for step in macos["steps"] if step.get("uses", "").startswith("actions/cache@"))
         self.assertEqual(cache["with"]["path"], "~/.cache/raven/veil")
-        self.assertIn("quint-0.35.0", cache["with"]["key"])
+        self.assertIn("quint-0.35.1", cache["with"]["key"])
 
     def test_missing_live_oracle_is_an_error_by_default(self):
         guard = self.root / "kinko-go"

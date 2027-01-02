@@ -8,8 +8,9 @@ import "core:unicode"
 import "../fault"
 import "../gostd"
 import "../secrets/keys"
+import "kernel"
 
-Shell :: enum u8 { Posix, Fish, Nu }
+Shell :: kernel.Shell
 Scope :: enum u8 { Repo, Shared }
 
 SCOPE_PREFIX :: "kinko:scope="
@@ -67,12 +68,9 @@ render_assignment :: proc(b: ^strings.Builder, shell: Shell, key, value: string,
 	if len(value) > max(int) - extra do return fault.out_of_memory(fault.EXIT_IO)
 	extra += len(value)
 	for i in 0..<len(value) {
-		replacement := escaped_byte(shell, value[i])
-		if replacement != "" {
-			delta := len(replacement) - 1
-			if extra > max(int) - delta do return fault.out_of_memory(fault.EXIT_IO)
-			extra += delta
-		}
+		delta := int(kernel.width(shell, value[i])) - 1
+		if extra > max(int) - delta do return fault.out_of_memory(fault.EXIT_IO)
+		extra += delta
 	}
 	if extra > max(int) - used do return fault.out_of_memory(fault.EXIT_IO)
 	if non_zero_resize(&b.buf, used + extra) != nil do return fault.out_of_memory(fault.EXIT_IO)
@@ -81,38 +79,13 @@ render_assignment :: proc(b: ^strings.Builder, shell: Shell, key, value: string,
 	head := [3]string{prefix, key, separator}
 	for part in head do at += copy(b.buf[at:], part)
 	for i in 0..<len(value) {
-		replacement := escaped_byte(shell, value[i])
-		if replacement == "" {
-			b.buf[at] = value[i]
+		for n in 0..<kernel.width(shell, value[i]) {
+			b.buf[at] = kernel.byte_at(shell, value[i], n)
 			at += 1
-		} else {
-			at += copy(b.buf[at:], replacement)
 		}
 	}
 	copy(b.buf[at:], suffix)
 	return {}
-}
-
-@(private)
-escaped_byte :: proc(shell: Shell, c: byte) -> string {
-	switch shell {
-	case .Posix:
-		if c == '\'' do return "'\"'\"'"
-	case .Fish:
-		switch c {
-		case '\\': return "\\\\"
-		case '\'': return "\\'"
-		}
-	case .Nu:
-		switch c {
-		case '\\': return "\\\\"
-		case '"': return "\\\""
-		case '\n': return "\\n"
-		case '\r': return "\\r"
-		case '\t': return "\\t"
-		}
-	}
-	return ""
 }
 
 // Appends the marker and title, each terminated by LF. The caller skips empty scopes.

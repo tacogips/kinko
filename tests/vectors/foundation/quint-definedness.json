@@ -1,33 +1,33 @@
 {
-  "fb508bae3ba2cd761e30d77f002fdc6ec94dd64bd708dec16634235731800a06": {
+  "0cea4c1c48b18cca7e4733faa4947828a4dc360ca8adee8954a42d4bcd13b2ae": {
     "operators": ["get", "set"],
     "argument": "session_admin, session_admin, short_step, safe. init builds wraps with every key in GENS (0 through 5) and sets gen to 0. change and race are the only transitions that move gen, by at most one and only from below 5. Every wraps update preserves its domain. opens is called with gen, and unlock's w0 is either wraps or a same-domain update. The witness never_orphan is not part of safe."
   },
-  "2e535897ad042afee493ba81958555a4ac2334ff3d2abc6213a612ae9493df44": {
+  "ba72f34453ce18ce3ef36fe3e459c2d24570aa168cacc70f2586663c2e8a6744": {
     "operators": ["slice"],
     "argument": "cli_dispatch, step, safe. argv starts empty and add appends one token after passing the prior length to consume. childAt starts at -1 and is set only in the exec branch, to that length or one more. The first token selects exec and cannot set childAt, so each nonnegative position is at least 1 and at most the new length. Later appends preserve the bound. Both slices run only for a published exec command, which requires at least the exec token. verbatim slices only when childAt is nonnegative. noChildForce ends at childAt or argv.length()."
   },
-  "a958e9516da5e04741cd9df3911eac67cdbe3e19065551882ec00ad2d2599413": {
+  "36cdd2a4b376756417dd26906eb1cd0a9426b37aaf9e74d42130ee37e55e6f30": {
     "operators": ["get", "set"],
     "argument": "folder_lifecycle, step, safe. init gives ended and made the domain OWNERS = {1, 2}. The only calls to actions updating and reading those maps choose p from OWNERS. A set preserves the domain. The two invariant lookups quantify over OWNERS. The history value 0 for dir_owner is never a lookup key."
   },
-  "7c9147f9235e4f828b27fa3a2a480de666827fcdafee80bd4f7007a82a8622c8": {
-    "operators": ["get", "idiv", "imod", "nth", "set", "setBy"],
-    "argument": "sync_run, step, safe. All initialized maps have domain E = {0, 1, 2}. Edits choose from E, actual plan entries come from the permutation [0, 2, 1], baselines and ownership only update those keys, and in-memory vault staging uses key 2. The quantified index accesses iterate indices of their own lists, and filtering check.acts.indices preserves their bounds. OFF and NO_CHECK start at index 0. On a fresh or continued start the index is 0. A same-plan start restores check.done from a saved mem.at and requires equality of the two lists, so it is still between 0 and length inclusive. forward advances once, only from Do_Take or Do_Send, which next_do returns only when left is true. todo itself accesses act only when left is true. Thus take and send evaluate their action-dependent updates only on an enabled transition with a valid index. wrap_modulo is called only with positive fixed moduli by wrap_u32 and wrap_u64. div_trunc uses the division only in the nonzero-denominator branch."
+  "bbad772cf1fc628c0002f8a5d06808162c71b10edc7ff5a91cb2390d4ff8afaa": {
+    "operators": ["get", "nth", "set", "setBy"],
+    "argument": "sync_run, step, safe. All initialized maps have domain E = {0, 1, 2}. Edits choose from E, actual plan entries come from the permutation [0, 2, 1], baselines and ownership only update those keys, and in-memory vault staging uses key 2. The quantified index accesses iterate indices of their own lists, and filtering check.acts.indices preserves their bounds. OFF and NO_CHECK start at index 0. On a fresh or continued start the index is 0. A same-plan start restores check.done from a saved mem.at and requires equality of the two lists, so it is still between 0 and length inclusive. forward advances once, only from Do_Take or Do_Send, which next_do returns only when left is true. todo itself accesses act only when left is true. Thus take and send evaluate their action-dependent updates only on an enabled transition with a valid index."
   },
-  "d8febf187f1dafd46c12dc8bca5d62f9f09a526492ab7e55600c408dbb5e147b": {
-    "operators": ["get", "idiv", "imod", "nth", "set", "setBy"],
-    "argument": "sync_run, step, never_deleted. This variant only disables the Move_Send transition for delete. The new guard is evaluated after the Do_Send guard, which proves act has a valid index. The property reads no partial operation. The map and index domains and the divisor arguments follow from the sync_run safe review."
+  "1faa08c34412f26e871d8191e441f8de744eb5961af4f14d4390eab9ee5634c3": {
+    "operators": ["get", "nth", "set", "setBy"],
+    "argument": "sync_run, step, never_deleted. This variant only disables the Move_Send transition for delete. The new guard is evaluated after the Do_Send guard, which proves act has a valid index. The property reads no partial operation. The map and index domains follow from the sync_run safe review."
   },
-  "65380b057a1f71bdbd5aad1b296a9cf971197882bc6dda978472552952b7d8fa": {
-    "operators": ["get", "idiv", "imod", "nth", "set", "setBy"],
-    "argument": "sync_run, step, never_updated. This variant only disables the Move_Send transition for update. The new guard is evaluated after the Do_Send guard, which proves act has a valid index. The property reads no partial operation. The map and index domains and the divisor arguments follow from the sync_run safe review."
+  "b56014b384ff8bcba0248e8f96794e4e7b7388780df2494bf3e0553a1a81f056": {
+    "operators": ["get", "nth", "set", "setBy"],
+    "argument": "sync_run, step, never_updated. This variant only disables the Move_Send transition for update. The new guard is evaluated after the Do_Send guard, which proves act has a valid index. The property reads no partial operation. The map and index domains follow from the sync_run safe review."
   },
-  "2689ebf248e6538f63af43fd48f196eb645b1522d1ab3118c3a79a531e7f4c00": {
-    "operators": ["get", "idiv", "imod", "nth", "set", "setBy"],
-    "argument": "sync_run, step, never_adopted. This variant only disables the Move_Confirm transition, after the Do_Send guard. The property reads no partial operation. The map and index domains and the divisor arguments follow from the sync_run safe review."
+  "ba8c7beff8a37fb92abd6c2757af5ec85ea43050e7595dd70f8e8fd8be927c46": {
+    "operators": ["get", "nth", "set", "setBy"],
+    "argument": "sync_run, step, never_adopted. This variant only disables the Move_Confirm transition, after the Do_Send guard. The property reads no partial operation. The map and index domains follow from the sync_run safe review."
   },
-  "17fd344673a5889bd8a68a3d630b4f06c30d704d6573f7b2d4f4d129337bbedc": {
+  "145a18ff88dc141ab373323df181e8432c8dc5c85f2b59ae0df35e223a80f82a": {
     "operators": ["get"],
     "argument": "vault_lock, step, safe. start builds attempts with domain PIDS = {0, 1, 2}. step calls proceed, failStep, and crashProcess with a member of PIDS. Their update overwrites that key, preserving the domain. The invariants quantify over PIDS. dead uses the owner - 1 lookup only if PIDS contains that key, and the special owner 4 takes its separate branch."
   }

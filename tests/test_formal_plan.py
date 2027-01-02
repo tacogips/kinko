@@ -36,7 +36,8 @@ class FormalPlan(unittest.TestCase):
             "step": lambda c: c["models"]["specs/session_admin.qnt"].pop(1),
             "replay": lambda c: c["replays"].pop("replay/sync_run"),
             "trace": lambda c: c["traces"].pop("tests/regression/iroh_send.itf.json"),
-            "skipped proof": lambda c: c.update(skip={"proofs": "x"}),
+            "skipped proof": lambda c: c["skip"].update({"proofs/ShellKernelProofs.lean": "x"}),
+            "direct proof not skipped": lambda c: c["skip"].pop("proofs/AdminKernelProofs.lean"),
             "skipped model": lambda c: c.update(skip={RUN: "x"}),
         }
         for name, change in changes.items():

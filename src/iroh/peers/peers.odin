@@ -6,6 +6,7 @@ import "core:mem"
 import "core:strings"
 
 import "../../fault"
+import "kernel"
 
 CONFIG_KEY :: "sync.iroh.v1"
 BAD_NAME :: "Peer name must be 1 to 64 letters, digits, \".\", \"_\" or \"-\" and start with a letter or digit."
@@ -22,23 +23,12 @@ State :: struct {
 	allocator: mem.Allocator,
 }
 
-@(private)
-hex_digit :: proc(c: byte) -> (byte, bool) {
-	switch {
-	case c >= '0' && c <= '9': return c - '0', true
-	case c >= 'a' && c <= 'f': return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F': return c - 'A' + 10, true
-	}
-	return 0, false
-}
-
 parse_id :: proc(s: string) -> (Id, bool) {
 	if len(s) != 64 do return {}, false
 	id: Id
 	for _, i in id {
-		hi, hi_ok := hex_digit(s[2*i])
-		lo, lo_ok := hex_digit(s[2*i+1])
-		if !hi_ok || !lo_ok do return {}, false
+		hi, lo := kernel.hex_value(s[2*i]), kernel.hex_value(s[2*i+1])
+		if hi == kernel.NOT_HEX || lo == kernel.NOT_HEX do return {}, false
 		id[i] = hi * 16 + lo
 	}
 	if !valid_id(&id) do return {}, false
@@ -51,28 +41,15 @@ valid_id :: proc(id: ^Id) -> bool {
 }
 
 id_text :: proc(id: Id) -> [64]byte {
-	hex := "0123456789abcdef"
 	out: [64]byte
 	for b, i in id {
-		out[2*i] = hex[b >> 4]
-		out[2*i+1] = hex[b & 15]
+		out[2*i] = kernel.hex_char(b >> 4)
+		out[2*i+1] = kernel.hex_char(b & 15)
 	}
 	return out
 }
 
-@(private)
-alphanumeric :: proc(b: byte) -> bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-}
-
-check_name :: proc(s: string) -> bool {
-	if len(s) == 0 || len(s) > 64 || !alphanumeric(s[0]) do return false
-	for i in 1..<len(s) {
-		b := s[i]
-		if !alphanumeric(b) && b != '.' && b != '_' && b != '-' do return false
-	}
-	return true
-}
+check_name :: proc(s: string) -> bool { return kernel.valid_name(transmute([]byte)s) }
 
 key_present :: proc(key: ^[32]byte) -> bool {
 	zero: [32]byte
